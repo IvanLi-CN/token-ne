@@ -568,6 +568,8 @@ describe("upstreams management", () => {
   it("fetches the current binding set before disabling and archives with recoverable wording", async () => {
     const current = {
       ...upstream,
+      provider_preset: "openrouter",
+      compatibility: { request_headers: { "X-Title": "token-ne" } },
       models: [{ ...upstream.models[0], upstream_model_id: "current" }],
     };
     const fetch = mock((url, init) =>
@@ -589,6 +591,8 @@ describe("upstreams management", () => {
     ).toMatchObject({
       enabled: false,
       tier: "disabled",
+      provider_preset: "openrouter",
+      compatibility: { request_headers: { "X-Title": "token-ne" } },
       models: [{ upstream_model_id: "current" }],
     });
     fireEvent.click(screen.getByRole("button", { name: "归档" }));

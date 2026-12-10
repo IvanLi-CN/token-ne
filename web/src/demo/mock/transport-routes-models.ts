@@ -18,8 +18,14 @@ import {
 } from "./mutations";
 import { commitProxyImport, previewProxyImport } from "./proxy-imports";
 import { bodyString, failure, json, notFound, type Route } from "./transport-http";
+import { demoProviderCatalog } from "./upstream-providers";
 
 export const modelRoutes: Route[] = [
+  {
+    method: "GET",
+    pattern: /^\/upstream-providers$/,
+    handler: () => json({ version: 1, data: demoProviderCatalog }),
+  },
   {
     method: "GET",
     pattern: /^\/models$/,

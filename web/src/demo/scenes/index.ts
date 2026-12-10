@@ -197,7 +197,7 @@ export const demoFetchedModelIds = [
 
 const draft: UpstreamDraft = {
   name: "模型拉取演示",
-  base_url: "https://fetch-demo-scene.invalid/v1",
+  base_url: "https://fetch-demo-scene.invalid",
   api_key: "sk-demo-scene-fetch",
 };
 

@@ -1,4 +1,6 @@
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::collections::BTreeMap;
 
 // 不派生 Debug，防止配置内的上游和控制面凭据进入日志。
 #[derive(Clone, Serialize, Deserialize)]
@@ -68,6 +70,21 @@ pub struct Features {
     pub image_attempt_budget: bool,
     #[serde(default)]
     pub conversation_affinity: bool,
+    /// 端点路径覆盖能力；非空 `compatibility.endpoint_paths` 依赖该标记。
+    #[serde(default)]
+    pub upstream_endpoint_paths: bool,
+    /// 网关生成请求头覆盖能力；非空 `compatibility.request_headers` 依赖该标记。
+    #[serde(default)]
+    pub upstream_request_headers: bool,
+    /// 请求体默认值能力；非空 `compatibility.body_defaults` 依赖该标记。
+    #[serde(default)]
+    pub upstream_body_defaults: bool,
+    /// 声明式重写与通用变换能力；`rewrite_ops` 或 `transform_options` 依赖该标记。
+    #[serde(default)]
+    pub upstream_rewrite_ops: bool,
+    /// 会话头派生能力；非空 `compatibility.session_header` 依赖该标记。
+    #[serde(default)]
+    pub upstream_session_header: bool,
     /// 路由轨迹能力开关；控制面只在核心声明且功能启用时发布 true。
     #[serde(default)]
     pub route_trace: bool,
@@ -230,6 +247,9 @@ pub struct Upstream {
     /// 该上游允许图像端点对同一候选发起的最大尝试次数，含首次；1 表示不重试。
     #[serde(default = "default_image_max_attempts")]
     pub image_max_attempts: u32,
+    /// 控制面预设写入的通用兼容覆盖；core 只按数据执行，不识别厂商。
+    #[serde(default)]
+    pub compatibility: Option<Compatibility>,
 }
 
 impl Upstream {
@@ -247,6 +267,124 @@ impl Upstream {
 }
 fn default_image_max_attempts() -> u32 {
     1
+}
+
+/// 上游兼容覆盖。字段集是封闭的：未知字段必须在解析时失败，不能被静默忽略。
+#[derive(Clone, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Compatibility {
+    #[serde(default, deserialize_with = "null_or_default")]
+    pub endpoint_paths: BTreeMap<String, String>,
+    #[serde(default, deserialize_with = "null_or_default")]
+    pub request_headers: BTreeMap<String, String>,
+    #[serde(default, deserialize_with = "null_or_default")]
+    pub body_defaults: BTreeMap<String, Value>,
+    #[serde(default, deserialize_with = "null_or_default")]
+    pub rewrite_ops: Vec<RewriteOp>,
+    #[serde(default)]
+    pub transform_options: Option<TransformOptions>,
+    #[serde(default)]
+    pub session_header: Option<SessionHeader>,
+}
+
+/// The control plane decodes JSON null into a nil map, slice or pointer. Accept
+/// the same shape so a snapshot it publishes never fails here.
+fn null_or_default<'de, D, T>(deserializer: D) -> std::result::Result<T, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de> + Default,
+{
+    Ok(Option::<T>::deserialize(deserializer)?.unwrap_or_default())
+}
+
+/// 一条声明式重写。`path` 用于 set/set_if_absent/delete，`from`/`to` 用于
+/// rename/copy；`when` 按顺序在执行前求值。
+#[derive(Clone, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RewriteOp {
+    pub op: String,
+    #[serde(default)]
+    pub path: String,
+    #[serde(default)]
+    pub from: String,
+    #[serde(default)]
+    pub to: String,
+    #[serde(default, deserialize_with = "deserialize_present_value")]
+    pub value: Option<Value>,
+    #[serde(default)]
+    pub when: Option<RewriteWhen>,
+}
+
+#[derive(Clone, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RewriteWhen {
+    pub path: String,
+    #[serde(default, deserialize_with = "deserialize_present_bool")]
+    pub exists: Option<bool>,
+    #[serde(default, deserialize_with = "deserialize_present_value")]
+    pub equals: Option<Value>,
+    #[serde(default, deserialize_with = "deserialize_present_value")]
+    pub not_equals: Option<Value>,
+}
+
+/// A present JSON null is not the same as an absent `exists`; the control plane
+/// rejects it, so the core must not silently accept it either.
+fn deserialize_present_bool<'de, D>(deserializer: D) -> std::result::Result<Option<bool>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Ok(Some(bool::deserialize(deserializer)?))
+}
+
+/// Distinguish a missing field from a present JSON null: the control plane's
+/// `json.RawMessage` keeps both apart and a rewrite may legitimately set null.
+fn deserialize_present_value<'de, D>(
+    deserializer: D,
+) -> std::result::Result<Option<Value>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Ok(Some(Value::deserialize(deserializer)?))
+}
+
+/// 厂商无关的通用变换；全部为可选，缺省不改变请求体。
+#[derive(Clone, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TransformOptions {
+    #[serde(default)]
+    pub reasoning_effort_map: BTreeMap<String, String>,
+    #[serde(default)]
+    pub max_tokens_field: String,
+    #[serde(default)]
+    pub response_format_downgrade: bool,
+    #[serde(default)]
+    pub tool_choice_auto: bool,
+    #[serde(default)]
+    pub developer_to_system: bool,
+    #[serde(default)]
+    pub force_array_stop: bool,
+    #[serde(default)]
+    pub merge_consecutive_tool_calls: bool,
+    #[serde(default)]
+    pub user_id_normalize: bool,
+    #[serde(default)]
+    pub request_id_fallback: bool,
+}
+
+/// 由现有会话亲和键派生的上游会话头；下游客户端无需发送任何 session header。
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SessionHeader {
+    pub name: String,
+    pub source: SessionHeaderSource,
+    pub hash: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SessionHeaderSource {
+    Affinity,
+    Uuid,
 }
 #[derive(Clone, Serialize, Deserialize)]
 /// 出站代理绑定。冻结为封闭字段集：拼错的出站安全字段不能被静默忽略。

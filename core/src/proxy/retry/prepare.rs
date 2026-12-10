@@ -7,6 +7,7 @@ use crate::{
         attempt::{self, Failure, Route, UpstreamResponse},
         body::{BodyError, PreparedBody},
         commit::Observation,
+        compat,
         conversion::{self, Direction},
         egress,
         routing::{self, Candidate},
@@ -22,6 +23,8 @@ pub(super) struct Attempt<'a> {
     pub(super) conversion: Option<Direction>,
     pub(super) path: String,
     pub(super) prepared: PreparedBody,
+    /// Derived session header value, stable across retries of this request.
+    pub(super) session_value: Option<String>,
     pub(super) probe: Option<&'a EgressProxy>,
     pub(super) first_byte: Duration,
     pub(super) idle: Duration,
@@ -51,6 +54,15 @@ impl<'a> Session<'a> {
         };
         let inject_usage =
             !self.image && upstream_chat && self.config.features.stream_usage_injection;
+        let compatibility = candidate.upstream.compatibility.as_ref();
+        let session_value = compatibility.and_then(|compatibility| {
+            compat::session_value(
+                compatibility,
+                self.session_affinity_key.as_deref(),
+                &self.request_uuid,
+                self.key_id,
+            )
+        });
         let prepared = match self
             .body
             .prepare_for_attempt(
@@ -60,6 +72,8 @@ impl<'a> Session<'a> {
                 path,
                 candidate.upstream.request_compression_algorithm,
                 self.config.request_compression_level,
+                compatibility,
+                session_value.as_deref(),
             )
             .await
         {
@@ -67,6 +81,13 @@ impl<'a> Session<'a> {
             Err(BodyError::Conversion(param)) => {
                 observation.fail(ErrorClass::LocalValidationError);
                 return Err(Box::new(super::conversion_error(param)));
+            }
+            Err(BodyError::Compatibility) => {
+                observation.fail(ErrorClass::LocalValidationError);
+                return Err(Box::new(api_error(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "internal_error",
+                )));
             }
             Err(_) => {
                 observation.fail(ErrorClass::LocalValidationError);
@@ -216,6 +237,7 @@ impl<'a> Session<'a> {
             conversion,
             path: target_path,
             prepared,
+            session_value,
             probe,
             first_byte,
             idle,
@@ -244,6 +266,7 @@ impl<'a> Session<'a> {
             query: self.parts.uri.query(),
             incoming: &self.parts.headers,
             request_id,
+            session_value: attempt.session_value.as_deref(),
             body: attempt.prepared,
             deadline: self.deadline,
             first_byte: attempt.first_byte,

@@ -343,6 +343,12 @@ func (r *Runtime) Admit(ctx context.Context, instances []instanceRow) ([]caddy.B
 			errorsSeen = append(errorsSeen, fmt.Errorf("%w: %s binds egress proxies but the core does not declare %s", ErrFeature, i.ID, FeatureEgressProxy))
 			continue
 		}
+		// An upstream omitted for an undeclared compatibility capability would
+		// make this core route a subset of the fleet while still looking healthy.
+		if snapshot.CompatibilityGated && i.Weight > 0 {
+			errorsSeen = append(errorsSeen, fmt.Errorf("%w: %s lacks an upstream compatibility capability", ErrFeature, i.ID))
+			continue
+		}
 		// The same rule covers image generation: a deployment that offers images
 		// must not keep a core that cannot serve them in the pool, because the
 		// deployment cannot honour its own contract without it.

@@ -38,6 +38,7 @@
 - `x-api-key`、`api-key`、`x-goog-api-key`
 - `Accept-Encoding`（下游值不透传；core 按压缩合同设置支持的响应编码）
 - `Content-Encoding`（下游值不透传；core 按请求压缩合同重设）
+- `Origin`、`Referer`（不把管理面或下游来源暴露给上游）
 - `x-token-ne-no-status-rewrite`、`x-token-ne-probe` 等 token-ne 控制头
 
 保留：
@@ -59,6 +60,18 @@
 - 重新序列化后重算 `Content-Length`；不使用下游原始长度。
 - 非 JSON 请求不参与模型改写；需要模型的路由直接返回 400。
 - 流式 `chat.completions` 可注入 `stream_options.include_usage=true`，除非客户端已设置或配置关闭。
+
+## 上游兼容覆盖
+
+上游可通过可选 `compatibility` 声明网关侧的厂商兼容规则；字段只影响发往该上游的请求，不改变下游协议。写入需要所有服务中 core 声明对应 capability，旧 core 不会收到包含不支持字段的上游。
+
+- 应用顺序：模型改写与协议转换 → `body_defaults`（set-if-absent）→ `rewrite_ops`（按声明顺序）→ `transform_options` → `endpoint_paths` → `request_headers` → `session_header` → 认证头。认证头最后写入并始终获胜。
+- `endpoint_paths` 按端点种类（`chat_completions`、`responses`、`embeddings`、`images_generations`、`images_edits`）替换默认 `/v1/...` 路径；只改变路径，不改变 host、TLS、出站代理或 SSRF 校验；路径不得含 `//`、反斜杠、`%2e`，且去掉末尾 `/` 后不得等于 `/v1/images/variations`。
+- `request_headers` 只允许网关生成的静态非敏感头；认证、Cookie、Host、Content-Length、hop-by-hop、`Content-Type`、`Origin`、`Referer`、`x-request-id` 与 token-ne 控制头被拒绝。
+- `body_defaults` 只对 JSON 请求体生效，采用 set-if-absent；`model`、`messages`、`input`、`stream`、`prompt_cache_key` 为保留字段，`rewrite_ops` 不能修改它们，`when.path` 也不能读取它们。
+- `rewrite_ops` 支持 `set`、`set_if_absent`、`delete`、`rename`、`copy`，条件支持 `path`、`exists`、`equals`、`not_equals`；路径使用 JSON Pointer 风格；`rename` 的目标不得位于源路径的子树下。
+- `transform_options` 提供 `reasoning_effort_map`、`max_tokens_field`、`response_format_downgrade`、`tool_choice_auto`、`developer_to_system`、`force_array_stop`、`merge_consecutive_tool_calls`、`user_id_normalize` 与 `request_id_fallback`。
+- `session_header` 由 core 从现有会话亲和键派生；亲和键缺失时生成请求级 UUID。`hash=true` 且存在亲和键时发送 `sha256("token-ne/opencode-session/v1" + downstream_key_id + affinity_key)` 的前 32 个十六进制字符；`source=uuid` 或亲和键缺失时发送请求级 UUID 原文。下游客户端不需要发送任何厂商专用 header。
 
 ## 协议转换
 

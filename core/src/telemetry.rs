@@ -11,7 +11,7 @@ use std::{
 };
 use uuid::Uuid;
 
-pub const FEATURES: [&str; 15] = [
+pub const FEATURES: [&str; 20] = [
     "chat_completions",
     "responses",
     "embeddings",
@@ -26,6 +26,11 @@ pub const FEATURES: [&str; 15] = [
     "http_compression",
     "protocol_conversion",
     "image_attempt_budget",
+    "upstream_endpoint_paths",
+    "upstream_request_headers",
+    "upstream_body_defaults",
+    "upstream_rewrite_ops",
+    "upstream_session_header",
     "route_trace",
 ];
 pub fn meta() -> Value {

@@ -3,6 +3,7 @@ import { requestCompressionAlgorithmOf } from "../../lib/compression";
 import { modelsApi } from "../models/api";
 import {
   type Capability,
+  type UpstreamCompatibility,
   type UpstreamTier,
   type UpstreamUpdate,
   upstreamsApi,
@@ -90,6 +91,8 @@ export function buildUpstreamBody(
     egressProxyId,
     compressionAlgorithm,
     revision,
+    providerPreset = "",
+    compatibility = null,
   }: {
     capabilities: Capability[];
     wireProtocol: WireProtocol | "";
@@ -97,6 +100,8 @@ export function buildUpstreamBody(
     egressProxyId: string;
     compressionAlgorithm: string;
     revision: number | undefined;
+    providerPreset?: string;
+    compatibility?: UpstreamCompatibility | null;
   },
 ): UpstreamUpdate {
   return {
@@ -105,6 +110,8 @@ export function buildUpstreamBody(
     base_url: String(data.get("base_url")),
     auth_style: data.get("auth_style") === "api_key" ? "api_key" : "bearer",
     wire_protocol: wireProtocol || null,
+    provider_preset: providerPreset || null,
+    ...(compatibility ? { compatibility } : {}),
     // `enabled` stays the management/catalog flag; blocked keeps syncing.
     enabled: tier !== "disabled",
     tier,
@@ -118,6 +125,28 @@ export function buildUpstreamBody(
       timeouts.filter(([key]) => data.get(key) !== "").map(([key]) => [key, Number(data.get(key))]),
     ),
   };
+}
+
+/**
+ * 兼容覆盖在提交前按 JSON 对象校验；空文本表示没有覆盖。服务端仍会做完整
+ * 字段校验，这里只把最直接的输入错误留在字段旁。
+ */
+export function parseCompatibility(
+  text: string,
+):
+  | { value: UpstreamCompatibility | null; error?: undefined }
+  | { value?: undefined; error: string } {
+  const trimmed = text.trim();
+  if (trimmed === "") return { value: null };
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(trimmed);
+  } catch {
+    return { error: "兼容覆盖不是合法 JSON，请修正后再保存。" };
+  }
+  if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed))
+    return { error: '兼容覆盖必须是 JSON 对象，例如 {"request_headers":{}}。' };
+  return { value: parsed as UpstreamCompatibility };
 }
 
 /** Reload the server's current capabilities and describe the diff for the owner. */

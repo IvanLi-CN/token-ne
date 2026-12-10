@@ -199,6 +199,12 @@ type Upstream struct {
 	// WireProtocol fixes the OpenAI wire format the upstream speaks; nil keeps
 	// the downstream endpoint's protocol and the existing pass-through path.
 	WireProtocol *string `json:"wire_protocol"`
+	// ProviderPreset is nullable management metadata naming the catalog entry
+	// used to fill this upstream. Core ignores it; saved values stay concrete.
+	ProviderPreset *string `json:"provider_preset,omitempty"`
+	// Compatibility carries the bounded gateway-side request adaptations for
+	// this upstream. An absent or empty object means no overrides.
+	Compatibility json.RawMessage `json:"compatibility,omitempty"`
 	// Archive keeps the row recoverable. ArchivedAt is null for every live row;
 	// archived rows stay out of live reads until an explicit restore.
 	ArchivedAt    *time.Time `json:"archived_at"`

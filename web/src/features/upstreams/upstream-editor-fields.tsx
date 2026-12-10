@@ -11,7 +11,15 @@ import {
 } from "../../lib/compression";
 import type { DataPlaneSettings } from "../cores/api";
 import { errorMessage, Field } from "../models/management";
-import type { EgressProxy, Upstream, UpstreamDraft, UpstreamTier, WireProtocol } from "./api";
+import type {
+  EgressProxy,
+  ProviderCatalog,
+  ProviderPreset,
+  Upstream,
+  UpstreamDraft,
+  UpstreamTier,
+  WireProtocol,
+} from "./api";
 import { egressAvailable, egressUnavailableReason } from "./egress";
 import { tierOptions } from "./tier";
 
@@ -29,10 +37,181 @@ export const timeouts = [
   ["idle_timeout_ms", "空闲超时（ms）", 3600000, 300000],
 ] as const;
 
+/** 预设将写入的字段，用于选择器下方的摘要。 */
+export function presetFieldSummary(preset: ProviderPreset): string[] {
+  return [
+    "Base URL",
+    "认证方式",
+    ...(preset.wire_protocol ? ["线协议"] : []),
+    ...(preset.compatibility ? ["兼容覆盖"] : []),
+  ];
+}
+
+export function UpstreamProviderSection({
+  providers,
+  value,
+  onChange,
+  disabled,
+  preset,
+  preservedFields,
+}: {
+  providers: UseQueryResult<ProviderCatalog>;
+  value: string;
+  onChange: (next: string) => void;
+  disabled: boolean;
+  preset?: ProviderPreset;
+  /** 已编辑且不会被本次预设覆盖的字段。 */
+  preservedFields: string[];
+}) {
+  const presets = providers.data?.data ?? [];
+  // 目录还在加载时先不判定“未知”，避免已保存的已知预设短暂显示成未知。
+  const catalogUnavailable = providers.isError;
+  const unknown =
+    providers.isSuccess && value !== "" && !presets.some((candidate) => candidate.id === value);
+  const retainedUnavailable =
+    catalogUnavailable && value !== "" && !presets.some((candidate) => candidate.id === value);
+  const summary = preset ? presetFieldSummary(preset) : [];
+  return (
+    <section className="grid gap-3" aria-label="厂商预设">
+      <div>
+        <h3>厂商预设</h3>
+        <p className="muted">
+          选择厂商后立即把空值或未编辑字段填入预设；不会写入名称、API Key 或上游档位。
+        </p>
+      </div>
+      <Field
+        label="厂商预设"
+        hint={
+          providers.isPending
+            ? "正在加载预设目录…"
+            : providers.isError
+              ? "预设目录读取失败；可以继续手动填写连接字段。"
+              : "“自定义”不写入预设关联，也不修改任何字段值。"
+        }
+      >
+        <Select
+          name="provider_preset"
+          label="厂商预设"
+          value={value}
+          disabled={disabled || providers.isPending}
+          options={[
+            ...presets.map((candidate) => ({ value: candidate.id, label: candidate.label })),
+            ...(unknown ? [{ value, label: `未知预设（${value}）` }] : []),
+            ...(retainedUnavailable ? [{ value, label: `目录不可用（${value}）` }] : []),
+            { value: "", label: "自定义" },
+          ]}
+          onValueChange={onChange}
+        />
+      </Field>
+      {preset && (
+        <div className="grid gap-1 text-sm">
+          <p>{`预设字段：${summary.join("、")}。`}</p>
+          {preservedFields.length > 0 && (
+            <p className="text-[var(--warning)]">
+              {`已编辑字段不会被覆盖：${preservedFields.join("、")}。`}
+            </p>
+          )}
+          {preset.required_capabilities && preset.required_capabilities.length > 0 && (
+            <p className="muted">{`所需 core 能力：${preset.required_capabilities.join("、")}`}</p>
+          )}
+          {preset.docs_url && (
+            <a
+              href={preset.docs_url}
+              target="_blank"
+              rel="nofollow noopener noreferrer"
+              className="underline"
+            >
+              厂商文档
+            </a>
+          )}
+        </div>
+      )}
+      {unknown && (
+        <p role="status" className="text-sm text-[var(--warning)]">
+          {`当前关联的预设「${value}」不在目录中；保留全部具体字段，重新选择预设或“自定义”才会改变关联。`}
+        </p>
+      )}
+    </section>
+  );
+}
+
+export function UpstreamCompatibilitySection({
+  value,
+  onChange,
+  error,
+}: {
+  value: string;
+  onChange: (next: string) => void;
+  error?: string;
+}) {
+  const capabilities = compatibilityCapabilities(value);
+  return (
+    <>
+      <details className="rounded-xl border border-[var(--border)] px-4 py-3">
+        <summary className="cursor-pointer text-sm font-medium">高级：兼容覆盖（JSON）</summary>
+        <p className="muted mt-1 text-sm">
+          端点路径、请求头、请求体默认值、重写操作和会话头；留空表示不覆盖。预设会填入同一字段，已编辑的内容不会被覆盖。
+        </p>
+        <div className="mt-3">
+          <Field label="兼容覆盖（JSON）" hint="只接受 JSON 对象；保存前会先校验。">
+            <textarea
+              className="input min-h-40 rounded-xl font-mono text-xs"
+              name="compatibility"
+              rows={8}
+              value={value}
+              aria-invalid={Boolean(error)}
+              placeholder={'{"request_headers":{"X-Title":"token-ne"}}'}
+              onChange={(event) => onChange(event.target.value)}
+            />
+          </Field>
+        </div>
+      </details>
+      {capabilities.length > 0 && (
+        <p className="muted text-sm">{`所需 core 能力：${capabilities.join("、")}`}</p>
+      )}
+      {error && (
+        <p role="alert" className="field-error mt-2">
+          {error}
+        </p>
+      )}
+    </>
+  );
+}
+
+/** 从编辑器里的兼容覆盖 JSON 推导所需 capability；解析失败时不提示。 */
+function compatibilityCapabilities(value: string): string[] {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(value);
+  } catch {
+    return [];
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return [];
+  const compatibility = parsed as Record<string, unknown>;
+  const out: string[] = [];
+  if (hasEntries(compatibility.endpoint_paths)) out.push("upstream_endpoint_paths");
+  if (hasEntries(compatibility.request_headers)) out.push("upstream_request_headers");
+  if (hasEntries(compatibility.body_defaults)) out.push("upstream_body_defaults");
+  if (hasEntries(compatibility.rewrite_ops) || compatibility.transform_options)
+    out.push("upstream_rewrite_ops");
+  if (compatibility.session_header) out.push("upstream_session_header");
+  return out;
+}
+
+function hasEntries(value: unknown): boolean {
+  if (Array.isArray(value)) return value.length > 0;
+  return Boolean(value && typeof value === "object" && Object.keys(value).length > 0);
+}
+
 export function UpstreamConnectionSection({
   upstream,
   draft,
   lockConnection,
+  baseUrl,
+  onBaseUrlChange,
+  replaceBaseUrl,
+  replaceNote,
+  authStyle,
   wireProtocol,
   onWireProtocolChange,
   tier,
@@ -42,6 +221,12 @@ export function UpstreamConnectionSection({
   upstream: Upstream | null;
   draft?: UpstreamDraft;
   lockConnection: boolean;
+  baseUrl: string;
+  onBaseUrlChange: (next: string) => void;
+  /** 仅在预设选中、未锁定且地址与预设不同时传入。 */
+  replaceBaseUrl?: () => void;
+  replaceNote: string;
+  authStyle: "bearer" | "api_key";
   wireProtocol: WireProtocol | "";
   onWireProtocolChange: (next: WireProtocol | "") => void;
   tier: UpstreamTier;
@@ -62,19 +247,40 @@ export function UpstreamConnectionSection({
       <Field label="类型">
         <input className="input rounded-xl" value="api_key" readOnly />
       </Field>
-      <Field label="Base URL">
-        <input
-          className="input rounded-xl"
-          type="url"
-          name="base_url"
-          required
-          readOnly={lockConnection}
-          defaultValue={upstream?.base_url ?? draft?.base_url}
-          placeholder="https://api.example.com"
-          onChange={onConnectionChange}
-        />
-      </Field>
-      <input type="hidden" name="auth_style" value={upstream?.auth_style ?? "bearer"} readOnly />
+      <div className="grid gap-1">
+        <Field
+          label="Base URL"
+          action={
+            replaceBaseUrl ? (
+              <button
+                type="button"
+                className="shrink-0 text-sm font-medium text-[var(--accent)] underline-offset-4 hover:underline"
+                onClick={replaceBaseUrl}
+              >
+                替换为预设
+              </button>
+            ) : undefined
+          }
+        >
+          <input
+            className="input min-w-0 flex-1 rounded-xl"
+            type="url"
+            name="base_url"
+            required
+            readOnly={lockConnection}
+            value={baseUrl}
+            placeholder="https://api.example.com"
+            onChange={(event) => {
+              onBaseUrlChange(event.target.value);
+              onConnectionChange();
+            }}
+          />
+        </Field>
+        <p role="status" aria-live="polite" className="muted text-xs">
+          {replaceNote}
+        </p>
+      </div>
+      <input type="hidden" name="auth_style" value={authStyle} readOnly />
       <Field
         label="上游线协议"
         hint="未声明时沿用下游端点协议；声明固定协议后由 core 转换请求、响应与 SSE。"

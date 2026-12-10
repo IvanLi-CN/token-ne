@@ -141,6 +141,10 @@ type configBody struct {
 	ModelRoutes             []routeRule      `json:"model_routes,omitempty"`
 	UpstreamPolicies        []upstreamPolicy `json:"upstream_policies,omitempty"`
 	EgressProxies           []egressProxy    `json:"egress_proxies,omitempty"`
+	// compatibilityGated records that this instance could not receive an
+	// upstream because it lacks a declared compatibility capability. The body
+	// omits that upstream, so admission must keep the instance out of the pool.
+	compatibilityGated bool
 }
 
 // egressProxy is the snapshot projection of one proxy profile: the internal
@@ -196,6 +200,9 @@ type upstream struct {
 	// WireProtocol is omitted for nil so a deployment that never declares one
 	// keeps publishing the phase-one upstream shape byte for byte.
 	WireProtocol *string `json:"wire_protocol,omitempty"`
+	// Compatibility is omitted when the upstream has no overrides, keeping the
+	// phase-one body byte-compatible for deployments that never use presets.
+	Compatibility json.RawMessage `json:"compatibility,omitempty"`
 }
 
 // boundUpstream is one upstream row plus its egress binding before the

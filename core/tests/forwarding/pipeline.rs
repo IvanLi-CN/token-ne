@@ -2,7 +2,7 @@ use axum::{
     Router,
     body::{Body, to_bytes},
     extract::State,
-    http::{HeaderValue, Request, StatusCode, header},
+    http::{HeaderMap, HeaderValue, Request, StatusCode, header},
     response::IntoResponse,
     routing::post,
 };
@@ -186,6 +186,161 @@ async fn retries_503_then_forwards_unchanged_success_and_rewrites_request_once()
     let bytes = to_bytes(response.into_body(), 1024).await.unwrap();
     assert_eq!(&bytes[..], br#"{"id":"raw","usage":{"total_tokens":9}}"#);
     assert_eq!(attempts.load(Ordering::SeqCst), 2);
+}
+
+#[tokio::test]
+async fn compatibility_applies_path_headers_and_a_stable_session_across_retries() {
+    let attempts = Arc::new(AtomicUsize::new(0));
+    type Captured = (Option<String>, Option<String>, Option<String>, Value);
+    let seen: Arc<Mutex<Vec<Captured>>> = Arc::new(Mutex::new(Vec::new()));
+    let counter = attempts.clone();
+    let recorder = seen.clone();
+    let target = upstream(Router::new().route(
+        // The preset path, not the default `/v1/chat/completions`.
+        "/chat/completions",
+        post(move |request: Request<Body>| {
+            let attempt = counter.fetch_add(1, Ordering::SeqCst);
+            let headers = request.headers().clone();
+            async move {
+                let bytes = to_bytes(request.into_body(), 1024).await.unwrap();
+                let body: Value = serde_json::from_slice(&bytes).unwrap();
+                recorder.lock().unwrap().push((
+                    headers
+                        .get("x-title")
+                        .and_then(|value| value.to_str().ok())
+                        .map(str::to_owned),
+                    headers
+                        .get("x-opencode-session")
+                        .and_then(|value| value.to_str().ok())
+                        .map(str::to_owned),
+                    headers
+                        .get("authorization")
+                        .and_then(|value| value.to_str().ok())
+                        .map(str::to_owned),
+                    body,
+                ));
+                if attempt == 0 {
+                    (StatusCode::SERVICE_UNAVAILABLE, "try again").into_response()
+                } else {
+                    (
+                        StatusCode::OK,
+                        [(axum::http::header::CONTENT_TYPE, "application/json")],
+                        "{\"id\":\"raw\",\"usage\":{\"total_tokens\":9}}",
+                    )
+                        .into_response()
+                }
+            }
+        }),
+    ))
+    .await;
+    let state = configured_with(target, |config| {
+        for feature in [
+            "upstream_endpoint_paths",
+            "upstream_request_headers",
+            "upstream_body_defaults",
+            "upstream_rewrite_ops",
+            "upstream_session_header",
+        ] {
+            config["features"][feature] = json!(true);
+        }
+        // Every candidate carries the same preset data: the retry switches
+        // upstreams and must still derive the same session value.
+        for upstream in config["upstreams"].as_array_mut().unwrap() {
+            upstream["compatibility"] = json!({
+                "endpoint_paths": {"chat_completions": "/chat/completions"},
+                "request_headers": {"X-Title": "token-ne"},
+                "body_defaults": {"temperature": 0.2},
+                "rewrite_ops": [{"op": "set", "path": "/compat_marker", "value": "once"}],
+                "session_header": {
+                    "name": "x-opencode-session",
+                    "source": "affinity",
+                    "hash": true
+                }
+            });
+        }
+    });
+    let response = respond(
+        core_router(ServerState::new(state, "control".into())),
+        json!({"model":"gpt-5","stream":false,"prompt_cache_key":"conv-1"}),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.headers()["x-token-ne-attempts"], "2");
+    assert_eq!(attempts.load(Ordering::SeqCst), 2);
+    let seen = seen.lock().unwrap();
+    assert_eq!(seen.len(), 2);
+    for (title, session, auth, body) in seen.iter() {
+        assert_eq!(title.as_deref(), Some("token-ne"));
+        assert_eq!(auth.as_deref(), Some("Bearer sk-example"));
+        let session = session.as_ref().expect("derived session header");
+        assert_eq!(session.len(), 32);
+        assert!(session.bytes().all(|b| b.is_ascii_hexdigit()));
+        assert_eq!(body["temperature"], 0.2);
+        assert_eq!(body["compat_marker"], "once");
+    }
+    assert_eq!(seen[0].1, seen[1].1, "retries reuse the same session value");
+    assert_eq!(seen[0].3["temperature"], 0.2);
+    assert_eq!(seen[1].3["temperature"], 0.2);
+    assert_eq!(seen[0].3["compat_marker"], "once");
+    assert_eq!(seen[1].3["compat_marker"], "once");
+}
+
+#[tokio::test]
+async fn uuid_session_header_is_stable_across_retries() {
+    let attempts = Arc::new(AtomicUsize::new(0));
+    let seen: Arc<Mutex<Vec<Option<String>>>> = Arc::new(Mutex::new(Vec::new()));
+    let counter = attempts.clone();
+    let recorder = seen.clone();
+    let target = upstream(Router::new().route(
+        "/v1/chat/completions",
+        post(move |headers: HeaderMap| {
+            let attempt = counter.fetch_add(1, Ordering::SeqCst);
+            recorder.lock().unwrap().push(
+                headers
+                    .get("x-session")
+                    .and_then(|value| value.to_str().ok())
+                    .map(str::to_owned),
+            );
+            async move {
+                if attempt == 0 {
+                    (StatusCode::SERVICE_UNAVAILABLE, "try again").into_response()
+                } else {
+                    (
+                        StatusCode::OK,
+                        [(axum::http::header::CONTENT_TYPE, "application/json")],
+                        "{\"id\":\"raw\"}",
+                    )
+                        .into_response()
+                }
+            }
+        }),
+    ))
+    .await;
+    let state = configured_with(target, |config| {
+        config["features"]["upstream_session_header"] = json!(true);
+        for upstream in config["upstreams"].as_array_mut().unwrap() {
+            upstream["compatibility"] = json!({
+                "session_header": {
+                    "name": "x-session",
+                    "source": "uuid",
+                    "hash": false
+                }
+            });
+        }
+    });
+    let response = respond(
+        core_router(ServerState::new(state, "control".into())),
+        json!({"model":"gpt-5","stream":false}),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let seen = seen.lock().unwrap();
+    assert_eq!(seen.len(), 2);
+    let first = seen[0].as_ref().expect("first session header");
+    let second = seen[1].as_ref().expect("second session header");
+    assert_eq!(first, second, "retries reuse the request UUID");
+    assert_eq!(first.len(), 36);
+    assert!(first.contains('-'));
 }
 
 #[tokio::test]

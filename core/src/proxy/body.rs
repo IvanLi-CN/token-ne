@@ -1,6 +1,7 @@
+use super::compat;
 use super::conversion::{self, Direction};
 use crate::compression::{ContentEncoding, EncodingError, encode_bytes};
-use crate::config::{RequestCompressionAlgorithm, RequestCompressionLevel};
+use crate::config::{Compatibility, RequestCompressionAlgorithm, RequestCompressionLevel};
 use axum::body::{Body, Bytes, to_bytes};
 use memchr::memmem;
 use serde_json::Value;
@@ -18,6 +19,8 @@ pub enum BodyError {
     UnsupportedEncoding,
     #[error("request contains fields that cannot be converted at {0}")]
     Conversion(String),
+    #[error("upstream compatibility override is invalid")]
+    Compatibility,
 }
 #[derive(Clone)]
 pub struct RequestBody {
@@ -54,7 +57,9 @@ impl RequestBody {
     }
     pub fn rewrite(&self, model: &str, inject_usage: bool) -> Result<Bytes, BodyError> {
         let mut snapshot = self.clone();
-        snapshot.rewrite_for_attempt(model, inject_usage)
+        snapshot
+            .rewrite_for_attempt(model, inject_usage, None, None)
+            .map(|(bytes, _)| bytes)
     }
 
     pub fn affinity_key(&self, headers: &axum::http::HeaderMap) -> Option<String> {
@@ -93,7 +98,9 @@ impl RequestBody {
         &mut self,
         model: &str,
         inject_usage: bool,
-    ) -> Result<Bytes, BodyError> {
+        compatibility: Option<&Compatibility>,
+        session: Option<&str>,
+    ) -> Result<(Bytes, bool), BodyError> {
         self.value["model"] = Value::String(model.into());
         if self.stream && inject_usage {
             let object = self.value.as_object_mut().ok_or(BodyError::Invalid)?;
@@ -103,9 +110,15 @@ impl RequestBody {
             let options = options.as_object_mut().ok_or(BodyError::Invalid)?;
             options.entry("include_usage").or_insert(Value::Bool(true));
         }
-        serde_json::to_vec(&self.value)
+        if let Some(compatibility) = compatibility {
+            compat::apply_body(compatibility, &mut self.value, session)
+                .map_err(|_| BodyError::Compatibility)?;
+        }
+        let usage_expected = usage_requested(&self.value, inject_usage);
+        let bytes = serde_json::to_vec(&self.value)
             .map(Bytes::from)
-            .map_err(|_| BodyError::Invalid)
+            .map_err(|_| BodyError::Invalid)?;
+        Ok((bytes, usage_expected))
     }
 }
 
@@ -189,6 +202,8 @@ mod tests {
                     "/v1/chat/completions",
                     RequestCompressionAlgorithm::Identity,
                     RequestCompressionLevel::Best,
+                    None,
+                    None,
                 )
                 .await
                 .unwrap()
@@ -232,6 +247,106 @@ mod tests {
             .await,
             "converted chat upstream must expect usage"
         );
+    }
+
+    #[tokio::test]
+    async fn compatibility_endpoint_path_overrides_the_upstream_path() {
+        use super::{ProxyBody, RequestBody};
+        use crate::compression::ContentEncoding;
+        use crate::config::{Compatibility, RequestCompressionAlgorithm, RequestCompressionLevel};
+        use std::collections::BTreeMap;
+
+        let raw = Bytes::from(
+            serde_json::to_vec(&serde_json::json!({"model":"m","messages":[]})).unwrap(),
+        );
+        let body = RequestBody::parse(raw.clone()).unwrap();
+        let mut proxy = ProxyBody::json(body, raw, ContentEncoding::Identity);
+        let compatibility = Compatibility {
+            endpoint_paths: BTreeMap::from([(
+                "chat_completions".into(),
+                "/chat/completions".into(),
+            )]),
+            ..Default::default()
+        };
+        let prepared = proxy
+            .prepare_for_attempt(
+                "m",
+                false,
+                None,
+                "/v1/chat/completions",
+                RequestCompressionAlgorithm::Identity,
+                RequestCompressionLevel::Balanced,
+                Some(&compatibility),
+                None,
+            )
+            .await
+            .unwrap();
+        assert_eq!(prepared.path, "/chat/completions");
+        assert!(
+            !prepared.rewritten,
+            "a path override alone is a passthrough"
+        );
+
+        // The path follows the converted upstream protocol, not the downstream one.
+        let compatibility = Compatibility {
+            endpoint_paths: BTreeMap::from([("responses".into(), "/responses".into())]),
+            ..Default::default()
+        };
+        let prepared = proxy
+            .prepare_for_attempt(
+                "m",
+                false,
+                Some(crate::proxy::conversion::Direction::ChatToResponses),
+                "/v1/chat/completions",
+                RequestCompressionAlgorithm::Identity,
+                RequestCompressionLevel::Balanced,
+                Some(&compatibility),
+                None,
+            )
+            .await
+            .unwrap();
+        assert_eq!(prepared.path, "/responses");
+    }
+
+    #[tokio::test]
+    async fn compatibility_body_overrides_force_a_rewrite() {
+        use super::{ProxyBody, RequestBody};
+        use crate::compression::ContentEncoding;
+        use crate::config::{Compatibility, RequestCompressionAlgorithm, RequestCompressionLevel};
+        use std::collections::BTreeMap;
+
+        let raw = Bytes::from(
+            serde_json::to_vec(&serde_json::json!({
+                "model":"m","temperature":0.1,"messages":[]
+            }))
+            .unwrap(),
+        );
+        let body = RequestBody::parse(raw.clone()).unwrap();
+        let mut proxy = ProxyBody::json(body, raw, ContentEncoding::Identity);
+        let compatibility = Compatibility {
+            body_defaults: BTreeMap::from([
+                ("temperature".into(), serde_json::json!(0.7)),
+                ("top_p".into(), serde_json::json!(0.9)),
+            ]),
+            ..Default::default()
+        };
+        let prepared = proxy
+            .prepare_for_attempt(
+                "m",
+                false,
+                None,
+                "/v1/chat/completions",
+                RequestCompressionAlgorithm::Identity,
+                RequestCompressionLevel::Balanced,
+                Some(&compatibility),
+                None,
+            )
+            .await
+            .unwrap();
+        assert!(prepared.rewritten);
+        let value: serde_json::Value = serde_json::from_slice(&prepared.bytes).unwrap();
+        assert_eq!(value["temperature"], 0.1);
+        assert_eq!(value["top_p"], 0.9);
     }
 
     #[test]
@@ -432,6 +547,8 @@ impl ProxyBody {
         downstream_path: &str,
         algorithm: RequestCompressionAlgorithm,
         preset: RequestCompressionLevel,
+        compatibility: Option<&Compatibility>,
+        session: Option<&str>,
     ) -> Result<PreparedBody, BodyError> {
         let target = match algorithm {
             RequestCompressionAlgorithm::Follow => self.encoding,
@@ -440,14 +557,26 @@ impl ProxyBody {
             RequestCompressionAlgorithm::Deflate => ContentEncoding::Deflate,
             RequestCompressionAlgorithm::Zstd => ContentEncoding::Zstd,
         };
-        let rewritten = direction.is_some() || self.needs_rewrite(model, inject_usage);
+        // An endpoint override replaces the default path for the upstream
+        // endpoint this attempt targets, after protocol conversion.
+        let kind = compat::endpoint_kind(downstream_path, direction);
+        let default_path = direction
+            .map(|direction| direction.path())
+            .unwrap_or(downstream_path);
+        let path = compat::endpoint_path(compatibility, kind)
+            .unwrap_or(default_path)
+            .to_owned();
+        let compatibility_body = matches!(&self.kind, ProxyKind::Json(_))
+            && compatibility.is_some_and(compat::touches_body);
+        let rewritten =
+            direction.is_some() || self.needs_rewrite(model, inject_usage) || compatibility_body;
         if !rewritten && target == self.encoding {
             let usage_expected = matches!(
                 &self.kind,
                 ProxyKind::Json(body) if usage_requested(&body.value, inject_usage)
             );
             return Ok(PreparedBody {
-                path: downstream_path.to_owned(),
+                path,
                 bytes: self.raw.clone(),
                 encoding: target,
                 decoded_len: self.decoded_len(),
@@ -462,38 +591,50 @@ impl ProxyBody {
                 usage_expected,
             });
         }
-        let mut usage_expected = false;
-        let logical = match (&self.kind, direction) {
-            (ProxyKind::Json(body), Some(direction)) => {
-                let mut value = conversion::request(&body.value, direction)
-                    .map_err(|error| BodyError::Conversion(error.param))?;
-                value["model"] = Value::String(model.into());
-                if body.stream && inject_usage {
-                    inject_stream_usage(&mut value)?;
+        let mut usage_expected = matches!(
+            &self.kind,
+            ProxyKind::Json(body) if usage_requested(&body.value, inject_usage)
+        );
+        let logical = match direction {
+            Some(direction) => match &self.kind {
+                ProxyKind::Json(body) => {
+                    let mut value = conversion::request(&body.value, direction)
+                        .map_err(|error| BodyError::Conversion(error.param))?;
+                    value["model"] = Value::String(model.into());
+                    if body.stream && inject_usage {
+                        inject_stream_usage(&mut value)?;
+                    }
+                    if let Some(compatibility) = compatibility {
+                        compat::apply_body(compatibility, &mut value, session)
+                            .map_err(|_| BodyError::Compatibility)?;
+                    }
+                    usage_expected = usage_requested(&value, false);
+                    serde_json::to_vec(&value)
+                        .map(Bytes::from)
+                        .map_err(|_| BodyError::Invalid)?
                 }
-                usage_expected = usage_requested(&value, false);
-                serde_json::to_vec(&value)
-                    .map(Bytes::from)
-                    .map_err(|_| BodyError::Invalid)?
-            }
-            (ProxyKind::Multipart(_), Some(_)) => {
-                return Err(BodyError::Conversion("multipart".into()));
-            }
-            (ProxyKind::Json(body), None) if rewritten => {
-                usage_expected = usage_requested(&body.value, inject_usage);
-                body.rewrite(model, inject_usage)?
-            }
-            (ProxyKind::Multipart(body), None) if rewritten => body.rewrite(model)?,
-            _ => {
-                if let ProxyKind::Json(body) = &self.kind {
-                    usage_expected = usage_requested(&body.value, inject_usage);
+                ProxyKind::Multipart(_) => {
+                    return Err(BodyError::Conversion("multipart".into()));
                 }
-                self.logical_bytes()
-            }
+            },
+            None if rewritten => match &self.kind {
+                ProxyKind::Json(body) => {
+                    // Rewrite a snapshot: retries must start from the original
+                    // request, not from the previous attempt's mutated value.
+                    let mut snapshot = body.clone();
+                    let (bytes, expected) = snapshot.rewrite_for_attempt(
+                        model,
+                        inject_usage,
+                        compatibility,
+                        session,
+                    )?;
+                    usage_expected = expected;
+                    bytes
+                }
+                ProxyKind::Multipart(body) => body.rewrite(model)?,
+            },
+            None => self.logical_bytes(),
         };
-        let path = direction
-            .map(|direction| direction.path().to_owned())
-            .unwrap_or_else(|| downstream_path.to_owned());
         let decoded_len = logical.len();
         let content_type = if rewritten && matches!(&self.kind, ProxyKind::Multipart(_)) {
             match &self.kind {

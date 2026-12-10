@@ -20,6 +20,7 @@ export const queryKeys = {
   conversationAffinity: (downstream: string, prompt: string) =>
     ["live", "affinity", downstream, prompt] as const,
   models: ["models"] as const,
+  upstreamProviders: ["upstream-providers"] as const,
   upstreams: ["upstreams"] as const,
   upstreamsTrash: ["upstreams", "trash"] as const,
   upstreamsIncludingArchived: ["upstreams", "including-archived"] as const,

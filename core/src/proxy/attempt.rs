@@ -82,6 +82,7 @@ pub(super) struct SendRequest<'a> {
     pub query: Option<&'a str>,
     pub incoming: &'a HeaderMap,
     pub request_id: &'a str,
+    pub session_value: Option<&'a str>,
     pub body: PreparedBody,
     pub deadline: Instant,
     pub first_byte: Duration,
@@ -96,6 +97,7 @@ pub(super) async fn send(request: SendRequest<'_>) -> Result<UpstreamResponse, F
         query,
         incoming,
         request_id,
+        session_value,
         body,
         deadline,
         first_byte,
@@ -108,7 +110,7 @@ pub(super) async fn send(request: SendRequest<'_>) -> Result<UpstreamResponse, F
     timeout_at(deadline, async {
         let url = upstream::target_url(target, path, query, options)
             .map_err(|_| Failure::fixed(StatusCode::BAD_GATEWAY, PROTOCOL_ERROR))?;
-        let mut headers = upstream::request_headers(incoming, target, request_id)
+        let mut headers = upstream::request_headers(incoming, target, request_id, session_value)
             .map_err(|_| Failure::fixed(StatusCode::INTERNAL_SERVER_ERROR, "internal_error"))?;
         headers.insert(
             axum::http::header::CONTENT_LENGTH,

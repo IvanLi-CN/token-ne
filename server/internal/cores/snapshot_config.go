@@ -3,6 +3,8 @@ package cores
 import (
 	"encoding/json"
 	"strconv"
+
+	"github.com/IvanLi-CN/token-ne/server/internal/store"
 )
 
 // renderSchemaOne rewrites the assembled body into the shape a schema 1 core
@@ -73,6 +75,21 @@ func renderSchemaOne(c *configBody) error {
 	// degraded feature.
 	c.ModelRoutes = nil
 	delete(c.Features, FeatureModelNameRouting)
+	// A schema 1 core has no compatibility decoder. The per-core section already
+	// removes upstreams that need a capability this core did not declare; drop the
+	// field and its flags unconditionally so a schema 1 body never carries them.
+	for i := range c.Upstreams {
+		c.Upstreams[i].Compatibility = nil
+	}
+	for _, feature := range []string{
+		store.FeatureUpstreamEndpointPaths,
+		store.FeatureUpstreamRequestHeaders,
+		store.FeatureUpstreamBodyDefaults,
+		store.FeatureUpstreamRewriteOps,
+		store.FeatureUpstreamSessionHeader,
+	} {
+		delete(c.Features, feature)
+	}
 	return nil
 }
 

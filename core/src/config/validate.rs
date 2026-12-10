@@ -2,6 +2,7 @@ use super::types::{
     Config, MatchType, RequestCompressionAlgorithm, RequestCompressionLevel, ValidationOptions,
 };
 use crate::glob;
+use crate::proxy::compat;
 use chrono::{DateTime, NaiveDate, Utc};
 use std::collections::HashSet;
 use std::net::IpAddr;
@@ -274,7 +275,7 @@ impl Config {
     }
 
     fn validate_upstreams(&self, options: &ValidationOptions) -> Result<()> {
-        for u in &self.upstreams {
+        for (i, u) in self.upstreams.iter().enumerate() {
             canonical_uuid(&u.id, "upstreams.id")?;
             text(&u.name, 128, "upstreams.name")?;
             validate_upstream_url(&u.base_url, options)?;
@@ -292,6 +293,10 @@ impl Config {
             {
                 range(t, 100, DAY_MS, "upstreams.timeout_ms")?;
             }
+            if let Some(compatibility) = &u.compatibility {
+                compat::validate_compatibility(compatibility)
+                    .map_err(|path| ConfigError(format!("upstreams[{i}].compatibility.{path}")))?;
+            }
         }
         require(
             self.features.http_compression
@@ -305,7 +310,49 @@ impl Config {
             self.features.protocol_conversion
                 || self.upstreams.iter().all(|u| u.wire_protocol.is_none()),
             "features.protocol_conversion",
-        )
+        )?;
+        self.validate_compatibility_features()
+    }
+
+    /// Every non-empty compatibility field depends on the matching capability.
+    /// A snapshot must never publish an override the core would silently drop.
+    fn validate_compatibility_features(&self) -> Result<()> {
+        for upstream in &self.upstreams {
+            let Some(compatibility) = &upstream.compatibility else {
+                continue;
+            };
+            for (used, declared, feature) in [
+                (
+                    !compatibility.endpoint_paths.is_empty(),
+                    self.features.upstream_endpoint_paths,
+                    "upstream_endpoint_paths",
+                ),
+                (
+                    !compatibility.request_headers.is_empty(),
+                    self.features.upstream_request_headers,
+                    "upstream_request_headers",
+                ),
+                (
+                    !compatibility.body_defaults.is_empty(),
+                    self.features.upstream_body_defaults,
+                    "upstream_body_defaults",
+                ),
+                (
+                    !compatibility.rewrite_ops.is_empty()
+                        || compatibility.transform_options.is_some(),
+                    self.features.upstream_rewrite_ops,
+                    "upstream_rewrite_ops",
+                ),
+                (
+                    compatibility.session_header.is_some(),
+                    self.features.upstream_session_header,
+                    "upstream_session_header",
+                ),
+            ] {
+                require(!used || declared, &format!("features.{feature}"))?;
+            }
+        }
+        Ok(())
     }
 
     /// Schema 3 makes the tier canonical and keeps `enabled` as the core's

@@ -24,6 +24,11 @@ func upstreamInTx(ctx context.Context, tx pgx.Tx, id string) (Upstream, error) {
 // restore and purge. Ciphertext, nonce and plaintext are excluded by the
 // Upstream JSON tags, so no credential can enter the audit log.
 func upstreamActionPayload(reason *string, before Upstream) json.RawMessage {
+	if raw := NormalizeCompatibility(before.Compatibility); len(raw) > 0 {
+		before.Compatibility = CompatibilityAudit(raw)
+	} else {
+		before.Compatibility = nil
+	}
 	payload := map[string]any{"before": before}
 	if reason != nil {
 		payload["reason"] = *reason

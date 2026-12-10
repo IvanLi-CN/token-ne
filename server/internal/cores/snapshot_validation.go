@@ -64,6 +64,7 @@ var upstreamFieldSet = map[string]bool{
 	"request_compression_algorithm": true,
 	"wire_protocol":                 true,
 	"image_max_attempts":            true,
+	"compatibility":                 true,
 }
 
 type snapshotRoute struct {
@@ -150,6 +151,9 @@ func ValidateSnapshot(body []byte) error {
 		return err
 	}
 	if err := validateProtocols(envelope); err != nil {
+		return err
+	}
+	if err := validateCompatibility(envelope); err != nil {
 		return err
 	}
 	if err := validateImageAttemptBudget(envelope); err != nil {
@@ -322,6 +326,27 @@ func collectReferences(envelope snapshotEnvelope) (map[string]bool, map[string]b
 		upstreams[u.ID] = true
 	}
 	return models, upstreams, nil
+}
+
+// validateCompatibility mirrors the management validation and the core's
+// capability rule: a non-empty compatibility object must be valid, and every
+// feature it uses must be true in the same snapshot.
+func validateCompatibility(envelope snapshotEnvelope) error {
+	for i, item := range envelope.Upstreams {
+		raw, ok := item["compatibility"]
+		if !ok || !nonNullJSON(raw) {
+			continue
+		}
+		if e := store.ValidateCompatibility(raw); e != nil {
+			return snapshotReject(fmt.Sprintf("upstreams[%d].%s", i, e.Path), e.Reason)
+		}
+		for _, feature := range store.CompatibilityFeatures(raw) {
+			if active, _ := featureTrue(envelope.Features, feature); !active {
+				return snapshotReject(fmt.Sprintf("upstreams[%d].compatibility", i), "feature must be true: "+feature)
+			}
+		}
+	}
+	return nil
 }
 
 // validatePolicyRules resolves policy references, enforces one policy per
@@ -705,6 +730,11 @@ func validateSchemaOneEnvelope(envelope snapshotEnvelope) error {
 	for i, item := range envelope.Upstreams {
 		if raw, ok := item["wire_protocol"]; ok && nonNullJSON(raw) {
 			return snapshotReject(fmt.Sprintf("upstreams[%d].wire_protocol", i), "a schema 1 snapshot must not carry a wire protocol")
+		}
+	}
+	for i, item := range envelope.Upstreams {
+		if raw, ok := item["compatibility"]; ok && nonNullJSON(raw) {
+			return snapshotReject(fmt.Sprintf("upstreams[%d].compatibility", i), "a schema 1 snapshot must not carry compatibility")
 		}
 	}
 	models := map[string]bool{}

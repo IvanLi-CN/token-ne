@@ -18,6 +18,7 @@
 - [产品版本发布 Spec](./specs/product-version-release/SPEC.md)：target-only 手动发布、统一版本、不可变身份、latest 部署通道、同版本 core 自动部署和恢复边界。
 - [管理员 OIDC 登录 Spec](./specs/oidc-admin-login/SPEC.md)：Authelia 管理登录、身份绑定、本地登录 break-glass、配置优先级和会话 TTL。
 - [模型与上游管理 Spec](./specs/model-upstream-management/SPEC.md)：上游模型目录、目录绑定、上游承接策略、模型名称路由、价格档案和第三方价格同步边界。
+- [上游厂商预设 Spec](./specs/upstream-provider-presets/SPEC.md)：厂商预设目录、编辑器自动填充与替换、网关侧请求覆盖、端点路径、会话头派生与能力门禁。
 - [模型归属更正 Spec](./specs/model-attribution-correction/SPEC.md)：历史用量记录的系统模型归属更正、单表 JSONB 审计与整批撤销。
 - [价格时间轴与历史费用重算 Spec](./specs/price-timeline/SPEC.md)：每个模型与上游覆盖的价格区段、事件时点计价、异步重算批次与逐区段结果。
 - [上游出站代理 Spec](./specs/egress-proxy/SPEC.md)：Xray 单例、内部 SOCKS5 端点、staged 交换、核心能力门禁与用量归属。
@@ -80,3 +81,4 @@
 - [ADR 0037：请求详情保留上游结构化错误字段](./adr/0037-upstream-error-detail-persistence.md)
 - [ADR 0039：归档、回收站与不可变价格历史](./adr/0039-archive-recycle-bin-and-immutable-price-history.md)
 - [ADR 0042：生图端点在未计费失败上的重试](./adr/0042-image-endpoint-uncharged-failure-retry.md)
+- [ADR 0048：上游厂商预设是控制面数据，不是 per-provider 代码](./adr/0048-upstream-provider-presets-are-data.md)
