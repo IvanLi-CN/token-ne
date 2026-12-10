@@ -14,6 +14,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/IvanLi-CN/token-ne/server/internal/store"
+	"github.com/IvanLi-CN/token-ne/server/internal/upstreampolicy"
 	"github.com/google/uuid"
 )
 
@@ -110,17 +111,17 @@ func ValidateUpstream(u store.Upstream, allowInsecure bool) []Detail {
 	}
 	host := v.Hostname()
 	if allowInsecure {
-		if blockedRelaxedHost(host) {
+		if upstreampolicy.BlockedRelaxedHost(host) {
 			return detail("base_url", "cloud metadata hostnames are not allowed")
 		}
-		if ip := net.ParseIP(host); ip != nil && blockedInsecureIP(ip) {
+		if ip := net.ParseIP(host); ip != nil && upstreampolicy.BlockedInsecureIP(ip) {
 			return detail("base_url", "link-local, metadata and non-unicast addresses are not allowed")
 		}
 	} else {
-		if ip := net.ParseIP(host); ip != nil && !publicIP(ip) {
+		if ip := net.ParseIP(host); ip != nil && !upstreampolicy.PublicIP(ip) {
 			return detail("base_url", "private addresses are not allowed")
 		}
-		if blockedStrictHost(host) {
+		if upstreampolicy.BlockedStrictHost(host) {
 			return detail("base_url", "private addresses are not allowed")
 		}
 	}
@@ -222,42 +223,4 @@ func boundedPageLimit(s string, max int) (int, error) {
 		return 0, fmt.Errorf("limit must be between 1 and %d", max)
 	}
 	return n, nil
-}
-func publicIP(ip net.IP) bool {
-	if !ip.IsGlobalUnicast() || ip.IsPrivate() || ip.IsLoopback() || ip.IsLinkLocalUnicast() {
-		return false
-	}
-	for _, s := range []string{"100.64.0.0/10", "192.0.0.0/24", "192.0.2.0/24", "198.18.0.0/15", "198.51.100.0/24", "203.0.113.0/24", "240.0.0.0/4", "2001:db8::/32"} {
-		_, n, _ := net.ParseCIDR(s)
-		if n.Contains(ip) {
-			return false
-		}
-	}
-	return true
-}
-
-// blockedInsecureIP is the address class the relaxed policy still refuses:
-// link-local (including the cloud metadata endpoint), CGNAT (including
-// 100.100.100.200), unspecified, multicast and broadcast. Private, loopback and
-// IPv6 ULA targets are the point of the relaxed policy.
-func blockedInsecureIP(ip net.IP) bool {
-	if ip == nil || ip.IsUnspecified() || ip.IsMulticast() || ip.IsLinkLocalUnicast() || ip.Equal(net.IPv4bcast) {
-		return true
-	}
-	_, cgnat, _ := net.ParseCIDR("100.64.0.0/10")
-	return cgnat.Contains(ip)
-}
-
-// blockedStrictHost rejects LAN and metadata aliases that would bypass the
-// strict address policy without a DNS lookup.
-func blockedStrictHost(host string) bool {
-	h := strings.ToLower(strings.TrimSuffix(host, "."))
-	return h == "localhost" || strings.HasSuffix(h, ".localhost") || strings.HasSuffix(h, ".local") || h == "metadata.google.internal"
-}
-
-// blockedRelaxedHost keeps cloud metadata aliases unreachable even when the
-// administrator relaxes the policy. localhost and .local are ordinary LAN
-// targets and stay available.
-func blockedRelaxedHost(host string) bool {
-	return strings.ToLower(strings.TrimSuffix(host, ".")) == "metadata.google.internal"
 }

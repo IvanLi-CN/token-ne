@@ -35,8 +35,26 @@ pub struct Config {
     #[serde(default)]
     pub affinity_preferences: Option<AffinityPreferences>,
     /// 管理员保存的放宽出站策略；缺失时沿用部署环境变量。
-    #[serde(default)]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_present"
+    )]
     pub upstream_egress: Option<UpstreamEgress>,
+}
+
+/// A present `null` is not the same as an absent override: it would silently
+/// fall back to the deployment default while the publisher believed a policy
+/// was in force. Reject it at the config boundary.
+fn deserialize_present<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    match Option::<T>::deserialize(deserializer)? {
+        Some(value) => Ok(Some(value)),
+        None => Err(<D::Error as serde::de::Error>::custom("must be an object")),
+    }
 }
 
 /// 系统设置下发的上游出站策略。字段存在即覆盖部署默认值。

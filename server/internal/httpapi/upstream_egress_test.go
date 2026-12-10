@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net"
 	"net/http"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/IvanLi-CN/token-ne/server/internal/config"
 	"github.com/IvanLi-CN/token-ne/server/internal/store"
+	"github.com/google/uuid"
 )
 
 func upstreamEgressTestAPI(t *testing.T, allowPrivate bool) (http.Handler, *fakeRepo, config.Config, *http.Cookie) {
@@ -101,7 +103,7 @@ func TestUpstreamEgressDisableRejectsActiveInsecureUpstreams(t *testing.T) {
 			t.Fatalf("%s conflict: %d %s", tc.name, w.Code, w.Body.String())
 		}
 	}
-	f.upstreams["u1"] = store.Upstream{ID: "u1", Name: "Public", BaseURL: "https://api.example.com"}
+	f.upstreams["u1"] = store.Upstream{ID: "u1", Name: "Public", BaseURL: "https://8.8.8.8"}
 	w := request(h, cfg, cookie, "PUT", "/api/settings/upstream-egress", `{"allow_insecure_upstreams":false}`)
 	if w.Code != 200 {
 		t.Fatalf("strict-compatible upstream: %d %s", w.Code, w.Body.String())
@@ -188,6 +190,62 @@ func TestUpstreamEgressConflictCheckerResolvesHostnames(t *testing.T) {
 	conflicts, err = upstreamEgressConflicts(context.Background(), rows, lookup)
 	if err != nil || len(conflicts) != 0 {
 		t.Fatalf("unresolvable hostname: %v %+v", err, conflicts)
+	}
+	lookup = func(context.Context, string) ([]net.IPAddr, error) {
+		return []net.IPAddr{{IP: net.ParseIP("8.8.8.8")}}, nil
+	}
+	conflicts, err = upstreamEgressConflicts(context.Background(), rows, lookup)
+	if err != nil || len(conflicts) != 0 {
+		t.Fatalf("public resolution: %v %+v", err, conflicts)
+	}
+}
+
+func TestUpstreamEgressHandlerUsesDatabasePolicy(t *testing.T) {
+	body := `{"name":"lan","kind":"api_key","base_url":"http://127.0.0.1:11434","auth_style":"bearer","api_key":"sk-test","enabled":true,"models":[]}`
+	h, f, cfg, cookie := upstreamEgressTestAPI(t, false)
+	allow := true
+	f.upstreamEgress = &allow
+	w := request(h, cfg, cookie, "POST", "/api/upstreams", body)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("database override create: %d %s", w.Code, w.Body.String())
+	}
+	var created store.Upstream
+	if err := json.Unmarshal(w.Body.Bytes(), &created); err != nil || created.ID == "" {
+		t.Fatalf("created upstream: %v %s", err, w.Body.String())
+	}
+	deny := false
+	f.upstreamEgress = &deny
+	w = request(h, cfg, cookie, "POST", "/api/upstreams/"+created.ID+"/test", "")
+	if w.Code != http.StatusUnprocessableEntity || !strings.Contains(w.Body.String(), "base_url") {
+		t.Fatalf("database strict connection test: %d %s", w.Code, w.Body.String())
+	}
+	w = request(h, cfg, cookie, "POST", "/api/upstreams/models/fetch", `{"base_url":"http://127.0.0.1:1","auth_style":"bearer","api_key":"sk-test"}`)
+	if w.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("database strict model preview: %d %s", w.Code, w.Body.String())
+	}
+
+	h, _, cfg, cookie = upstreamEgressTestAPI(t, true)
+	w = request(h, cfg, cookie, "POST", "/api/upstreams/models/fetch", `{"base_url":"http://127.0.0.1:1","auth_style":"bearer","api_key":"sk-test"}`)
+	if w.Code == http.StatusUnprocessableEntity {
+		t.Fatalf("environment relaxed model preview was rejected: %d %s", w.Code, w.Body.String())
+	}
+}
+
+func TestUpstreamSaveMapsEgressConflict(t *testing.T) {
+	h, f, cfg, cookie := upstreamEgressTestAPI(t, false)
+	f.saveErr = &store.UpstreamEgressConflictError{Path: "base_url", Reason: "must use https"}
+	w := request(h, cfg, cookie, "POST", "/api/upstreams", `{"name":"race","kind":"api_key","base_url":"https://8.8.8.8","auth_style":"bearer","api_key":"sk-test","enabled":true,"models":[]}`)
+	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "insecure_upstreams_present") || !strings.Contains(w.Body.String(), "base_url") {
+		t.Fatalf("save egress conflict: %d %s", w.Code, w.Body.String())
+	}
+}
+
+func TestRestoreUpstreamMapsEgressConflict(t *testing.T) {
+	h, f, cfg, cookie := upstreamEgressTestAPI(t, false)
+	f.restoreErr = &store.UpstreamEgressConflictError{Path: "base_url", Reason: "must use https"}
+	w := request(h, cfg, cookie, "POST", "/api/upstreams/"+uuid.NewString()+"/restore", "")
+	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "insecure_upstreams_present") || !strings.Contains(w.Body.String(), "base_url") {
+		t.Fatalf("restore egress conflict: %d %s", w.Code, w.Body.String())
 	}
 }
 

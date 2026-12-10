@@ -1,7 +1,7 @@
 //! 上游出站策略：快照字段覆盖部署默认值，能力标记与地址类别仍在 core 内复核。
 
 use serde_json::{Value, json};
-use token_ne_core::config::{Config, ConfigError, ValidationOptions};
+use token_ne_core::config::{Config, ConfigError, ValidationOptions, blocked_insecure_ip};
 
 const INSTANCE: &str = "0193f0c2-7b1a-7c3e-9f00-0000000000b1";
 const POSITIVE: &str = include_str!("../../tests/e2e/fixtures/config.snapshot.phase2.json");
@@ -123,5 +123,34 @@ fn deployment_relaxed_still_rejects_metadata_targets() {
             Err(error) => error,
         };
         assert_eq!(error.0, "upstreams.base_url", "{url}");
+    }
+}
+
+#[test]
+fn null_policy_is_rejected() {
+    let mut value: Value = serde_json::from_str(POSITIVE).expect("fixture is JSON");
+    value["features"]["upstream_insecure_egress"] = json!(true);
+    value["upstream_egress"] = Value::Null;
+    let bytes = serde_json::to_vec(&value).expect("snapshot serializes");
+    let error = match parse(&bytes, false) {
+        Ok(_) => panic!("null policy accepted"),
+        Err(error) => error,
+    };
+    assert_eq!(error.0, "upstream_egress");
+}
+
+#[test]
+fn blocked_insecure_ip_matches_the_relaxed_policy() {
+    for ip in [
+        "169.254.169.254",
+        "100.100.100.200",
+        "::ffff:169.254.169.254",
+        "fe80::1",
+        "224.0.0.1",
+    ] {
+        assert!(blocked_insecure_ip(ip.parse().unwrap()), "{ip}");
+    }
+    for ip in ["10.0.0.1", "127.0.0.1", "192.168.1.1", "fd00::1", "8.8.8.8"] {
+        assert!(!blocked_insecure_ip(ip.parse().unwrap()), "{ip}");
     }
 }

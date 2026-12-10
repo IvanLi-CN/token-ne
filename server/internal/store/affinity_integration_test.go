@@ -40,7 +40,7 @@ func affinityIntegrationStore(t *testing.T) (*Store, string, string, string) {
 			ID: u.id, Name: u.name, Kind: "api_key", BaseURL: u.url, AuthStyle: "bearer",
 			Hint: "test", Enabled: true, Connect: 10000, FirstByte: 90000, Idle: 300000,
 			Ciphertext: []byte("ciphertext"), Nonce: make([]byte, 12),
-		}, true, Audit{Actor: "test", Action: "upstream.create", Payload: []byte(`{}`)})
+		}, true, Audit{Actor: "test", Action: "upstream.create", Payload: []byte(`{}`)}, true)
 		if e != nil {
 			t.Fatal(e)
 		}

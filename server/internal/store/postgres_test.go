@@ -35,6 +35,8 @@ type fakeTx struct {
 	deleteErr, errorAudit error
 	commit, rollback      bool
 	row                   pgx.Row
+	rowFor                func(string) pgx.Row
+	systemStateMissing    bool
 }
 
 func (f *fakeTx) Exec(_ context.Context, q string, args ...any) (pgconn.CommandTag, error) {
@@ -50,15 +52,23 @@ func (f *fakeTx) Exec(_ context.Context, q string, args ...any) (pgconn.CommandT
 }
 func (f *fakeTx) QueryRow(_ context.Context, q string, _ ...any) pgx.Row {
 	f.queries = append(f.queries, q)
+	if f.rowFor != nil {
+		if row := f.rowFor(q); row != nil {
+			return row
+		}
+	}
 	switch {
 	case strings.Contains(q, "select exists(select 1 from upstreams"):
 		return boolRow(true)
 	case strings.Contains(q, "from unnest("):
 		return fakeRowErr{pgx.ErrNoRows}
+	case f.systemStateMissing && strings.Contains(q, "from system_state where key="):
+		return fakeRowErr{pgx.ErrNoRows}
 	default:
 		return f.row
 	}
 }
+
 func (f *fakeTx) Query(_ context.Context, q string, _ ...any) (pgx.Rows, error) {
 	f.queries = append(f.queries, q)
 	return emptyRows{}, nil
@@ -95,6 +105,41 @@ func (upstreamRow) Scan(dst ...any) error {
 			*p = v.(int)
 		case *time.Time:
 			*p = v.(time.Time)
+		case *[]byte:
+			*p = v.([]byte)
+		}
+	}
+	return nil
+}
+
+type archivedUpstreamRow struct{}
+
+func (archivedUpstreamRow) Scan(dst ...any) error {
+	values := []any{"id", "upstream", "api_key", "http://192.168.1.20", "bearer", "1234", true, "standard", 10000, 90000, 300000, 1, time.Now(), time.Now(), []byte{1}, []byte{2}, nil, nil, nil, nil, nil, `{"type":"manual"}`, time.Now(), "tester", "repair"}
+	for i, v := range values {
+		switch p := dst[i].(type) {
+		case *string:
+			*p = v.(string)
+		case *bool:
+			*p = v.(bool)
+		case *int:
+			*p = v.(int)
+		case *time.Time:
+			*p = v.(time.Time)
+		case **time.Time:
+			if v == nil {
+				*p = nil
+			} else {
+				t := v.(time.Time)
+				*p = &t
+			}
+		case **string:
+			if v == nil {
+				*p = nil
+			} else {
+				s := v.(string)
+				*p = &s
+			}
 		case *[]byte:
 			*p = v.([]byte)
 		}
@@ -150,16 +195,17 @@ func (r fakeRowErr) Scan(...any) error { return r.err }
 
 func auditID() string { return "0193f0c2-7b1a-7c3e-9f00-0000000000aa" }
 func TestUpstreamReplacementRollback(t *testing.T) {
-	tx := &fakeTx{row: upstreamRow{}}
+	tx := &fakeTx{row: upstreamRow{}, systemStateMissing: true}
 	s := &Store{Pool: fakeDB{tx: tx}}
-	_, e := s.SaveUpstream(context.Background(), Upstream{ID: "id", Models: []Capability{{ModelID: "missing"}}}, false, Audit{})
+	_, e := s.SaveUpstream(context.Background(), Upstream{ID: "id", Models: []Capability{{ModelID: "missing"}}}, false, Audit{}, true)
 	if !errors.Is(e, ErrReference) || tx.commit || !tx.rollback {
 		t.Fatal("invalid replacement must roll back")
 	}
-	if len(tx.queries) != 7 || !strings.Contains(tx.queries[0], "pg_advisory_xact_lock") ||
-		!strings.Contains(tx.queries[2], "select exists(select 1 from upstreams") ||
-		!strings.Contains(tx.queries[3], "from unnest(") || !strings.Contains(tx.queries[4], "update upstream_models") ||
-		!strings.Contains(tx.queries[5], "update upstream_models") || !strings.HasPrefix(tx.queries[6], "insert into upstream_models") {
+	if len(tx.queries) != 8 || !strings.Contains(tx.queries[0], "pg_advisory_xact_lock") ||
+		!strings.Contains(tx.queries[1], "from system_state where key=") ||
+		!strings.Contains(tx.queries[3], "select exists(select 1 from upstreams") ||
+		!strings.Contains(tx.queries[4], "from unnest(") || !strings.Contains(tx.queries[5], "update upstream_models") ||
+		!strings.Contains(tx.queries[6], "update upstream_models") || !strings.HasPrefix(tx.queries[7], "insert into upstream_models") {
 		t.Fatalf("capabilities must be replaced within the parent transaction: %v", tx.queries)
 	}
 	for _, query := range tx.queries {
@@ -357,6 +403,111 @@ func TestBootstrapExistingAdminUnchanged(t *testing.T) {
 	for _, q := range tx.queries {
 		if strings.HasPrefix(q, "insert into admin_users") || strings.HasPrefix(q, "update admin_users") {
 			t.Fatal("existing administrator overwritten")
+		}
+	}
+}
+
+func TestSetUpstreamEgressConflictRollsBack(t *testing.T) {
+	tx := &fakeTx{}
+	s := &Store{Pool: fakeDB{tx: tx}}
+	allow := false
+	checked := false
+	conflicts, e := s.SetUpstreamEgress(context.Background(), &allow, Audit{Actor: "tester", Action: "settings.upstream_egress.update"}, func([]Upstream) ([]UpstreamEgressConflict, error) {
+		checked = true
+		return []UpstreamEgressConflict{{ID: "u1", Name: "LAN", Reason: "must use https"}}, nil
+	})
+	if e != nil || !checked || len(conflicts) != 1 || tx.commit || !tx.rollback {
+		t.Fatalf("conflict transaction: err=%v checked=%v conflicts=%v commit=%v rollback=%v", e, checked, conflicts, tx.commit, tx.rollback)
+	}
+	for _, q := range tx.queries {
+		if strings.Contains(q, "insert into system_state") || strings.Contains(q, "delete from system_state") || strings.Contains(q, "insert into audit_events") {
+			t.Fatalf("conflict path wrote state: %v", tx.queries)
+		}
+	}
+}
+
+func TestSetUpstreamEgressResetDeletesOverride(t *testing.T) {
+	tx := &fakeTx{}
+	s := &Store{Pool: fakeDB{tx: tx}}
+	if _, e := s.SetUpstreamEgress(context.Background(), nil, Audit{Actor: "tester", Action: "settings.upstream_egress.reset"}, nil); e != nil {
+		t.Fatal(e)
+	}
+	if !tx.commit || len(tx.queries) != 3 || !strings.HasPrefix(tx.queries[1], "delete from system_state") || !strings.HasPrefix(tx.queries[2], "insert into audit_events") {
+		t.Fatalf("reset transaction: %v", tx.queries)
+	}
+}
+
+func TestSetUpstreamEgressValueUpserts(t *testing.T) {
+	tx := &fakeTx{}
+	s := &Store{Pool: fakeDB{tx: tx}}
+	allow := false
+	if _, e := s.SetUpstreamEgress(context.Background(), &allow, Audit{Actor: "tester", Action: "settings.upstream_egress.update"}, nil); e != nil {
+		t.Fatal(e)
+	}
+	if !tx.commit || len(tx.queries) != 3 || !strings.HasPrefix(tx.queries[1], "insert into system_state") || !strings.HasPrefix(tx.queries[2], "insert into audit_events") {
+		t.Fatalf("value transaction: %v", tx.queries)
+	}
+}
+
+func TestSetUpstreamEgressEnableSkipsScan(t *testing.T) {
+	tx := &fakeTx{}
+	s := &Store{Pool: fakeDB{tx: tx}}
+	allow := true
+	if _, e := s.SetUpstreamEgress(context.Background(), &allow, Audit{Actor: "tester", Action: "settings.upstream_egress.update"}, nil); e != nil {
+		t.Fatal(e)
+	}
+	for _, q := range tx.queries {
+		if strings.Contains(q, "from upstreams where archived_at is null") {
+			t.Fatalf("enable scanned upstreams: %v", tx.queries)
+		}
+	}
+	if !tx.commit {
+		t.Fatal("enable transaction not committed")
+	}
+}
+
+func TestRestoreUpstreamRejectsStrictPolicy(t *testing.T) {
+	tx := &fakeTx{}
+	tx.rowFor = func(q string) pgx.Row {
+		switch {
+		case strings.Contains(q, "from system_state where key="):
+			return boolRow(false)
+		case strings.Contains(q, "from upstreams where id="):
+			return archivedUpstreamRow{}
+		default:
+			return nil
+		}
+	}
+	s := &Store{Pool: fakeDB{tx: tx}}
+	_, e := s.RestoreUpstream(context.Background(), "id", nil, Audit{Actor: "tester", Action: "upstream.restore"}, false)
+	var conflict *UpstreamEgressConflictError
+	if !errors.As(e, &conflict) || conflict.Path != "base_url" || tx.commit || !tx.rollback {
+		t.Fatalf("restore strict policy: err=%v commit=%v rollback=%v", e, tx.commit, tx.rollback)
+	}
+	for _, q := range tx.queries {
+		if strings.Contains(q, "update upstreams set archived_at=null") || strings.Contains(q, "insert into audit_events") {
+			t.Fatalf("restore conflict wrote state: %v", tx.queries)
+		}
+	}
+}
+
+func TestSaveUpstreamRejectsStrictPolicy(t *testing.T) {
+	tx := &fakeTx{}
+	tx.rowFor = func(q string) pgx.Row {
+		if strings.Contains(q, "from system_state where key=") {
+			return boolRow(false)
+		}
+		return nil
+	}
+	s := &Store{Pool: fakeDB{tx: tx}}
+	_, e := s.SaveUpstream(context.Background(), Upstream{ID: "id", BaseURL: "http://192.168.1.20"}, false, Audit{Actor: "tester", Action: "upstream.update"}, false)
+	var conflict *UpstreamEgressConflictError
+	if !errors.As(e, &conflict) || conflict.Path != "base_url" || tx.commit || !tx.rollback {
+		t.Fatalf("save strict policy: err=%v commit=%v rollback=%v", e, tx.commit, tx.rollback)
+	}
+	for _, q := range tx.queries {
+		if strings.Contains(q, "update upstreams set") || strings.Contains(q, "insert into audit_events") {
+			t.Fatalf("save conflict wrote state: %v", tx.queries)
 		}
 	}
 }

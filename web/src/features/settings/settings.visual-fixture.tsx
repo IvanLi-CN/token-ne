@@ -59,7 +59,7 @@ window.fetch = async (input, init) => {
   if (url === "/api/settings/upstream-egress")
     return Response.json({
       allow_insecure_upstreams: false,
-      effective_source: { allow_insecure_upstreams: "environment" },
+      effective_source: { allow_insecure_upstreams: "default" },
     });
   return Response.json(
     {

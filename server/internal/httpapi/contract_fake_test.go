@@ -26,6 +26,8 @@ type fakeRepo struct {
 	audits            []store.Audit
 	pingErr           error
 	deleteErr         error
+	saveErr           error
+	restoreErr        error
 	saveModelErr      error
 	lastSavedModel    *store.Model
 	ingestFn          func(context.Context, usage.Batch) (usage.Result, error)
@@ -438,7 +440,10 @@ func (f *fakeRepo) ArchiveUpstream(_ context.Context, id string, reason *string,
 	return u, nil
 }
 
-func (f *fakeRepo) RestoreUpstream(_ context.Context, id string, reason *string, a store.Audit) (store.Upstream, error) {
+func (f *fakeRepo) RestoreUpstream(_ context.Context, id string, reason *string, a store.Audit, _ bool) (store.Upstream, error) {
+	if f.restoreErr != nil {
+		return store.Upstream{}, f.restoreErr
+	}
 	u, ok := f.upstreams[id]
 	if !ok {
 		return store.Upstream{}, store.ErrNotFound
@@ -469,7 +474,10 @@ func (f *fakeRepo) PurgeUpstream(_ context.Context, id string, reason *string, a
 	f.audits = append(f.audits, a)
 	return nil
 }
-func (f *fakeRepo) SaveUpstream(_ context.Context, u store.Upstream, create bool, a store.Audit) (store.Upstream, error) {
+func (f *fakeRepo) SaveUpstream(_ context.Context, u store.Upstream, create bool, a store.Audit, _ bool) (store.Upstream, error) {
+	if f.saveErr != nil {
+		return store.Upstream{}, f.saveErr
+	}
 	if u.Source.Type == "" {
 		u.Source = store.UpstreamSource{Type: "manual"}
 	}
@@ -536,8 +544,8 @@ func (f *fakeRepo) TouchSystemAPIKey(_ context.Context, id string) error {
 	return nil
 }
 
-func (f *fakeRepo) SaveUpstreamPhaseTwo(ctx context.Context, u store.Upstream, _ int64, a store.Audit) (store.Upstream, int64, error) {
-	v, err := f.SaveUpstream(ctx, u, false, a)
+func (f *fakeRepo) SaveUpstreamPhaseTwo(ctx context.Context, u store.Upstream, _ int64, a store.Audit, defaultAllowInsecure bool) (store.Upstream, int64, error) {
+	v, err := f.SaveUpstream(ctx, u, false, a, defaultAllowInsecure)
 	return v, 1, err
 }
 

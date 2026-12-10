@@ -9,6 +9,7 @@ import (
 
 	"github.com/IvanLi-CN/token-ne/server/internal/businesstime"
 	"github.com/IvanLi-CN/token-ne/server/internal/schedule"
+	"github.com/IvanLi-CN/token-ne/server/internal/upstreampolicy"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -343,8 +344,29 @@ func (s *Store) SetStreamUsageInjection(ctx context.Context, enabled bool, a Aud
 // administrator ever saved one. A missing row is the deployment default, not
 // an error.
 func (s *Store) UpstreamEgress(ctx context.Context) (bool, bool, error) {
+	return upstreamEgressFrom(ctx, s.Pool)
+}
+
+// UpstreamEgressConflictError means the current policy no longer permits the
+// upstream's base URL. The API maps it to a retryable 409.
+type UpstreamEgressConflictError struct {
+	Path   string
+	Reason string
+}
+
+func (e *UpstreamEgressConflictError) Error() string { return e.Path + ": " + e.Reason }
+
+// Unwrap exposes ErrConflict so a caller that does not special-case the type
+// still maps the write to a conflict instead of storage unavailability.
+func (e *UpstreamEgressConflictError) Unwrap() error { return ErrConflict }
+
+type queryRower interface {
+	QueryRow(context.Context, string, ...any) pgx.Row
+}
+
+func upstreamEgressFrom(ctx context.Context, q queryRower) (bool, bool, error) {
 	var allow bool
-	e := s.Pool.QueryRow(ctx, `select (value)::boolean from system_state where key=$1`, upstreamEgressAllowInsecureKey).Scan(&allow)
+	e := q.QueryRow(ctx, `select (value)::boolean from system_state where key=$1`, upstreamEgressAllowInsecureKey).Scan(&allow)
 	if errors.Is(e, pgx.ErrNoRows) {
 		return false, false, nil
 	}
@@ -352,6 +374,27 @@ func (s *Store) UpstreamEgress(ctx context.Context) (bool, bool, error) {
 		return false, false, normalize(e)
 	}
 	return allow, true, nil
+}
+
+// requireUpstreamEgress re-reads the policy inside the caller's locked
+// transaction. The deployment default is immutable at runtime; a stored row
+// wins over it. Only the strict policy needs a URL check.
+func requireUpstreamEgress(ctx context.Context, tx pgx.Tx, u Upstream, defaultAllowInsecure bool) error {
+	allow, stored, e := upstreamEgressFrom(ctx, tx)
+	if e != nil {
+		return e
+	}
+	effective := defaultAllowInsecure
+	if stored {
+		effective = allow
+	}
+	if effective {
+		return nil
+	}
+	if reason, _ := upstreampolicy.StrictBaseURLConflict(u.BaseURL); reason != "" {
+		return &UpstreamEgressConflictError{Path: "base_url", Reason: reason}
+	}
+	return nil
 }
 
 // UpstreamEgressConflict is one active upstream the strict policy would reject.

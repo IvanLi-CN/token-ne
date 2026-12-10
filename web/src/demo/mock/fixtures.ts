@@ -773,7 +773,7 @@ function buildUpstreamEgress(): UpstreamEgressSettings {
   // The deployment default stays authoritative until an operator saves one.
   return {
     allow_insecure_upstreams: false,
-    effective_source: { allow_insecure_upstreams: "environment" },
+    effective_source: { allow_insecure_upstreams: "default" },
   };
 }
 

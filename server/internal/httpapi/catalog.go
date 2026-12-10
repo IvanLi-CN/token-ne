@@ -35,7 +35,7 @@ type catalogRepository interface {
 // upstreamRevisionRepository replaces the capability set with the revision
 // check and catalog-binding preservation required by the current contract.
 type upstreamRevisionRepository interface {
-	SaveUpstreamPhaseTwo(context.Context, store.Upstream, int64, store.Audit) (store.Upstream, int64, error)
+	SaveUpstreamPhaseTwo(context.Context, store.Upstream, int64, store.Audit, bool) (store.Upstream, int64, error)
 }
 
 // capabilitiesRevisionRepository is the narrow read the list/detail decorators
@@ -248,6 +248,11 @@ func (a *API) syncAllUpstreamCatalogs(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	policy, err := a.upstreamEgress(r.Context())
+	if err != nil {
+		storageError(w, r, err, "")
+		return
+	}
 	items, err := repo.StartCatalogSyncBatch(r.Context())
 	if err != nil {
 		catalogError(w, r, err)
@@ -255,11 +260,6 @@ func (a *API) syncAllUpstreamCatalogs(w http.ResponseWriter, r *http.Request) {
 	}
 	execCtx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 30*time.Minute)
 	defer cancel()
-	policy, err := a.upstreamEgress(r.Context())
-	if err != nil {
-		storageError(w, r, err, "")
-		return
-	}
 	for i := range items {
 		if items[i].State != "started" || items[i].RunID == nil {
 			continue

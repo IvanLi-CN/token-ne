@@ -19,7 +19,7 @@ afterEach(() => {
 });
 
 describe("upstream egress settings", () => {
-  it("shows the environment source and saves the explicit override", async () => {
+  it("shows the default source and saves the explicit override", async () => {
     let saved: unknown;
     vi.stubGlobal(
       "fetch",
@@ -37,7 +37,7 @@ describe("upstream egress settings", () => {
         return Promise.resolve(
           response({
             allow_insecure_upstreams: false,
-            effective_source: { allow_insecure_upstreams: "environment" },
+            effective_source: { allow_insecure_upstreams: "default" },
           }),
         );
       }),
@@ -49,7 +49,7 @@ describe("upstream egress settings", () => {
     );
     const toggle = await screen.findByRole("switch", { name: "允许 HTTP 与私网上游" });
     expect(toggle.getAttribute("aria-checked")).toBe("false");
-    expect(screen.getByText("环境变量")).toBeTruthy();
+    expect(screen.getByText("默认值")).toBeTruthy();
     fireEvent.click(toggle);
     expect(toggle.getAttribute("aria-checked")).toBe("true");
     expect(screen.getByText(/HTTP 明文会把 API Key/)).toBeTruthy();
@@ -98,7 +98,7 @@ describe("upstream egress settings", () => {
     expect(screen.getByText(/upstreams.u1.base_url: LAN: must use https/)).toBeTruthy();
   });
 
-  it("resets a stored override back to the deployment default", async () => {
+  it("resets a stored override and clears the failed save alert", async () => {
     let deleted = false;
     vi.stubGlobal(
       "fetch",
@@ -109,8 +109,23 @@ describe("upstream egress settings", () => {
           return Promise.resolve(
             response({
               allow_insecure_upstreams: false,
-              effective_source: { allow_insecure_upstreams: "environment" },
+              effective_source: { allow_insecure_upstreams: "default" },
             }),
+          );
+        }
+        if (init?.method === "PUT") {
+          return Promise.resolve(
+            response(
+              {
+                error: {
+                  code: "insecure_upstreams_present",
+                  message: "active upstreams still require relaxed egress",
+                  request_id: "req-1",
+                  details: [{ path: "upstreams.u1.base_url", reason: "LAN: must use https" }],
+                },
+              },
+              409,
+            ),
           );
         }
         return Promise.resolve(
@@ -126,9 +141,13 @@ describe("upstream egress settings", () => {
         <UpstreamEgressCard />
       </AppProviders>,
     );
-    fireEvent.click(await screen.findByRole("button", { name: "恢复部署默认值" }));
+    fireEvent.click(await screen.findByRole("switch", { name: "允许 HTTP 与私网上游" }));
+    fireEvent.click(screen.getByRole("button", { name: "保存上游连接策略" }));
+    expect(await screen.findByRole("alert")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "恢复部署默认值" }));
     await waitFor(() => expect(deleted).toBe(true));
-    expect(await screen.findByText("环境变量")).toBeTruthy();
+    expect(await screen.findByText("默认值")).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
     expect(screen.queryByRole("button", { name: "恢复部署默认值" })).toBeNull();
   });
 });

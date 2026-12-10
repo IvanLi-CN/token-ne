@@ -3,13 +3,14 @@ package httpapi
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net"
 	"net/http"
-	"net/url"
 	"sync"
 	"time"
 
 	"github.com/IvanLi-CN/token-ne/server/internal/store"
+	"github.com/IvanLi-CN/token-ne/server/internal/upstreampolicy"
 )
 
 const (
@@ -141,7 +142,7 @@ func upstreamEgressConflicts(ctx context.Context, rows []store.Upstream, lookup 
 	}
 	pending := make([]pendingLookup, 0, len(rows))
 	for i, u := range rows {
-		reason, host := strictBaseURLConflict(u.BaseURL)
+		reason, host := upstreampolicy.StrictBaseURLConflict(u.BaseURL)
 		if reason != "" {
 			reasons[i] = reason
 			continue
@@ -168,7 +169,7 @@ func upstreamEgressConflicts(ctx context.Context, rows []store.Upstream, lookup 
 					return
 				}
 				for _, ip := range ips {
-					if !publicIP(ip.IP) {
+					if !upstreampolicy.PublicIP(ip.IP) {
 						reasons[index] = "resolves to a non-public address"
 						return
 					}
@@ -195,25 +196,14 @@ func upstreamEgressConflictDetails(conflicts []store.UpstreamEgressConflict) []D
 	return details
 }
 
-// strictBaseURLConflict reports why an active upstream cannot use the strict
-// policy and, when DNS decides the answer, the hostname to resolve.
-func strictBaseURLConflict(raw string) (string, string) {
-	u, err := url.Parse(raw)
-	if err != nil || u.Hostname() == "" {
-		return "invalid URL", ""
+// writeUpstreamEgressConflict maps the store's under-lock policy re-check to a
+// retryable conflict. It must run before the generic FieldError handling: the
+// error unwraps to ErrConflict, but the field-level cause is the policy change.
+func writeUpstreamEgressConflict(w http.ResponseWriter, r *http.Request, e error) bool {
+	var conflict *store.UpstreamEgressConflictError
+	if !errors.As(e, &conflict) {
+		return false
 	}
-	if u.Scheme != "https" {
-		return "must use https", ""
-	}
-	host := u.Hostname()
-	if ip := net.ParseIP(host); ip != nil {
-		if !publicIP(ip) {
-			return "uses a non-public address", ""
-		}
-		return "", ""
-	}
-	if blockedStrictHost(host) {
-		return "uses a blocked hostname", ""
-	}
-	return "", host
+	fail(w, r, 409, "insecure_upstreams_present", "upstream egress policy changed while saving", detail(conflict.Path, conflict.Reason))
+	return true
 }

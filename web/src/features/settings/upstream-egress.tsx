@@ -31,6 +31,7 @@ export function UpstreamEgressCard() {
     onSuccess: (value) => {
       client.setQueryData(queryKeys.upstreamEgress, value);
       setDraft(value.allow_insecure_upstreams);
+      reset.reset();
     },
   });
   const reset = useMutation({
@@ -38,6 +39,7 @@ export function UpstreamEgressCard() {
     onSuccess: (value) => {
       client.setQueryData(queryKeys.upstreamEgress, value);
       setDraft(value.allow_insecure_upstreams);
+      save.reset();
     },
   });
   if (settings.isPending) {
@@ -84,11 +86,12 @@ export function UpstreamEgressCard() {
             <span className="muted text-sm">{draft ? "已开启" : "已关闭"}</span>
             <Switch
               checked={draft}
-              disabled={save.isPending}
+              disabled={save.isPending || reset.isPending}
               label="允许 HTTP 与私网上游"
               onChange={(next) => {
                 setDraft(next);
                 save.reset();
+                reset.reset();
               }}
             />
           </div>
@@ -111,7 +114,10 @@ export function UpstreamEgressCard() {
                 type="button"
                 variant="secondary"
                 disabled={save.isPending || reset.isPending}
-                onClick={() => reset.mutate()}
+                onClick={() => {
+                  save.reset();
+                  reset.mutate();
+                }}
               >
                 {reset.isPending ? "恢复中…" : "恢复部署默认值"}
               </Button>
@@ -119,7 +125,10 @@ export function UpstreamEgressCard() {
             <Button
               type="button"
               disabled={!dirty || save.isPending || reset.isPending}
-              onClick={() => save.mutate(draft)}
+              onClick={() => {
+                reset.reset();
+                save.mutate(draft);
+              }}
             >
               {save.isPending ? "保存中…" : "保存上游连接策略"}
             </Button>

@@ -263,7 +263,7 @@ insert into model_prices(id,model_id,upstream_id,price_revision_id) select gen_r
 
 	restored, err := s.RestoreUpstream(ctx, upstreamID, new("repair"), Audit{
 		Actor: "tester", Action: "upstream.restore", TargetType: "upstream", TargetID: &upstreamID,
-	})
+	}, true)
 	if err != nil {
 		t.Fatalf("restore: %v", err)
 	}
@@ -274,10 +274,10 @@ insert into model_prices(id,model_id,upstream_id,price_revision_id) select gen_r
 		t.Fatalf("restore changed enabled: %v -> %v", before.Enabled, restored.Enabled)
 	}
 	requireChildCounts(t, upstreamChildCounts(t, ctx, s, upstreamID), children)
-	if _, err = s.RestoreUpstream(ctx, upstreamID, nil, Audit{Actor: "tester", Action: "upstream.restore", TargetType: "upstream"}); !errors.Is(err, ErrConflict) {
+	if _, err = s.RestoreUpstream(ctx, upstreamID, nil, Audit{Actor: "tester", Action: "upstream.restore", TargetType: "upstream"}, true); !errors.Is(err, ErrConflict) {
 		t.Fatalf("restore of an active upstream = %v", err)
 	}
-	if _, err = s.RestoreUpstream(ctx, uuid.NewString(), nil, Audit{Actor: "tester", Action: "upstream.restore", TargetType: "upstream"}); !errors.Is(err, ErrNotFound) {
+	if _, err = s.RestoreUpstream(ctx, uuid.NewString(), nil, Audit{Actor: "tester", Action: "upstream.restore", TargetType: "upstream"}, true); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("restore of a missing upstream = %v", err)
 	}
 	if err = s.PurgeUpstream(ctx, upstreamID, nil, Audit{Actor: "tester", Action: "upstream.purge", TargetType: "upstream", TargetID: &upstreamID}); !errors.Is(err, ErrConflict) {

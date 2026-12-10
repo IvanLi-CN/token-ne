@@ -52,6 +52,26 @@
     },
     {
       "if": {
+        "not": {
+          "required": ["upstream_egress"],
+          "properties": {
+            "upstream_egress": {
+              "required": ["allow_insecure"],
+              "properties": { "allow_insecure": { "const": true } }
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "upstreams": {
+            "items": { "properties": { "base_url": { "pattern": "^https://" } } }
+          }
+        }
+      }
+    },
+    {
+      "if": {
         "required": ["upstreams"],
         "properties": {
           "upstreams": {
@@ -319,7 +339,7 @@
       "properties": {
         "id": { "type": "string", "format": "uuid" },
         "name": { "type": "string", "minLength": 1, "maxLength": 128 },
-        "base_url": { "type": "string", "format": "uri", "pattern": "^https://" },
+        "base_url": { "type": "string", "format": "uri", "pattern": "^https?://" },
         "auth_style": { "enum": ["bearer", "api_key"] },
         "api_key": { "type": "string", "minLength": 1 },
         "connect_timeout_ms": { "type": "integer", "minimum": 100 },

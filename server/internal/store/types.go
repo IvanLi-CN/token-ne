@@ -445,9 +445,9 @@ type Repository interface {
 	UpstreamNames(context.Context, []string) ([]UpstreamName, error)
 	UpstreamIncludingArchived(context.Context, string) (Upstream, error)
 	ArchiveUpstream(context.Context, string, *string, Audit) (Upstream, error)
-	RestoreUpstream(context.Context, string, *string, Audit) (Upstream, error)
+	RestoreUpstream(context.Context, string, *string, Audit, bool) (Upstream, error)
 	PurgeUpstream(context.Context, string, *string, Audit) error
-	SaveUpstream(context.Context, Upstream, bool, Audit) (Upstream, error)
+	SaveUpstream(context.Context, Upstream, bool, Audit, bool) (Upstream, error)
 	Keys(context.Context) ([]Key, error)
 	Key(context.Context, string) (Key, error)
 	KeyIncludingArchived(context.Context, string) (Key, error)

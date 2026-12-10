@@ -508,7 +508,7 @@ func TestSaveUpstreamPhaseTwoIntegration(t *testing.T) {
 			t.Fatal(err)
 		}
 		in.Models = models
-		return s.SaveUpstreamPhaseTwo(ctx, in, expected, Audit{Actor: "test", Action: "upstream.update", Payload: []byte(`{}`)})
+		return s.SaveUpstreamPhaseTwo(ctx, in, expected, Audit{Actor: "test", Action: "upstream.update", Payload: []byte(`{}`)}, true)
 	}
 	updated, revision, err := save([]Capability{{UpstreamModelID: "override-2", ModelID: modelID, Enabled: false}}, 2)
 	if err != nil {

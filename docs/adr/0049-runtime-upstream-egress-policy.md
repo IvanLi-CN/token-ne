@@ -23,7 +23,7 @@
 ## Consequences
 
 - `ALLOW_PRIVATE_UPSTREAMS=true` 现在映射到 **Relaxed upstream egress**，仍拒绝 link-local、云元数据与 CGNAT；使用这些目标的现有部署必须在升级前改地址，否则快照会以 `upstreams.base_url` 被拒绝。这是有意的安全收窄，不是行为保持。
-- 管理员首次保存系统设置后，整个 serving fleet 必须具备新能力。保存过覆盖值的部署在回滚到未声明该能力的 core 前，必须先 `DELETE /api/settings/upstream-egress` 删除覆盖值；否则控制面会拒绝为旧 core 发布快照。
+- 管理员首次保存系统设置后，整个 serving fleet 必须具备新能力。保存过覆盖值的部署在回滚到未声明该能力的 core 前，必须先 `DELETE /api/settings/upstream-egress` 删除覆盖值；否则控制面会拒绝为旧 core 发布快照。若回退为严格策略且仍有 `http` 或非公网上游，`DELETE` 本身返回 `409 insecure_upstreams_present`，必须先把这些上游改为 HTTPS 公网地址或归档（或把 `ALLOW_PRIVATE_UPSTREAMS` 设为 `true`）才能完成回滚。
 - 快照形状只在存在覆盖值时变化；旧 core 不会被发布带策略字段的快照，仍按部署环境变量运行，直到管理员保存覆盖值。
 - 关闭放宽策略的冲突检查覆盖所有未归档上游（包括 `disabled` 和 `blocked`），因为它们仍进入快照；绑定出站代理的上游只能检查 scheme 与字面地址，远端解析不可见。
-- 新增设置写入写审计 `settings.upstream_egress.update`；上游目录同步与连通性测试读取同一生效策略。
+- 新增设置写入写审计 `settings.upstream_egress.update`，reset 写 `settings.upstream_egress.reset`；上游目录同步与连通性测试读取同一生效策略。

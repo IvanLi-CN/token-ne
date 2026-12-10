@@ -132,9 +132,12 @@ where id=$1 returning `+upstreamColumns, id, a.Actor, reason))
 
 // RestoreUpstream clears only the archive fields. An active row is a conflict;
 // a missing row is not found. Children and enabled are untouched.
-func (s *Store) RestoreUpstream(ctx context.Context, id string, reason *string, a Audit) (Upstream, error) {
+func (s *Store) RestoreUpstream(ctx context.Context, id string, reason *string, a Audit, defaultAllowInsecure bool) (Upstream, error) {
 	var out Upstream
 	e := s.mutateWithAudit(ctx, &a, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, upstreamEgressLockSQL); err != nil {
+			return err
+		}
 		before, e := upstreamInTx(ctx, tx, id)
 		if e != nil {
 			return e
@@ -142,6 +145,9 @@ func (s *Store) RestoreUpstream(ctx context.Context, id string, reason *string, 
 		a.Payload = upstreamActionPayload(reason, before)
 		if before.ArchivedAt == nil {
 			return ErrConflict
+		}
+		if e = requireUpstreamEgress(ctx, tx, before, defaultAllowInsecure); e != nil {
+			return e
 		}
 		out, e = scanUpstream(tx.QueryRow(ctx, `
 update upstreams set archived_at=null,archived_by=null,archive_reason=null

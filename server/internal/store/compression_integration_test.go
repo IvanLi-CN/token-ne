@@ -91,14 +91,14 @@ func TestCompressionRoundTripIntegration(t *testing.T) {
 	upstream := Upstream{ID: upstreamID, Name: "compression-" + uuid.NewString()[:8], Kind: "api_key",
 		BaseURL: "https://api.example.com", AuthStyle: "bearer", Hint: "sk-compression", Ciphertext: ciphertext, Nonce: nonce,
 		Enabled: true, Connect: 10000, FirstByte: 90000, Idle: 300000}
-	if _, err = repo.SaveUpstream(ctx, upstream, true, Audit{Actor: "test", Action: "upstream.create", TargetType: "upstream"}); err != nil {
+	if _, err = repo.SaveUpstream(ctx, upstream, true, Audit{Actor: "test", Action: "upstream.create", TargetType: "upstream"}, true); err != nil {
 		t.Fatal(err)
 	}
 	if stored, _ := repo.Upstream(ctx, upstreamID); stored.RequestCompressionAlgorithm != nil {
 		t.Fatalf("null overrides stored as values: %+v", stored)
 	}
 	upstream.RequestCompressionAlgorithm = &algorithm
-	if _, err = repo.SaveUpstream(ctx, upstream, false, Audit{Actor: "test", Action: "upstream.update", TargetType: "upstream"}); err != nil {
+	if _, err = repo.SaveUpstream(ctx, upstream, false, Audit{Actor: "test", Action: "upstream.update", TargetType: "upstream"}, true); err != nil {
 		t.Fatal(err)
 	}
 	if stored, _ := repo.Upstream(ctx, upstreamID); stored.RequestCompressionAlgorithm == nil || *stored.RequestCompressionAlgorithm != algorithm {

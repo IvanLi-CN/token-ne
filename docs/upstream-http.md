@@ -15,7 +15,7 @@
 
 `base_url` 默认必须是 `https`，不能包含用户名/密码、查询或片段，不能指向 loopback、link-local、私网或云元数据地址。管理员可以在系统设置「上游连接」保存 `allow_insecure_upstreams`，覆盖部署默认值（环境变量 `ALLOW_PRIVATE_UPSTREAMS`）。开启后允许 `http` 与 RFC1918、loopback、IPv6 ULA 目标，仍拒绝 link-local、云元数据主机名、CGNAT、unspecified、multicast 与广播地址。HTTP 明文会把 API Key 和请求内容暴露给链路观察者，Web 编辑器会显示告警。
 
-该策略随签名快照下发，只有声明 `upstream_insecure_egress` 的 core 才接收；没有保存覆盖值时 core 沿用部署环境变量。策略只作用于模型上游，代理订阅抓取仍由 `ALLOW_PRIVATE_UPSTREAMS` 控制。未绑定出站代理时，core 在每次请求前再次校验解析后的目标地址，防止 DNS rebinding。绑定 `socks5h` 出站代理时 core 只把主机名交给 Xray，Xray 不得本地解析该域名（outbound 必须使用远端 DNS 语义），最终解析发生在第三方代理侧，因此私网和元数据地址拒绝只能在保存和发布时对上游主机名执行一次，已发布的代理上游不会被逐请求重新校验。
+该策略随签名快照下发，只有声明 `upstream_insecure_egress` 的 core 才接收；没有保存覆盖值时 core 沿用部署环境变量。策略只作用于模型上游，代理订阅抓取仍由 `ALLOW_PRIVATE_UPSTREAMS` 控制。未绑定出站代理时，core 在每次请求前再次校验解析后的目标地址，防止 DNS rebinding。绑定 `socks5h` 出站代理时 core 只把主机名交给 Xray，Xray 不得本地解析该域名（outbound 必须使用远端 DNS 语义），最终解析发生在第三方代理侧。控制面在保存和发布时只校验 scheme 与字面地址；严格策略下还会解析上游主机名并拒绝非公网目标，放宽策略下不解析，代理侧解析到 link-local、云元数据或 CGNAT 的地址不会被保存或发布校验拦截，也不会被逐请求复核。这是放宽策略显式接受的残余风险。
 
 历史 `ALLOW_PRIVATE_UPSTREAMS=true` 也映射到 relaxed 策略；它不再允许 link-local、云元数据或 CGNAT 目标。使用这些地址的部署必须在升级前改地址。
 

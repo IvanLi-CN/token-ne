@@ -232,22 +232,22 @@ func (r *egressRepo) EgressProxyCredential(context.Context, string, []byte) (jso
 	return nil, store.ErrNotFound
 }
 
-func (r *egressRepo) SaveUpstreamWithPort(ctx context.Context, u store.Upstream, create bool, ports store.PortRange, a store.Audit) (store.Upstream, error) {
+func (r *egressRepo) SaveUpstreamWithPort(ctx context.Context, u store.Upstream, create bool, ports store.PortRange, a store.Audit, defaultAllowInsecure bool) (store.Upstream, error) {
 	if u.EgressProxyID != nil && r.hasProxy(*u.EgressProxyID) {
 		if err := r.EnsureEgressPort(ctx, *u.EgressProxyID, ports, a); err != nil {
 			return store.Upstream{}, err
 		}
 	}
-	return r.SaveUpstream(ctx, u, create, a)
+	return r.SaveUpstream(ctx, u, create, a, defaultAllowInsecure)
 }
 
-func (r *egressRepo) SaveUpstreamPhaseTwoWithPort(ctx context.Context, u store.Upstream, _ int64, ports store.PortRange, a store.Audit) (store.Upstream, int64, error) {
+func (r *egressRepo) SaveUpstreamPhaseTwoWithPort(ctx context.Context, u store.Upstream, _ int64, ports store.PortRange, a store.Audit, defaultAllowInsecure bool) (store.Upstream, int64, error) {
 	if u.EgressProxyID != nil && r.hasProxy(*u.EgressProxyID) {
 		if err := r.EnsureEgressPort(ctx, *u.EgressProxyID, ports, a); err != nil {
 			return store.Upstream{}, 0, err
 		}
 	}
-	v, err := r.SaveUpstream(ctx, u, false, a)
+	v, err := r.SaveUpstream(ctx, u, false, a, defaultAllowInsecure)
 	return v, 1, err
 }
 
@@ -258,7 +258,7 @@ func (r *egressRepo) hasProxy(id string) bool {
 	return ok && p.RetiredAt == nil
 }
 
-func (r *egressRepo) SaveUpstream(ctx context.Context, u store.Upstream, create bool, a store.Audit) (store.Upstream, error) {
+func (r *egressRepo) SaveUpstream(ctx context.Context, u store.Upstream, create bool, a store.Audit, defaultAllowInsecure bool) (store.Upstream, error) {
 	if u.EgressProxyID != nil {
 		if _, err := uuid.Parse(*u.EgressProxyID); err != nil {
 			return store.Upstream{}, &store.FieldError{Path: "egress_proxy_id", Kind: store.ErrReference, Reason: "must be a UUID"}
@@ -270,7 +270,7 @@ func (r *egressRepo) SaveUpstream(ctx context.Context, u store.Upstream, create 
 			return store.Upstream{}, &store.FieldError{Path: "egress_proxy_id", Kind: store.ErrReference, Reason: "referenced egress proxy does not exist"}
 		}
 	}
-	return r.fakeRepo.SaveUpstream(ctx, u, create, a)
+	return r.fakeRepo.SaveUpstream(ctx, u, create, a, defaultAllowInsecure)
 }
 
 func (r *egressRepo) EnsureEgressPort(_ context.Context, id string, ports store.PortRange, a store.Audit) error {

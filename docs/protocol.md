@@ -453,7 +453,7 @@ Idempotency-Key: <batch_id>
 
 ### 上游出站策略字段
 
-管理员保存过放宽策略时，快照携带可选对象 `upstream_egress`；缺失表示 core 沿用部署环境变量 `CORE_ALLOW_PRIVATE_UPSTREAMS`。对象存在时 `features.upstream_insecure_egress` 必须为 `true`，控制面只向声明该能力的 core 发布。
+管理员保存过覆盖值（`allow_insecure` 为 `true` 或 `false`）时，快照携带可选对象 `upstream_egress`；缺失表示 core 沿用部署环境变量 `CORE_ALLOW_PRIVATE_UPSTREAMS`。`allow_insecure=false` 用于在部署环境变量为 `true` 时强制严格策略。对象存在时 `features.upstream_insecure_egress` 必须为 `true`，控制面只向声明该能力的 core 发布。
 
 ```json
 {

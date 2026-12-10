@@ -133,7 +133,7 @@ func TestUpstreamSourceStoreIntegration(t *testing.T) {
 			HubModelIDs:  []string{"gpt-4o"},
 		},
 	}
-	created, e := repo.SaveUpstream(ctx, upstream, true, Audit{Action: "test", Payload: json.RawMessage(`{}`)})
+	created, e := repo.SaveUpstream(ctx, upstream, true, Audit{Action: "test", Payload: json.RawMessage(`{}`)}, true)
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -146,7 +146,7 @@ func TestUpstreamSourceStoreIntegration(t *testing.T) {
 	}
 	second := upstream
 	second.Name = name + "-second"
-	if _, e = repo.SaveUpstream(ctx, second, true, Audit{Action: "test", Payload: json.RawMessage(`{}`)}); e == nil {
+	if _, e = repo.SaveUpstream(ctx, second, true, Audit{Action: "test", Payload: json.RawMessage(`{}`)}, true); e == nil {
 		t.Fatal("duplicate hub_key_id was accepted")
 	}
 	var field *FieldError

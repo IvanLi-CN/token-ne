@@ -35,4 +35,37 @@ describe("demo upstream egress", () => {
       },
     ]);
   });
+
+  it("resets the demo policy to the deployment default", async () => {
+    const state = createDemoState("settings");
+    const restore = installMockTransport(state);
+    state.upstreamEgress = {
+      allow_insecure_upstreams: true,
+      effective_source: { allow_insecure_upstreams: "database" },
+    };
+    const response = await fetch("/api/settings/upstream-egress", { method: "DELETE" });
+    const payload = await response.json();
+    restore();
+    expect(response.status).toBe(200);
+    expect(payload).toEqual({
+      allow_insecure_upstreams: false,
+      effective_source: { allow_insecure_upstreams: "default" },
+    });
+  });
+
+  it("keeps the demo reset blocked by an insecure upstream", async () => {
+    const state = createDemoState("settings");
+    const restore = installMockTransport(state);
+    state.upstreams[0].base_url = "http://192.168.1.20:8080";
+    state.upstreamEgress = {
+      allow_insecure_upstreams: true,
+      effective_source: { allow_insecure_upstreams: "database" },
+    };
+    const response = await fetch("/api/settings/upstream-egress", { method: "DELETE" });
+    const payload = await response.json();
+    restore();
+    expect(response.status).toBe(409);
+    expect(payload.error.code).toBe("insecure_upstreams_present");
+    expect(payload.error.details[0].path).toBe(`upstreams.${state.upstreams[0].id}.base_url`);
+  });
 });

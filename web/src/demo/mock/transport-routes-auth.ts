@@ -111,6 +111,29 @@ export const authRoutes: Route[] = [
     },
   },
   {
+    method: "DELETE",
+    pattern: /^\/settings\/upstream-egress$/,
+    handler: (state) => {
+      const result = applyUpstreamEgress(state, false);
+      if (result.reason === "conflict") {
+        return failure(
+          409,
+          "insecure_upstreams_present",
+          "active upstreams still require relaxed egress",
+          (result.conflicts ?? []).map((conflict) => ({
+            path: `upstreams.${conflict.id}.base_url`,
+            reason: `${conflict.name}: ${conflict.reason}`,
+          })),
+        );
+      }
+      state.upstreamEgress = {
+        allow_insecure_upstreams: false,
+        effective_source: { allow_insecure_upstreams: "default" },
+      };
+      return { response: json(state.upstreamEgress), label: "恢复上游连接部署默认值" };
+    },
+  },
+  {
     method: "PUT",
     pattern: /^\/settings\/general$/,
     handler: (state, call) => {
