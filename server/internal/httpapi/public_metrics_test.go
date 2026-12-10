@@ -51,7 +51,7 @@ func publicMetricsFixture() store.PublicTokenUsage {
 		TokensPerMinute: make([]store.PublicTokenPoint, 12),
 		TodayTokens:     make([]store.PublicTokenPoint, 25),
 		TokenActivity:   make([]store.PublicTokenDay, 90),
-		ActivityStatus:  "available",
+		ActivityStatus:  "partial",
 	}
 	for i := range usage.TokensPerMinute {
 		value := int64(i * 10)
@@ -69,6 +69,11 @@ func publicMetricsFixture() store.PublicTokenUsage {
 	firstDate := time.Date(localNow.Year(), localNow.Month(), localNow.Day()-89, 0, 0, 0, 0, loc)
 	for i := range usage.TokenActivity {
 		day := time.Date(firstDate.Year(), firstDate.Month(), firstDate.Day()+i, 0, 0, 0, 0, loc)
+		if i == len(usage.TokenActivity)-1 {
+			// The current local day is never complete, so the store leaves it null.
+			usage.TokenActivity[i] = store.PublicTokenDay{Date: day.Format("2006-01-02")}
+			continue
+		}
 		value := int64(i)
 		usage.TokenActivity[i] = store.PublicTokenDay{Date: day.Format("2006-01-02"), Value: &value}
 	}
@@ -86,7 +91,7 @@ func TestPublicTokenMetricsContractAndCors(t *testing.T) {
 	r := httptest.NewRequest(http.MethodGet, publicTokenMetricsPath, nil)
 	r.Header.Set("Origin", "https://ivanli.cc")
 	api.get(w, r)
-	if w.Code != http.StatusOK || w.Header().Get("Access-Control-Allow-Origin") != "https://ivanli.cc" || w.Header().Get("Cache-Control") != publicMetricsCacheControl {
+	if w.Code != http.StatusOK || w.Header().Get("Access-Control-Allow-Origin") != "https://ivanli.cc" || w.Header().Get("Cache-Control") != "public, max-age=15, s-maxage=30, stale-while-revalidate=30" {
 		t.Fatalf("response: status=%d headers=%v body=%s", w.Code, w.Header(), w.Body.String())
 	}
 	contract(t, publicTokenMetricsPath, http.MethodGet, w)
@@ -125,7 +130,7 @@ func TestPublicTokenMetricsContractAndCors(t *testing.T) {
 	if response.TodayTokens.Trend.Points[16].Value == nil || *response.TodayTokens.Trend.Points[16].Value != response.TodayTokens.Value || response.TodayTokens.Trend.Points[17].Value != nil || response.TodayTokens.Trend.Points[24].Value != nil {
 		t.Fatal("today trend current/future points are misaligned")
 	}
-	if len(response.TokenActivity90d.Points) != 90 || response.TokenActivity90d.Status != "available" {
+	if len(response.TokenActivity90d.Points) != 90 || response.TokenActivity90d.Status != "partial" || response.TokenActivity90d.Points[89].Value != nil {
 		t.Fatalf("activity = %+v", response.TokenActivity90d)
 	}
 	if strings.Contains(w.Body.String(), "request_id") || strings.Contains(w.Body.String(), "upstream") || strings.Contains(w.Body.String(), "credential") {
@@ -154,7 +159,7 @@ func TestPublicTokenMetricsContractAndCors(t *testing.T) {
 	deniedPreflightReq.Header.Set("Origin", "https://ivanli.cc")
 	deniedPreflightReq.Header.Set("Access-Control-Request-Method", "POST")
 	api.options(deniedPreflight, deniedPreflightReq)
-	if deniedPreflight.Code != http.StatusForbidden {
+	if deniedPreflight.Code != http.StatusForbidden || deniedPreflight.Header().Get("Cache-Control") != "no-store" {
 		t.Fatalf("disallowed preflight method: %d", deniedPreflight.Code)
 	}
 	denied := httptest.NewRecorder()
@@ -170,13 +175,27 @@ func TestPublicTokenMetricsContractAndCors(t *testing.T) {
 	anonymousReq := httptest.NewRequest(http.MethodGet, publicTokenMetricsPath, nil)
 	anonymousReq.Header.Set("Origin", "https://ivanli.cc")
 	h.ServeHTTP(anonymous, anonymousReq)
-	if anonymous.Code != http.StatusOK || anonymous.Header().Get("Cache-Control") != publicMetricsCacheControl {
+	if anonymous.Code != http.StatusOK || anonymous.Header().Get("Cache-Control") != "public, max-age=15, s-maxage=30, stale-while-revalidate=30" {
 		t.Fatalf("router response: %d headers=%v body=%s", anonymous.Code, anonymous.Header(), anonymous.Body.String())
 	}
 	management := httptest.NewRecorder()
 	h.ServeHTTP(management, httptest.NewRequest(http.MethodGet, "/api/version", nil))
-	if management.Code != http.StatusOK {
+	if management.Code != http.StatusOK || management.Header().Get("Cache-Control") != "no-store" {
 		t.Fatalf("management version route: %d", management.Code)
+	}
+	crossWrite := httptest.NewRecorder()
+	crossWriteReq := httptest.NewRequest(http.MethodPost, publicTokenMetricsPath, nil)
+	crossWriteReq.Header.Set("Origin", "https://evil.example")
+	h.ServeHTTP(crossWrite, crossWriteReq)
+	if crossWrite.Code != http.StatusForbidden {
+		t.Fatalf("cross-origin write on public path: %d", crossWrite.Code)
+	}
+	sameWrite := httptest.NewRecorder()
+	sameWriteReq := httptest.NewRequest(http.MethodPost, publicTokenMetricsPath, nil)
+	sameWriteReq.Header.Set("Origin", "https://admin.example")
+	h.ServeHTTP(sameWrite, sameWriteReq)
+	if sameWrite.Code != http.StatusNotFound {
+		t.Fatalf("same-origin write on public path: %d", sameWrite.Code)
 	}
 }
 

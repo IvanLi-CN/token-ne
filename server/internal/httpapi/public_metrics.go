@@ -92,6 +92,7 @@ func (a publicTokenMetricsAPI) options(w http.ResponseWriter, r *http.Request) {
 	w.Header().Add("Vary", "Access-Control-Request-Method")
 	w.Header().Add("Vary", "Access-Control-Request-Headers")
 	if !a.cors(w, r) || r.Header.Get("Access-Control-Request-Method") != "GET" || !publicMetricsHeadersAllowed(requestedHeaders) {
+		w.Header().Set("Cache-Control", "no-store")
 		w.WriteHeader(http.StatusForbidden)
 		return
 	}
@@ -226,6 +227,11 @@ func validPublicActivity(points []store.PublicTokenDay, status string, now time.
 		} else {
 			unknown = true
 		}
+	}
+	// The 90th point is the current local day, which is never complete. A store
+	// that reports it as known would claim a partial day as a finished one.
+	if points[len(points)-1].Value != nil {
+		return false
 	}
 	switch status {
 	case "available":
