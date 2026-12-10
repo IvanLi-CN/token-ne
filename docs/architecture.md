@@ -1516,7 +1516,7 @@ create unique index status_rewrite_policies_one_active
 - `usage_events` 默认保留 30 天；每日分批删除过期行。
 - `audit_events` 默认保留 90 天。
 - 会话亲和自动精确桶默认在 30 天未使用后清理；人工 fallback 与 `manual_seed` 桶不自动清理。
-- 网关用量在清理前按 UTC 小时汇总到 `usage_rollup_hourly`；维度含模型、上游、下游 Key 与思考等级，导入历史不进入汇总。延迟与首字节另存 `usage_rollup_latency_hourly` 的固定对数直方图，用于长期 P50/P95 估算。原始事件清理失败或汇总失败时，保留任务不删除原始事件。
+- 网关用量在清理前按 UTC 小时汇总到 `usage_rollup_hourly`；维度含模型、上游、下游 Key 与思考等级，导入历史不进入汇总。延迟与首字节另存 `usage_rollup_latency_hourly` 的固定对数直方图，用于长期 P50/P95 估算。回填游标持久化在 `usage_rollup_progress`，失败后从断点继续；迟到小时由 `usage_rollup_dirty_hours` 标记。原始事件清理失败或汇总失败时，保留任务不删除原始事件；`USAGE_ROLLUP_RETENTION_DAYS` 默认 0，显式设置后才清理旧汇总。
 - PostgreSQL 备份包含加密后的上游密钥；`MASTER_KEY` 必须独立备份，不能和数据库放在同一介质。
 
 ## 内部接口契约

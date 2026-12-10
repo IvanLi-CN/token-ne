@@ -39,12 +39,17 @@ func retentionCommand(args []string) error {
 	defer repo.Close()
 	repo.UsageRetentionDays = cfg.UsageRetentionDays
 	repo.RouteRejectionRetentionDays = cfg.RouteRejectionRetentionDays
+	repo.UsageRollupRetentionDays = cfg.UsageRollupRetentionDays
 	now := time.Now().UTC()
-	var usage, audit, rejections int64
+	var usage, rollups, audit, rejections int64
 	for range maxBatches {
 		u, err := repo.PruneUsage(ctx, now, batch)
 		if err != nil {
 			return fmt.Errorf("prune usage: %w", err)
+		}
+		rollupCount, err := repo.PruneUsageRollups(ctx, now, batch)
+		if err != nil {
+			return fmt.Errorf("prune usage rollups: %w", err)
 		}
 		a, err := repo.PruneAudit(ctx, now, batch)
 		if err != nil {
@@ -55,13 +60,14 @@ func retentionCommand(args []string) error {
 			return fmt.Errorf("prune route rejections: %w", err)
 		}
 		usage += u
+		rollups += rollupCount
 		audit += a
 		rejections += r
-		if u == 0 && a == 0 && r == 0 {
+		if u == 0 && rollupCount == 0 && a == 0 && r == 0 {
 			break
 		}
 	}
-	fmt.Printf("usage_events pruned: %d\naudit_events pruned: %d\nroute_rejections pruned: %d\n", usage, audit, rejections)
+	fmt.Printf("usage_events pruned: %d\nusage_rollups pruned: %d\naudit_events pruned: %d\nroute_rejections pruned: %d\n", usage, rollups, audit, rejections)
 	return nil
 }
 

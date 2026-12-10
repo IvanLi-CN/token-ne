@@ -543,6 +543,9 @@ func ingestUsage(ctx context.Context, pool UsagePool, batch usage.Batch, priceQu
 	if err := insertRejections(ctx, tx, batch.Instance, batch.Rejections); err != nil {
 		return usage.Result{}, err
 	}
+	if err := markRollupDirty(ctx, tx, result.Inserted); err != nil {
+		return usage.Result{}, err
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return usage.Result{}, err
 	}
@@ -584,4 +587,20 @@ func buildAttemptRows(inserted []usage.AcceptedEvent) []attemptRow {
 		}
 	}
 	return rows
+}
+
+// markRollupDirty records every inserted event hour for the rollup worker.
+// The worker filters incomplete hours; marking all hours keeps late events
+// covered without a separate late-event heuristic.
+func markRollupDirty(ctx context.Context, tx pgx.Tx, events []usage.AcceptedEvent) error {
+	seen := make(map[time.Time]struct{}, len(events))
+	for _, obs := range events {
+		seen[obs.Event.OccurredAt.UTC().Truncate(time.Hour)] = struct{}{}
+	}
+	for hour := range seen {
+		if _, err := tx.Exec(ctx, `insert into usage_rollup_dirty_hours (bucket_start) values ($1) on conflict (bucket_start) do nothing`, hour); err != nil {
+			return err
+		}
+	}
+	return nil
 }

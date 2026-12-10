@@ -264,6 +264,16 @@ func (a usageAPI) timeseries(w http.ResponseWriter, r *http.Request) {
 		usageBadQuery(w, r, "interval must be 5m, 1h or 1d")
 		return
 	}
+	if includeRollup(r) && interval == "5m" {
+		days := a.cfg.UsageRetentionDays
+		if days <= 0 {
+			days = 30
+		}
+		if v.From.Before(time.Now().UTC().AddDate(0, 0, -days)) {
+			usageBadQuery(w, r, "5m interval cannot cover rollups; use 1h or 1d")
+			return
+		}
+	}
 	if interval == "1d" {
 		projection, err := businesstime.Resolve(r.Context(), a.repo, a.cfg.Timezone, a.cfg.TimezoneSet)
 		if err != nil {

@@ -271,6 +271,12 @@ func (t *usageTxFake) Query(_ context.Context, q string, args ...any) (pgx.Rows,
 	}
 	return &usageRows{ids: ids}, nil
 }
+func (t *usageTxFake) Exec(_ context.Context, q string, _ ...any) (pgconn.CommandTag, error) {
+	if strings.Contains(q, "usage_rollup_dirty_hours") {
+		return pgconn.NewCommandTag("INSERT 0 1"), nil
+	}
+	return pgconn.CommandTag{}, errors.New("unexpected exec")
+}
 func (t *usageTxFake) Commit(context.Context) error { t.committed = true; return t.commitErr }
 func (t *usageTxFake) Rollback(context.Context) error {
 	if !t.committed {

@@ -31,18 +31,21 @@
 ### REQ-ROLLUP-003
 
 - 同一维度组合的小时桶 MUST 可重复计算；重跑 MUST 用源数据整体替换该桶，MUST NOT 累加两次。
-- 迟到事件落入已汇总小时时，下一次刷新 MUST 重算该小时并覆盖旧桶。
+- 迟到事件落入已汇总小时时，下一次刷新 MUST 重算该小时并覆盖旧桶；摄取 MUST 记录待重算的小时。
 - 导入行 MUST NOT 进入汇总，MUST 继续由 `usage_events` 提供。
 
 ### REQ-ROLLUP-004
 
 - 保留期清理前 MUST 先完成对应小时的汇总；汇总失败时 MUST NOT 删除原始事件。
+- 回填 MUST 持久化失败游标；重启或下一轮运行 MUST 从失败小时继续，MUST NOT 跳过未完成的小时直接清理。
 - 首次在已有部署上运行时 MUST 至少回填当前保留窗口；之后每次运行 MUST 刷新最近两个完整小时。
 - 汇总表与延迟直方图表 MUST NOT 受 `USAGE_RETENTION_DAYS` 删除；`api rollup --from/--to` MUST 可手动回填任意合法区间。
+- `USAGE_ROLLUP_RETENTION_DAYS` MUST 默认为 `0`（永久保留）；设置后保留期任务 MAY 按批删除更旧的小时汇总，操作者需明确接受长期统计随之下沉。
 
 ### REQ-ROLLUP-005
 
 - `GET /api/usage/rollups` MUST 按 `group_by=model|upstream|downstream_key|reasoning_effort|source` 返回长期汇总，`limit` 为 1–100。
+- `include_rollup=true` 与 `interval=5m` 且区间早于原始保留期时 MUST 返回 `400`，MUST NOT 静默漏计旧网关事件。
 - 读取面 MUST NOT 把导入行混入汇总；需要导入历史时继续使用现有 `usage_events` 查询。
 - `GET /api/overview`、`GET /api/usage/timeseries` 与 `GET /api/usage/breakdown` MUST 支持 `include_rollup=true`：保留期之前的网关小时读汇总，近期网关事件与导入历史读原始表；同一事实 MUST NOT 同时从两处计数。
 - 1h/1d 趋势 MUST 使用汇总；5m 没有汇总表示，MUST 继续读原始事件。
@@ -52,5 +55,5 @@
 ## Verification
 
 - 真实 PostgreSQL 上验证：网关两行同一小时同一思考等级合并、不同思考等级分行、导入行不进入汇总、重跑幂等。
-- 真实 PostgreSQL 上验证：延迟直方图与近期原始样本合并、P95 按桶上界返回、1h/1d 序列与来源过滤。
-- `server/internal/retention` 验证汇总失败时清理调用次数为零。
+- 真实 PostgreSQL 上验证：延迟直方图与近期原始样本合并、P95 按桶上界返回、1h/1d 序列与来源过滤、迟到小时标记与汇总保留清理。
+- `server/internal/retention` 验证失败游标不会被跳过，且汇总失败时清理调用次数为零。

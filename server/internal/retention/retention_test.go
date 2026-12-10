@@ -12,30 +12,36 @@ import (
 )
 
 type fakeStore struct {
-	task          store.ScheduledTask
-	claimOK       bool
-	claimErr      error
-	dueTasks      []store.ScheduledTask
-	dueErr        error
-	startErr      error
-	usage         []int64
-	audit         []int64
-	usageErr      error
-	auditErr      error
-	renewErr      error
-	usageCalls    int
-	auditCalls    int
-	renewCalls    int
-	rollupRows    int64
-	rollupErr     error
-	rollupFloor   time.Time
-	rollupFloorOK bool
-	started       []string
-	runID         string
-	runStatus     string
-	runSummary    any
-	runErr        *string
-	finishArgs    struct {
+	task             store.ScheduledTask
+	claimOK          bool
+	claimErr         error
+	dueTasks         []store.ScheduledTask
+	dueErr           error
+	startErr         error
+	usage            []int64
+	audit            []int64
+	usageErr         error
+	auditErr         error
+	renewErr         error
+	usageCalls       int
+	rollupPruneCalls int
+	auditCalls       int
+	renewCalls       int
+	rollupRows       int64
+	rollupErr        error
+	rollupProgress   store.RollupProgress
+	progressErr      error
+	dirtyHours       []time.Time
+	dirtyErr         error
+	rollupFrom       []time.Time
+	resumeCalls      []time.Time
+	clearCovered     []time.Time
+	started          []string
+	runID            string
+	runStatus        string
+	runSummary       any
+	runErr           *string
+	finishArgs       struct {
 		key            string
 		success        bool
 		lastError      *string
@@ -97,12 +103,27 @@ func (f *fakeStore) RenewScheduledTaskLease(context.Context, string, time.Durati
 	return f.renewErr
 }
 
-func (f *fakeStore) RollupUsage(context.Context, time.Time, time.Time) (int64, error) {
+func (f *fakeStore) RollupUsage(_ context.Context, from, _ time.Time) (int64, error) {
+	f.rollupFrom = append(f.rollupFrom, from)
 	return f.rollupRows, f.rollupErr
 }
 
-func (f *fakeStore) RollupFloor(context.Context) (time.Time, bool, error) {
-	return f.rollupFloor, f.rollupFloorOK, nil
+func (f *fakeStore) RollupProgress(context.Context) (store.RollupProgress, error) {
+	return f.rollupProgress, f.progressErr
+}
+
+func (f *fakeStore) SetRollupResume(_ context.Context, at time.Time) error {
+	f.resumeCalls = append(f.resumeCalls, at)
+	return nil
+}
+
+func (f *fakeStore) ClearRollupResume(_ context.Context, covered time.Time) error {
+	f.clearCovered = append(f.clearCovered, covered)
+	return nil
+}
+
+func (f *fakeStore) DirtyRollupHours(context.Context, time.Time, time.Time) ([]time.Time, error) {
+	return f.dirtyHours, f.dirtyErr
 }
 
 func (f *fakeStore) PruneUsage(context.Context, time.Time, int) (int64, error) {
@@ -112,6 +133,11 @@ func (f *fakeStore) PruneUsage(context.Context, time.Time, int) (int64, error) {
 	value := f.next(f.usage, f.usageCalls)
 	f.usageCalls++
 	return value, nil
+}
+
+func (f *fakeStore) PruneUsageRollups(context.Context, time.Time, int) (int64, error) {
+	f.rollupPruneCalls++
+	return 0, nil
 }
 
 func (f *fakeStore) PruneAudit(context.Context, time.Time, int) (int64, error) {
@@ -283,7 +309,7 @@ func TestSchedulerRunsDueTask(t *testing.T) {
 
 func TestRollupFailureSkipsPrune(t *testing.T) {
 	task := scheduledTask()
-	fake := &fakeStore{task: task, rollupErr: errors.New("rollup unavailable"), rollupFloor: time.Now().Add(-time.Hour), rollupFloorOK: true}
+	fake := &fakeStore{task: task, rollupErr: errors.New("rollup unavailable")}
 	service := &Service{Store: fake, RetentionDays: 30}
 
 	run, err := service.runOnce(context.Background(), "scheduled", store.Audit{}, task)
@@ -295,5 +321,34 @@ func TestRollupFailureSkipsPrune(t *testing.T) {
 	}
 	if run.Status != "failed" || fake.finishArgs.success {
 		t.Fatalf("run=%q finish success=%v", run.Status, fake.finishArgs.success)
+	}
+}
+
+func TestRollupResumesFromDurableCursor(t *testing.T) {
+	now := time.Now().UTC()
+	resume := now.Truncate(time.Hour).Add(-5 * time.Hour)
+	dirty := now.Truncate(time.Hour).Add(-9 * time.Hour)
+	fake := &fakeStore{
+		rollupProgress: store.RollupProgress{ResumeFrom: &resume},
+		dirtyHours:     []time.Time{dirty},
+		rollupRows:     2,
+	}
+	service := &Service{Store: fake, RetentionDays: 30}
+
+	rows, err := service.rollupBeforePrune(context.Background(), now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rows != 4 {
+		t.Fatalf("rollup rows = %d, want 4", rows)
+	}
+	if len(fake.rollupFrom) != 2 || !fake.rollupFrom[0].Equal(resume) || !fake.rollupFrom[1].Equal(dirty) {
+		t.Fatalf("rollup starts = %v", fake.rollupFrom)
+	}
+	if len(fake.resumeCalls) != 2 || !fake.resumeCalls[0].Equal(resume) || !fake.resumeCalls[1].Equal(dirty) {
+		t.Fatalf("resume marks = %v", fake.resumeCalls)
+	}
+	if len(fake.clearCovered) != 1 || !fake.clearCovered[0].Equal(now.Truncate(time.Hour)) {
+		t.Fatalf("clear covered = %v", fake.clearCovered)
 	}
 }
