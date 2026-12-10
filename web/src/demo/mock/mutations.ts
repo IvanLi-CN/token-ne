@@ -947,24 +947,6 @@ export function applyGeneralSettings(
   return {};
 }
 
-export function applyUpstreamEgress(
-  state: DemoState,
-  raw: unknown,
-): { reason?: "required" | "invalid" | "conflict" } {
-  if (typeof raw !== "boolean") return { reason: "required" };
-  if (
-    !raw &&
-    state.upstreams.some((upstream) => upstream.base_url.trim().toLowerCase().startsWith("http://"))
-  ) {
-    return { reason: "conflict" };
-  }
-  state.upstreamEgress = {
-    allow_insecure_upstreams: raw,
-    effective_source: { allow_insecure_upstreams: "database" },
-  };
-  return {};
-}
-
 export function applyAuthSettings(
   state: DemoState,
   input: {

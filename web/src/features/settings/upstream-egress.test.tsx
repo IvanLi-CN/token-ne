@@ -97,4 +97,38 @@ describe("upstream egress settings", () => {
     expect(await screen.findByRole("alert")).toBeTruthy();
     expect(screen.getByText(/upstreams.u1.base_url: LAN: must use https/)).toBeTruthy();
   });
+
+  it("resets a stored override back to the deployment default", async () => {
+    let deleted = false;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation((url: string, init?: RequestInit) => {
+        if (url !== "/api/settings/upstream-egress") return Promise.resolve(response({}, 404));
+        if (init?.method === "DELETE") {
+          deleted = true;
+          return Promise.resolve(
+            response({
+              allow_insecure_upstreams: false,
+              effective_source: { allow_insecure_upstreams: "environment" },
+            }),
+          );
+        }
+        return Promise.resolve(
+          response({
+            allow_insecure_upstreams: true,
+            effective_source: { allow_insecure_upstreams: "database" },
+          }),
+        );
+      }),
+    );
+    render(
+      <AppProviders client={createQueryClient()}>
+        <UpstreamEgressCard />
+      </AppProviders>,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "恢复部署默认值" }));
+    await waitFor(() => expect(deleted).toBe(true));
+    expect(await screen.findByText("环境变量")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "恢复部署默认值" })).toBeNull();
+  });
 });

@@ -4,11 +4,11 @@ import { fixtureId } from "./fixture-kit";
 import {
   applyAuthSettings,
   applyGeneralSettings,
-  applyUpstreamEgress,
   createSystemAPIKey,
   revokeSystemAPIKey,
   setFeature,
 } from "./mutations";
+import { applyUpstreamEgress } from "./mutations-egress";
 import { failure, json, notFound, type Route } from "./transport-http";
 
 export const authRoutes: Route[] = [
@@ -101,7 +101,10 @@ export const authRoutes: Route[] = [
           409,
           "insecure_upstreams_present",
           "active upstreams still require relaxed egress",
-          [{ path: "upstreams.demo.base_url", reason: "must use https" }],
+          (result.conflicts ?? []).map((conflict) => ({
+            path: `upstreams.${conflict.id}.base_url`,
+            reason: `${conflict.name}: ${conflict.reason}`,
+          })),
         );
       }
       return { response: json(state.upstreamEgress), label: "保存上游连接策略" };

@@ -594,6 +594,10 @@ func (s *Store) saveUpstreamPhaseTwo(ctx context.Context, u Upstream, expected i
 	models := u.Models
 	var revision int64
 	e := s.mutate(ctx, a, func(tx pgx.Tx) error {
+		// Keep the egress policy check and upstream writes mutually exclusive.
+		if _, err := tx.Exec(ctx, upstreamEgressLockSQL); err != nil {
+			return err
+		}
 		var current int64
 		if err := tx.QueryRow(ctx, "select capabilities_revision from upstreams where id=$1 for update", u.ID).Scan(&current); err != nil {
 			return normalize(err)

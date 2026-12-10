@@ -77,11 +77,21 @@ func (f *fakeRepo) UpstreamEgress(context.Context) (bool, bool, error) {
 	return *f.upstreamEgress, true, nil
 }
 
-func (f *fakeRepo) SetUpstreamEgress(_ context.Context, allow bool, a store.Audit) error {
-	f.upstreamEgress = &allow
+func (f *fakeRepo) SetUpstreamEgress(ctx context.Context, allow *bool, a store.Audit, check func([]store.Upstream) ([]store.UpstreamEgressConflict, error)) ([]store.UpstreamEgressConflict, error) {
+	if check != nil {
+		rows, err := f.Upstreams(ctx)
+		if err != nil {
+			return nil, err
+		}
+		conflicts, err := check(rows)
+		if err != nil || len(conflicts) > 0 {
+			return conflicts, err
+		}
+	}
+	f.upstreamEgress = allow
 	a.Created = time.Now().UTC()
 	f.audits = append(f.audits, a)
-	return nil
+	return nil, nil
 }
 
 // coreFeatures is the fake fleet declaration used by the wire-protocol gate.

@@ -110,3 +110,18 @@ fn relaxed_policy_keeps_metadata_and_link_local_blocked() {
         }
     }
 }
+
+#[test]
+fn deployment_relaxed_still_rejects_metadata_targets() {
+    for url in [
+        "http://169.254.169.254",
+        "http://100.100.100.200",
+        "http://metadata.google.internal",
+    ] {
+        let error = match parse(&snapshot(url, None, false), true) {
+            Ok(_) => panic!("{url} accepted by the legacy environment default"),
+            Err(error) => error,
+        };
+        assert_eq!(error.0, "upstreams.base_url", "{url}");
+    }
+}

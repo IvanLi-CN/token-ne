@@ -10,6 +10,7 @@
 - 策略作为可选的 `upstream_egress` 对象随签名快照下发。只有管理员保存了覆盖值时才携带该字段；没有覆盖值的部署保持原有快照形状，core 继续使用部署环境变量。
 - core 新增能力 `upstream_insecure_egress`。保存覆盖值要求所有 serving core 声明该能力，否则返回 `409 core_feature_unavailable`；带策略字段的快照不会发布给未声明的 core。
 - 关闭放宽策略时，如果仍有未归档上游使用 `http` 或非公网地址，返回 `409 insecure_upstreams_present` 并列出冲突上游。管理员必须先修改地址或归档。
+- `DELETE /api/settings/upstream-egress` 删除数据库覆盖值并回退到部署默认值；它不要求 core 声明新能力，因为字段缺失对所有 core 都可表达。
 - HTTP 明文传输 API Key 是显式接受的残余风险：Web 编辑器显示告警，文档说明链路观察者可读取凭据与请求内容。
 
 ## Alternatives rejected
@@ -21,7 +22,8 @@
 
 ## Consequences
 
-- 已有 `ALLOW_PRIVATE_UPSTREAMS=true` 的部署升级后行为不变；管理员首次保存系统设置后，才需要整个 serving fleet 具备新能力。
-- 快照形状只在存在覆盖值时变化；旧 core 不会被发布带策略字段的快照，仍按部署环境变量运行。
+- `ALLOW_PRIVATE_UPSTREAMS=true` 现在映射到 **Relaxed upstream egress**，仍拒绝 link-local、云元数据与 CGNAT；使用这些目标的现有部署必须在升级前改地址，否则快照会以 `upstreams.base_url` 被拒绝。这是有意的安全收窄，不是行为保持。
+- 管理员首次保存系统设置后，整个 serving fleet 必须具备新能力。保存过覆盖值的部署在回滚到未声明该能力的 core 前，必须先 `DELETE /api/settings/upstream-egress` 删除覆盖值；否则控制面会拒绝为旧 core 发布快照。
+- 快照形状只在存在覆盖值时变化；旧 core 不会被发布带策略字段的快照，仍按部署环境变量运行，直到管理员保存覆盖值。
 - 关闭放宽策略的冲突检查覆盖所有未归档上游（包括 `disabled` 和 `blocked`），因为它们仍进入快照；绑定出站代理的上游只能检查 scheme 与字面地址，远端解析不可见。
 - 新增设置写入写审计 `settings.upstream_egress.update`；上游目录同步与连通性测试读取同一生效策略。

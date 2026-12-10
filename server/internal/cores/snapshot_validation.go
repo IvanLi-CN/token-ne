@@ -175,8 +175,11 @@ func ValidateSnapshot(body []byte) error {
 // override is in force.
 func validateUpstreamEgress(envelope snapshotEnvelope) error {
 	raw := envelope.UpstreamEgress
-	if len(raw) == 0 || string(raw) == "null" {
+	if len(raw) == 0 {
 		return nil
+	}
+	if string(raw) == "null" {
+		return snapshotReject("upstream_egress", "must be an object")
 	}
 	var object map[string]json.RawMessage
 	if json.Unmarshal(raw, &object) != nil {
@@ -189,8 +192,8 @@ func validateUpstreamEgress(envelope snapshotEnvelope) error {
 	if !ok {
 		return snapshotReject("upstream_egress.allow_insecure", "is required")
 	}
-	var allow bool
-	if json.Unmarshal(value, &allow) != nil {
+	var allow *bool
+	if json.Unmarshal(value, &allow) != nil || allow == nil {
 		return snapshotReject("upstream_egress.allow_insecure", "must be a boolean")
 	}
 	if enabled, ok := featureTrue(envelope.Features, FeatureUpstreamInsecureEgress); !ok || !enabled {

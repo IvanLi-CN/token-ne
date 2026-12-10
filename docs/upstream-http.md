@@ -17,6 +17,8 @@
 
 该策略随签名快照下发，只有声明 `upstream_insecure_egress` 的 core 才接收；没有保存覆盖值时 core 沿用部署环境变量。策略只作用于模型上游，代理订阅抓取仍由 `ALLOW_PRIVATE_UPSTREAMS` 控制。未绑定出站代理时，core 在每次请求前再次校验解析后的目标地址，防止 DNS rebinding。绑定 `socks5h` 出站代理时 core 只把主机名交给 Xray，Xray 不得本地解析该域名（outbound 必须使用远端 DNS 语义），最终解析发生在第三方代理侧，因此私网和元数据地址拒绝只能在保存和发布时对上游主机名执行一次，已发布的代理上游不会被逐请求重新校验。
 
+历史 `ALLOW_PRIVATE_UPSTREAMS=true` 也映射到 relaxed 策略；它不再允许 link-local、云元数据或 CGNAT 目标。使用这些地址的部署必须在升级前改地址。
+
 ## 认证
 
 | `auth_style` | 上游请求头 |

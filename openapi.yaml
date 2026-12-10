@@ -427,6 +427,30 @@ paths:
           $ref: "#/components/responses/AdminInternal"
         "503":
           $ref: "#/components/responses/AdminStorageUnavailable"
+    delete:
+      tags: [settings]
+      summary: 恢复上游出站策略的部署默认值
+      description: 删除数据库覆盖值并回退到 ALLOW_PRIVATE_UPSTREAMS。若回退为严格策略且仍有使用非安全地址的上游，返回 409；不要求 core 声明 upstream_insecure_egress。
+      operationId: resetUpstreamEgressSettings
+      security:
+        - cookieAuth: []
+      responses:
+        "200":
+          description: 恢复后的上游出站策略
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UpstreamEgressSettings"
+        "401":
+          $ref: "#/components/responses/AdminUnauthorized"
+        "403":
+          $ref: "#/components/responses/AdminForbidden"
+        "409":
+          $ref: "#/components/responses/AdminConflict"
+        "500":
+          $ref: "#/components/responses/AdminInternal"
+        "503":
+          $ref: "#/components/responses/AdminStorageUnavailable"
 
   /api/version:
     get:

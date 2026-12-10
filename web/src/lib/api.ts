@@ -222,6 +222,8 @@ export const settingsApi = {
       method: "PUT",
       body: { allow_insecure_upstreams: allowInsecureUpstreams },
     }),
+  resetUpstreamEgress: () =>
+    apiRequest<UpstreamEgressSettings>("/settings/upstream-egress", { method: "DELETE" }),
   test: (body: { issuer_url: string; client_id?: string | null }) =>
     apiRequest<AuthTestResult>("/settings/auth/test", { method: "POST", body }),
   bindStart: () => apiRequest<OIDCBindStart>("/auth/oidc/bind/start", { method: "POST" }),

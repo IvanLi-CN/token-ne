@@ -1891,7 +1891,7 @@ networks:
 | `CORE_STATE_HOST_DIR` | 宿主机上的核心状态根目录，生产环境用绝对路径 | 是 |
 | `CORE_STATE_INIT_IMAGE` | 为动态实例创建和删除状态子目录的一次性容器镜像，默认 `busybox:1.37`；控制面不拉取，必须已在宿主机预拉取 | 否 |
 | `CORE_IMAGE_REPOSITORY` | 核心镜像仓库，默认 `ghcr.io/ivanli-cn/token-ne-core`；动态实例镜像为 `<repo>:<version>` 或 `<repo>@<digest>` | 否 |
-| `ALLOW_PRIVATE_UPSTREAMS` | 上游出站策略的部署默认值；系统设置保存后以数据库值为准。Compose 从 `CORE_ALLOW_PRIVATE_UPSTREAMS` 派生 | 否，默认 `false` |
+| `ALLOW_PRIVATE_UPSTREAMS` | 上游出站策略的部署默认值；系统设置保存后以数据库值为准。`true` 映射到 relaxed 策略，仍拒绝 link-local、云元数据与 CGNAT。Compose 从 `CORE_ALLOW_PRIVATE_UPSTREAMS` 派生 | 否，默认 `false` |
 | `CORE_NETWORKS` | Go 创建核心容器时加入的网络；默认 `token_ne_edge,token_ne_core_control,token_ne_egress`，不需要出站代理时去掉 `token_ne_egress` | 否 |
 | `CORE_AUTO_PRUNE` | 是否自动销毁淘汰它的部署已 `completed`、宽限期（自实例停止与 `completed` 中较晚者起算）已过、排水已完成且 spool 清零的核心实例，默认 `true` | 否 |
 | `CORE_AUTO_PRUNE_GRACE_SECONDS` | 退役实例进入自动销毁前的宽限期，默认 300 秒 | 否 |

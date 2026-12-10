@@ -1,10 +1,13 @@
 package httpapi
 
 import (
+	"context"
+	"errors"
 	"net"
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/IvanLi-CN/token-ne/server/internal/config"
 	"github.com/IvanLi-CN/token-ne/server/internal/store"
@@ -102,6 +105,89 @@ func TestUpstreamEgressDisableRejectsActiveInsecureUpstreams(t *testing.T) {
 	w := request(h, cfg, cookie, "PUT", "/api/settings/upstream-egress", `{"allow_insecure_upstreams":false}`)
 	if w.Code != 200 {
 		t.Fatalf("strict-compatible upstream: %d %s", w.Code, w.Body.String())
+	}
+}
+
+func TestUpstreamEgressReset(t *testing.T) {
+	h, f, cfg, cookie := upstreamEgressTestAPI(t, false)
+	w := request(h, cfg, cookie, "DELETE", "/api/settings/upstream-egress", "")
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `"default"`) {
+		t.Fatalf("reset without override: %d %s", w.Code, w.Body.String())
+	}
+	contract(t, "/api/settings/upstream-egress", "DELETE", w)
+	allow := true
+	f.upstreamEgress = &allow
+	w = request(h, cfg, cookie, "DELETE", "/api/settings/upstream-egress", "")
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `"default"`) || f.upstreamEgress != nil {
+		t.Fatalf("reset override: %d %s stored=%v", w.Code, w.Body.String(), f.upstreamEgress)
+	}
+	recorded := false
+	for _, a := range f.audits {
+		if a.Action == "settings.upstream_egress.reset" {
+			recorded = true
+		}
+	}
+	if !recorded {
+		t.Fatal("upstream egress reset was not audited")
+	}
+}
+
+func TestUpstreamEgressResetDoesNotRequireCapability(t *testing.T) {
+	h, f, cfg, cookie := upstreamEgressTestAPI(t, false)
+	allow := true
+	f.upstreamEgress = &allow
+	f.coreFeatures = map[string]bool{store.FeatureUpstreamInsecureEgress: false}
+	w := request(h, cfg, cookie, "DELETE", "/api/settings/upstream-egress", "")
+	if w.Code != 200 || f.upstreamEgress != nil {
+		t.Fatalf("reset with legacy fleet: %d %s", w.Code, w.Body.String())
+	}
+}
+
+func TestUpstreamEgressResetWithRelaxedDeploymentSkipsConflictCheck(t *testing.T) {
+	h, f, cfg, cookie := upstreamEgressTestAPI(t, true)
+	allow := false
+	f.upstreamEgress = &allow
+	f.upstreams["u1"] = store.Upstream{ID: "u1", Name: "LAN", BaseURL: "http://192.168.1.20:8080"}
+	w := request(h, cfg, cookie, "DELETE", "/api/settings/upstream-egress", "")
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `"allow_insecure_upstreams":true`) || !strings.Contains(w.Body.String(), `"environment"`) || f.upstreamEgress != nil {
+		t.Fatalf("relaxed reset: %d %s stored=%v", w.Code, w.Body.String(), f.upstreamEgress)
+	}
+}
+
+func TestUpstreamEgressResetRejectsStrictConflict(t *testing.T) {
+	h, f, cfg, cookie := upstreamEgressTestAPI(t, false)
+	allow := true
+	f.upstreamEgress = &allow
+	f.upstreams["u1"] = store.Upstream{ID: "u1", Name: "LAN", BaseURL: "http://192.168.1.20:8080"}
+	w := request(h, cfg, cookie, "DELETE", "/api/settings/upstream-egress", "")
+	if w.Code != 409 || !strings.Contains(w.Body.String(), `"insecure_upstreams_present"`) || !strings.Contains(w.Body.String(), "upstreams.u1.base_url") {
+		t.Fatalf("reset conflict: %d %s", w.Code, w.Body.String())
+	}
+	archived := time.Now()
+	u := f.upstreams["u1"]
+	u.ArchivedAt = &archived
+	f.upstreams["u1"] = u
+	w = request(h, cfg, cookie, "DELETE", "/api/settings/upstream-egress", "")
+	if w.Code != 200 || f.upstreamEgress != nil {
+		t.Fatalf("reset with archived conflict: %d %s", w.Code, w.Body.String())
+	}
+}
+
+func TestUpstreamEgressConflictCheckerResolvesHostnames(t *testing.T) {
+	rows := []store.Upstream{{ID: "u1", Name: "LAN", BaseURL: "https://internal.example"}}
+	lookup := func(context.Context, string) ([]net.IPAddr, error) {
+		return []net.IPAddr{{IP: net.ParseIP("10.0.0.5")}}, nil
+	}
+	conflicts, err := upstreamEgressConflicts(context.Background(), rows, lookup)
+	if err != nil || len(conflicts) != 1 || conflicts[0].Reason != "resolves to a non-public address" {
+		t.Fatalf("private resolution: %v %+v", err, conflicts)
+	}
+	lookup = func(context.Context, string) ([]net.IPAddr, error) {
+		return nil, errors.New("dns unavailable")
+	}
+	conflicts, err = upstreamEgressConflicts(context.Background(), rows, lookup)
+	if err != nil || len(conflicts) != 0 {
+		t.Fatalf("unresolvable hostname: %v %+v", err, conflicts)
 	}
 }
 

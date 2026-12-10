@@ -31,8 +31,16 @@ fn configured(base_url: String) -> Arc<CoreState> {
 }
 
 fn configured_with(base_url: String, mutate: impl FnOnce(&mut Value)) -> Arc<CoreState> {
+    configured_with_validation(base_url, true, mutate)
+}
+
+fn configured_with_validation(
+    base_url: String,
+    allow_insecure: bool,
+    mutate: impl FnOnce(&mut Value),
+) -> Arc<CoreState> {
     let validation = ValidationOptions {
-        allow_insecure_upstreams: true,
+        allow_insecure_upstreams: allow_insecure,
     };
     let mut config: Value =
         serde_json::from_slice(include_bytes!("../../../docs/fixtures/config.v1.json")).unwrap();
@@ -67,14 +75,8 @@ fn configured_with(base_url: String, mutate: impl FnOnce(&mut Value)) -> Arc<Cor
             ..StateOptions::default()
         },
     );
-    let config = Config::parse(
-        &serde_json::to_vec(&config).unwrap(),
-        INSTANCE,
-        &ValidationOptions {
-            allow_insecure_upstreams: true,
-        },
-    )
-    .unwrap();
+    let config =
+        Config::parse(&serde_json::to_vec(&config).unwrap(), INSTANCE, &validation).unwrap();
     state
         .apply(
             &serde_json::to_vec(&config).unwrap(),
@@ -1944,4 +1946,50 @@ async fn malformed_client_error_does_not_mark_the_binding() {
         ["failing", "failing"],
         "a malformed client error must not mark the binding as faulted"
     );
+}
+
+#[tokio::test]
+async fn snapshot_relaxed_policy_reaches_a_loopback_upstream_under_strict_deployment() {
+    let target = upstream(Router::new().route(
+        "/v1/chat/completions",
+        post(|| async {
+            (
+                StatusCode::OK,
+                [(axum::http::header::CONTENT_TYPE, "application/json")],
+                "{\"id\":\"ok\",\"usage\":{\"total_tokens\":1}}",
+            )
+        }),
+    ))
+    .await;
+    let state = configured_with_validation(target, false, |config| {
+        config["upstream_egress"] = json!({"allow_insecure": true});
+        config["features"]["upstream_insecure_egress"] = json!(true);
+    });
+    let response = respond(
+        core_router(ServerState::new(state, "control".into())),
+        json!({"model": "gpt-5", "stream": false}),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+}
+
+#[test]
+fn snapshot_strict_policy_overrides_relaxed_deployment() {
+    let mut config: Value =
+        serde_json::from_slice(include_bytes!("../../../docs/fixtures/config.v1.json")).unwrap();
+    config["upstreams"][0]["base_url"] = json!("http://127.0.0.1:9");
+    config["upstream_egress"] = json!({"allow_insecure": false});
+    config["features"]["upstream_insecure_egress"] = json!(true);
+    let bytes = serde_json::to_vec(&config).unwrap();
+    let error = match Config::parse(
+        &bytes,
+        INSTANCE,
+        &ValidationOptions {
+            allow_insecure_upstreams: true,
+        },
+    ) {
+        Ok(_) => panic!("snapshot strict policy did not override the relaxed deployment"),
+        Err(error) => error,
+    };
+    assert_eq!(error.0, "upstreams.base_url");
 }

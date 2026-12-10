@@ -72,21 +72,19 @@ func (a *API) updateUpstreamEgressSettings(w http.ResponseWriter, r *http.Reques
 	if !a.requireCoreFeature(w, r, store.FeatureUpstreamInsecureEgress, "allow_insecure_upstreams") {
 		return
 	}
+	var check func([]store.Upstream) ([]store.UpstreamEgressConflict, error)
 	if !*body.AllowInsecure {
-		conflicts, err := a.upstreamEgressConflicts(r.Context())
-		if err != nil {
-			storageError(w, r, err, "")
-			return
-		}
-		if len(conflicts) > 0 {
-			fail(w, r, 409, "insecure_upstreams_present", "active upstreams still require relaxed egress", conflicts)
-			return
-		}
+		check = a.upstreamEgressConflictCheck(r.Context())
 	}
 	audit := auditFor(r, "settings.upstream_egress.update", "system_settings", "upstream_egress")
 	audit.Payload, _ = json.Marshal(map[string]any{"allow_insecure_upstreams": *body.AllowInsecure})
-	if err := a.repo.SetUpstreamEgress(r.Context(), *body.AllowInsecure, audit); err != nil {
+	conflicts, err := a.repo.SetUpstreamEgress(r.Context(), body.AllowInsecure, audit, check)
+	if err != nil {
 		storageError(w, r, err, "")
+		return
+	}
+	if len(conflicts) > 0 {
+		fail(w, r, 409, "insecure_upstreams_present", "active upstreams still require relaxed egress", upstreamEgressConflictDetails(conflicts))
 		return
 	}
 	policy, err := a.upstreamEgress(r.Context())
@@ -97,16 +95,45 @@ func (a *API) updateUpstreamEgressSettings(w http.ResponseWriter, r *http.Reques
 	writeJSON(w, 200, upstreamEgressView(policy))
 }
 
+func (a *API) resetUpstreamEgressSettings(w http.ResponseWriter, r *http.Request) {
+	// A reset falls back to the deployment default. Only a strict fallback can
+	// create a conflict with existing upstreams; a relaxed fallback cannot.
+	var check func([]store.Upstream) ([]store.UpstreamEgressConflict, error)
+	if !a.cfg.AllowPrivateUpstreams {
+		check = a.upstreamEgressConflictCheck(r.Context())
+	}
+	audit := auditFor(r, "settings.upstream_egress.reset", "system_settings", "upstream_egress")
+	conflicts, err := a.repo.SetUpstreamEgress(r.Context(), nil, audit, check)
+	if err != nil {
+		storageError(w, r, err, "")
+		return
+	}
+	if len(conflicts) > 0 {
+		fail(w, r, 409, "insecure_upstreams_present", "active upstreams still require relaxed egress", upstreamEgressConflictDetails(conflicts))
+		return
+	}
+	policy, err := a.upstreamEgress(r.Context())
+	if err != nil {
+		storageError(w, r, err, "")
+		return
+	}
+	writeJSON(w, 200, upstreamEgressView(policy))
+}
+
+// upstreamEgressConflictCheck runs inside the store's egress transaction. The
+// lookup is injectable so the DNS branch can be tested without the network.
+func (a *API) upstreamEgressConflictCheck(ctx context.Context) func([]store.Upstream) ([]store.UpstreamEgressConflict, error) {
+	return func(rows []store.Upstream) ([]store.UpstreamEgressConflict, error) {
+		return upstreamEgressConflicts(ctx, rows, net.DefaultResolver.LookupIPAddr)
+	}
+}
+
 // upstreamEgressConflicts lists every active upstream the strict policy would
 // refuse. http and non-public literal addresses are decidable without DNS;
 // hostnames are resolved concurrently and only a resolved non-public answer
 // counts. An unresolvable hostname is not a conflict: the request path will
 // reject its addresses at dial time.
-func (a *API) upstreamEgressConflicts(ctx context.Context) ([]Detail, error) {
-	rows, err := a.repo.Upstreams(ctx)
-	if err != nil {
-		return nil, err
-	}
+func upstreamEgressConflicts(ctx context.Context, rows []store.Upstream, lookup func(context.Context, string) ([]net.IPAddr, error)) ([]store.UpstreamEgressConflict, error) {
 	reasons := make([]string, len(rows))
 	type pendingLookup struct {
 		index int
@@ -136,7 +163,7 @@ func (a *API) upstreamEgressConflicts(ctx context.Context) ([]Detail, error) {
 				defer func() { <-slots }()
 				lookupCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 				defer cancel()
-				ips, lookupErr := net.DefaultResolver.LookupIPAddr(lookupCtx, host)
+				ips, lookupErr := lookup(lookupCtx, host)
 				if lookupErr != nil {
 					return
 				}
@@ -150,14 +177,22 @@ func (a *API) upstreamEgressConflicts(ctx context.Context) ([]Detail, error) {
 		}
 		wg.Wait()
 	}
-	details := make([]Detail, 0)
+	conflicts := make([]store.UpstreamEgressConflict, 0)
 	for i, u := range rows {
 		if reasons[i] == "" {
 			continue
 		}
-		details = append(details, Detail{Path: "upstreams." + u.ID + ".base_url", Reason: u.Name + ": " + reasons[i]})
+		conflicts = append(conflicts, store.UpstreamEgressConflict{ID: u.ID, Name: u.Name, Reason: reasons[i]})
 	}
-	return details, nil
+	return conflicts, nil
+}
+
+func upstreamEgressConflictDetails(conflicts []store.UpstreamEgressConflict) []Detail {
+	details := make([]Detail, 0, len(conflicts))
+	for _, conflict := range conflicts {
+		details = append(details, Detail{Path: "upstreams." + conflict.ID + ".base_url", Reason: conflict.Name + ": " + conflict.Reason})
+	}
+	return details
 }
 
 // strictBaseURLConflict reports why an active upstream cannot use the strict

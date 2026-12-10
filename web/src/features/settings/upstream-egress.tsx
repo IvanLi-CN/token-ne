@@ -33,6 +33,13 @@ export function UpstreamEgressCard() {
       setDraft(value.allow_insecure_upstreams);
     },
   });
+  const reset = useMutation({
+    mutationFn: () => settingsApi.resetUpstreamEgress(),
+    onSuccess: (value) => {
+      client.setQueryData(queryKeys.upstreamEgress, value);
+      setDraft(value.allow_insecure_upstreams);
+    },
+  });
   if (settings.isPending) {
     return <Spinner label="正在加载上游连接设置" />;
   }
@@ -93,17 +100,30 @@ export function UpstreamEgressCard() {
           </p>
         )}
         <FormError error={save.error} />
+        <FormError error={reset.error} />
         <div className="flex flex-wrap items-center justify-between gap-3">
           <p className="muted text-xs">
             关闭时如果仍有使用 http 或私网地址的上游，保存会失败并列出这些上游。
           </p>
-          <Button
-            type="button"
-            disabled={!dirty || save.isPending}
-            onClick={() => save.mutate(draft)}
-          >
-            {save.isPending ? "保存中…" : "保存上游连接策略"}
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            {source === "database" && (
+              <Button
+                type="button"
+                variant="secondary"
+                disabled={save.isPending || reset.isPending}
+                onClick={() => reset.mutate()}
+              >
+                {reset.isPending ? "恢复中…" : "恢复部署默认值"}
+              </Button>
+            )}
+            <Button
+              type="button"
+              disabled={!dirty || save.isPending || reset.isPending}
+              onClick={() => save.mutate(draft)}
+            >
+              {save.isPending ? "保存中…" : "保存上游连接策略"}
+            </Button>
+          </div>
         </div>
       </div>
     </section>

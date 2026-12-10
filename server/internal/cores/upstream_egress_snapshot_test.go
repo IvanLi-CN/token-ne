@@ -77,3 +77,14 @@ func TestSnapshotValidationRejectsPolicyWithoutCapability(t *testing.T) {
 		t.Fatalf("valid policy rejected: %v", err)
 	}
 }
+
+func TestSnapshotValidationRejectsNullPolicyValue(t *testing.T) {
+	for _, body := range []string{
+		`{"upstream_egress":null,"features":{"upstream_insecure_egress":true}}`,
+		`{"upstream_egress":{"allow_insecure":null},"features":{"upstream_insecure_egress":true}}`,
+	} {
+		if err := ValidateSnapshot([]byte(body)); err == nil || !strings.Contains(err.Error(), "upstream_egress") {
+			t.Fatalf("null policy accepted: %s -> %v", body, err)
+		}
+	}
+}

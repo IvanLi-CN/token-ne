@@ -168,6 +168,11 @@ func (s *Store) saveUpstream(ctx context.Context, u Upstream, create bool, ports
 	u.Tier, u.Enabled = NormalizeTier(u.Tier, u.Enabled)
 	models := u.Models
 	e := s.mutate(ctx, a, func(tx pgx.Tx) error {
+		// The settings write checks active upstreams under this lock, so an
+		// upstream save cannot commit between its scan and the setting write.
+		if _, err := tx.Exec(ctx, upstreamEgressLockSQL); err != nil {
+			return err
+		}
 		q := "update upstreams set name=$2,kind=$3,base_url=$4,auth_style=$5,api_key_hint=$6,enabled=$7,connect_timeout_ms=$8,first_byte_timeout_ms=$9,idle_timeout_ms=$10,image_max_attempts=$11,api_key_ciphertext=$12,api_key_nonce=$13,egress_proxy_id=$14,request_compression_algorithm=$15,wire_protocol=$16,tier=$17,provider_preset=$18,compatibility=$19,updated_at=now() where id=$1 returning "
 		if create {
 			q = "insert into upstreams(id,name,kind,base_url,auth_style,api_key_hint,enabled,connect_timeout_ms,first_byte_timeout_ms,idle_timeout_ms,image_max_attempts,api_key_ciphertext,api_key_nonce,egress_proxy_id,request_compression_algorithm,wire_protocol,tier,provider_preset,compatibility,source) values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20) returning "

@@ -21,6 +21,10 @@ const (
 	affinityStandardMaxContextTokensKey   = "affinity_standard_max_context_tokens"
 )
 
+// upstreamEgressLockSQL serializes upstream writes with the egress setting so
+// a strict disable cannot race an upstream save.
+const upstreamEgressLockSQL = "select pg_advisory_xact_lock(hashtext('upstream-egress-policy'))"
+
 // BusinessTimezone returns the stored business timezone override and whether
 // a row exists. A missing row is the environment value, not an error.
 func (s *Store) BusinessTimezone(ctx context.Context) (string, bool, error) {
@@ -350,11 +354,74 @@ func (s *Store) UpstreamEgress(ctx context.Context) (bool, bool, error) {
 	return allow, true, nil
 }
 
-// SetUpstreamEgress persists the relaxed-egress override and its audit.
-func (s *Store) SetUpstreamEgress(ctx context.Context, allow bool, a Audit) error {
-	return s.mutate(ctx, a, func(tx pgx.Tx) error {
-		_, e := tx.Exec(ctx, `insert into system_state(key,value) values($1,to_jsonb($2::boolean))
- on conflict(key) do update set value=excluded.value, updated_at=now()`, upstreamEgressAllowInsecureKey, allow)
-		return e
-	})
+// UpstreamEgressConflict is one active upstream the strict policy would reject.
+// The store returns the rows so the API can build the same details for a failed
+// disable or reset without re-reading them outside the transaction.
+type UpstreamEgressConflict struct {
+	ID     string
+	Name   string
+	Reason string
+}
+
+// SetUpstreamEgress writes the override, or deletes it when allow is nil, under
+// the same advisory lock upstream writes take. The check callback runs inside
+// the transaction, so a concurrent upstream save cannot slip an unsafe row
+// between the conflict scan and the settings write.
+func (s *Store) SetUpstreamEgress(ctx context.Context, allow *bool, a Audit, check func([]Upstream) ([]UpstreamEgressConflict, error)) ([]UpstreamEgressConflict, error) {
+	tx, e := s.Pool.Begin(ctx)
+	if e != nil {
+		return nil, e
+	}
+	defer tx.Rollback(ctx)
+	if _, e = tx.Exec(ctx, upstreamEgressLockSQL); e != nil {
+		return nil, e
+	}
+	if check != nil {
+		rows, e := upstreamsTx(ctx, tx)
+		if e != nil {
+			return nil, e
+		}
+		conflicts, e := check(rows)
+		if e != nil {
+			return nil, e
+		}
+		if len(conflicts) > 0 {
+			return conflicts, nil
+		}
+	}
+	if allow == nil {
+		_, e = tx.Exec(ctx, `delete from system_state where key=$1`, upstreamEgressAllowInsecureKey)
+	} else {
+		_, e = tx.Exec(ctx, `insert into system_state(key,value) values($1,to_jsonb($2::boolean))
+ on conflict(key) do update set value=excluded.value, updated_at=now()`, upstreamEgressAllowInsecureKey, *allow)
+	}
+	if e != nil {
+		return nil, normalize(e)
+	}
+	if e = writeAudit(ctx, tx, a); e != nil {
+		return nil, e
+	}
+	if e = tx.Commit(ctx); e != nil {
+		return nil, e
+	}
+	return nil, nil
+}
+
+// upstreamsTx is the active-upstream read used by the egress check. It stays in
+// the same transaction as the settings write.
+func upstreamsTx(ctx context.Context, tx pgx.Tx) ([]Upstream, error) {
+	rows, e := tx.Query(ctx, "select "+upstreamColumns+" from upstreams where archived_at is null order by created_at,id")
+	if e != nil {
+		return nil, e
+	}
+	defer rows.Close()
+	out := []Upstream{}
+	for rows.Next() {
+		u, e := scanUpstream(rows)
+		if e != nil {
+			return nil, e
+		}
+		out = append(out, u)
+	}
+	return out, rows.Err()
 }

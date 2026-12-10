@@ -460,7 +460,7 @@ type Repository interface {
 	StreamUsageInjection(context.Context) (bool, error)
 	SetStreamUsageInjection(context.Context, bool, Audit) error
 	UpstreamEgress(context.Context) (bool, bool, error)
-	SetUpstreamEgress(context.Context, bool, Audit) error
+	SetUpstreamEgress(context.Context, *bool, Audit, func([]Upstream) ([]UpstreamEgressConflict, error)) ([]UpstreamEgressConflict, error)
 	BusinessTimezone(context.Context) (string, bool, error)
 	SetBusinessTimezone(context.Context, string, Audit) error
 	SetDataPlaneSettings(context.Context, bool, *string, *string, *int64, *int64, Audit) error
