@@ -143,6 +143,8 @@ fn null_policy_is_rejected() {
 fn blocked_insecure_ip_matches_the_relaxed_policy() {
     for ip in [
         "169.254.169.254",
+        "100.64.0.0",
+        "100.127.255.255",
         "100.100.100.200",
         "::ffff:169.254.169.254",
         "fe80::1",
@@ -150,7 +152,18 @@ fn blocked_insecure_ip_matches_the_relaxed_policy() {
     ] {
         assert!(blocked_insecure_ip(ip.parse().unwrap()), "{ip}");
     }
-    for ip in ["10.0.0.1", "127.0.0.1", "192.168.1.1", "fd00::1", "8.8.8.8"] {
+    for ip in [
+        "10.0.0.1",
+        "127.0.0.1",
+        "192.168.1.1",
+        "fd00::1",
+        "8.8.8.8",
+        "100.63.255.255",
+        "100.128.0.0",
+        "::1",
+        "::ffff:127.0.0.1",
+        "::ffff:192.168.1.1",
+    ] {
         assert!(!blocked_insecure_ip(ip.parse().unwrap()), "{ip}");
     }
 }

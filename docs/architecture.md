@@ -2015,7 +2015,7 @@ networks:
 - **Docker socket**：通过 socket proxy 收敛；仍然高权限，控制面被攻破等价于宿主机风险。后续拆独立 `core-controller`。
 - **密钥**：上游密钥、出站代理凭据与 OIDC client secret 使用 AES-256-GCM；下游 Key 只存 SHA-256；auth flow 的 PKCE verifier 加密、state 只存哈希；配置签名可选（默认只告警），用于发现损坏而非身份认证；日志脱敏；错误消息截断并清洗密钥模式。
 - **核心状态目录**：宿主机 `CORE_STATE_HOST_DIR` 权限 `0700`；只包含加密配置缓存和用量元数据 spool，不含原始请求/响应正文、请求头、上游密钥明文或代理凭据。
-- **SSRF**：上游 URL 默认只允许 HTTPS 和公网地址；管理员可在系统设置中保存放宽策略，允许 `http` 与 RFC1918、loopback、IPv6 ULA 目标，但仍拒绝 link-local、云元数据、CGNAT、unspecified、multicast 与广播地址。策略随签名快照下发，只有声明 `upstream_insecure_egress` 的 core 才接收。未绑定出站代理时，core 在每次请求解析 DNS 后按生效策略复核；绑定出站代理时 core 不解析上游主机名（`socks5h` 交给 Xray，由第三方代理侧解析），因此控制面在保存和发布时只校验 scheme 与字面地址；严格策略下还会解析上游主机名，放宽策略下不解析，代理侧解析到 link-local、云元数据或 CGNAT 的地址不会被保存或发布校验拦截，已发布的代理上游也不做逐请求复核，这是放宽策略显式接受的残余风险。出站代理不绕过该限制；代理服务器地址可以位于受控私网，但只能由管理员显式配置，不能来自下游请求。OIDC issuer 是管理员配置的控制面依赖，允许内网 HTTPS，`http` 仅允许 loopback，私有 CA 通过 `OIDC_C…
+- **SSRF**：上游 URL 默认只允许 HTTPS 和公网地址；管理员可在系统设置中保存放宽策略，允许 `http` 与 RFC1918、loopback、IPv6 ULA 目标，但仍拒绝 link-local、云元数据、CGNAT、unspecified、multicast 与广播地址。策略随签名快照下发，只有声明 `upstream_insecure_egress` 的 core 才接收。未绑定出站代理时，core 在每次请求解析 DNS 后按生效策略复核；绑定出站代理时 core 不解析上游主机名（`socks5h` 交给 Xray，由第三方代理侧解析），因此控制面在保存和 store 写入时校验 scheme、字面地址与主机名；禁用扫描只解析未绑定代理的活跃上游；发布快照本身不解析；放宽策略下同样不解析，代理侧解析到 link-local、云元数据或 CGNAT 的地址不会被保存或发布校验拦截，已发布的代理上游也不做逐请求复核，这是绑定代理显式接受的残余风险。出站代理不绕过该限制；代理服务器地址可以位于受控私网，但只能由管理员显式配置，不能来自下游请求。OIDC issuer 是管理员配置的控制面依赖，允许内网 HTTPS，`http` 仅允许 loopback，私有 CA 通过 `OIDC_C…
 - **请求体**：默认不持久化；错误消息最多 1 KiB；不记录 Authorization。
 - **审计**：关键写操作记录 actor、动作、目标、变更摘要（脱敏）和来源 IP。
 

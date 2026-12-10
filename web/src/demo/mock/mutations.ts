@@ -25,6 +25,7 @@ import type {
 import type { AuthSettings, Billing, Feature, UpstreamPolicy } from "../../lib/api";
 import { fixturePrefix, nextFixtureId } from "./fixture-kit";
 import { buildScheduledTasks, buildSpool, globalCron, nextDemoCronAt } from "./fixtures";
+import { demoUpstreamEgressConflict } from "./mutations-egress";
 import type { DemoState } from "./state-types";
 
 function syncScheduledTasks(state: DemoState, cron: string = globalCron(state)): void {
@@ -298,12 +299,17 @@ function liveUpstream(archived: UpstreamTrash): Upstream {
   };
 }
 
-export function restoreUpstream(state: DemoState, id: string): boolean {
+export function restoreUpstream(
+  state: DemoState,
+  id: string,
+): { restored: boolean; conflict?: string; name?: string } {
   const archived = state.archivedUpstreams.find((upstream) => upstream.id === id);
-  if (!archived) return false;
+  if (!archived) return { restored: false };
+  const conflict = demoUpstreamEgressConflict(state, archived.base_url);
+  if (conflict) return { restored: false, conflict, name: archived.name };
   state.archivedUpstreams = state.archivedUpstreams.filter((upstream) => upstream.id !== id);
   state.upstreams = [...state.upstreams, liveUpstream(archived)];
-  return true;
+  return { restored: true };
 }
 
 export function purgeUpstream(state: DemoState, id: string): boolean {

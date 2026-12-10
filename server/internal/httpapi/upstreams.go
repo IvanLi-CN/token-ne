@@ -506,6 +506,22 @@ func (a *API) restoreUpstream(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := r.PathValue("upstream_id")
+	policy, e := a.upstreamEgress(r.Context())
+	if e != nil {
+		storageError(w, r, e, "")
+		return
+	}
+	archived, e := a.repo.UpstreamIncludingArchived(r.Context(), id)
+	if e != nil {
+		storageError(w, r, e, "")
+		return
+	}
+	// The store guard only enforces the strict policy. Restore must also apply
+	// the relaxed deny-list, which create and update already enforce.
+	if d := ValidateUpstream(archived, policy.AllowInsecure); len(d) > 0 {
+		fail(w, r, 422, "validation_failed", "invalid upstream", d)
+		return
+	}
 	if _, e := a.repo.RestoreUpstream(r.Context(), id, reason, auditFor(r, "upstream.restore", "upstream", id), a.cfg.AllowPrivateUpstreams); e != nil {
 		if writeUpstreamEgressConflict(w, r, e) {
 			return

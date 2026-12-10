@@ -142,6 +142,14 @@ func TestConfigSchemaAllowsHttpUnderRelaxedPolicy(t *testing.T) {
 		t.Fatal(err)
 	}
 	validateSnapshotSchema(t, encoded)
+	delete(body, "upstream_egress")
+	noPolicy, err := json.Marshal(body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The schema cannot know the deployment default; an absent field must stay
+	// structurally valid for an environment-relaxed deployment.
+	validateSnapshotSchema(t, noPolicy)
 	body["upstream_egress"] = map[string]any{"allow_insecure": false}
 	strict, err := json.Marshal(body)
 	if err != nil {

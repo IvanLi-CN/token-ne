@@ -52,13 +52,11 @@
     },
     {
       "if": {
-        "not": {
-          "required": ["upstream_egress"],
-          "properties": {
-            "upstream_egress": {
-              "required": ["allow_insecure"],
-              "properties": { "allow_insecure": { "const": true } }
-            }
+        "required": ["upstream_egress"],
+        "properties": {
+          "upstream_egress": {
+            "required": ["allow_insecure"],
+            "properties": { "allow_insecure": { "const": false } }
           }
         }
       },

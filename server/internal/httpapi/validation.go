@@ -110,6 +110,11 @@ func ValidateUpstream(u store.Upstream, allowInsecure bool) []Detail {
 		return detail("base_url", reason)
 	}
 	host := v.Hostname()
+	// net.ParseIP rejects scoped IPv6 ("fe80::1%eth0"); strip the zone so a
+	// zoned literal cannot skip the address-class check.
+	if i := strings.LastIndexByte(host, '%'); i >= 0 {
+		host = host[:i]
+	}
 	if allowInsecure {
 		if upstreampolicy.BlockedRelaxedHost(host) {
 			return detail("base_url", "cloud metadata hostnames are not allowed")

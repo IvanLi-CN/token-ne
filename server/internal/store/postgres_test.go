@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"net"
 	"strings"
 	"testing"
 	"time"
@@ -449,7 +450,7 @@ func TestSetUpstreamEgressValueUpserts(t *testing.T) {
 	}
 }
 
-func TestSetUpstreamEgressEnableSkipsScan(t *testing.T) {
+func TestSetUpstreamEgressNilCheckSkipsScan(t *testing.T) {
 	tx := &fakeTx{}
 	s := &Store{Pool: fakeDB{tx: tx}}
 	allow := true
@@ -509,5 +510,61 @@ func TestSaveUpstreamRejectsStrictPolicy(t *testing.T) {
 		if strings.Contains(q, "update upstreams set") || strings.Contains(q, "insert into audit_events") {
 			t.Fatalf("save conflict wrote state: %v", tx.queries)
 		}
+	}
+}
+
+func TestSaveUpstreamRejectsHostnameResolvingPrivate(t *testing.T) {
+	old := lookupIPAddr
+	lookupIPAddr = func(context.Context, string) ([]net.IPAddr, error) {
+		return []net.IPAddr{{IP: net.ParseIP("10.0.0.5")}}, nil
+	}
+	defer func() { lookupIPAddr = old }()
+	tx := &fakeTx{}
+	tx.rowFor = func(q string) pgx.Row {
+		if strings.Contains(q, "from system_state where key=") {
+			return boolRow(false)
+		}
+		return nil
+	}
+	s := &Store{Pool: fakeDB{tx: tx}}
+	_, e := s.SaveUpstream(context.Background(), Upstream{ID: "id", BaseURL: "https://internal.example"}, false, Audit{Actor: "tester", Action: "upstream.update"}, false)
+	var conflict *UpstreamEgressConflictError
+	if !errors.As(e, &conflict) || conflict.Reason != "resolves to a non-public address" || tx.commit || !tx.rollback {
+		t.Fatalf("hostname strict policy: err=%v commit=%v rollback=%v", e, tx.commit, tx.rollback)
+	}
+}
+
+func TestSaveUpstreamStoredOverrideBeatsDeploymentDefault(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		stored     bool
+		defaultVal bool
+		wantErr    bool
+		wantCommit bool
+	}{
+		{name: "relaxed override under strict deployment", stored: true, defaultVal: false, wantCommit: true},
+		{name: "strict override under relaxed deployment", stored: false, defaultVal: true, wantErr: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tx := &fakeTx{row: upstreamRow{}}
+			tx.rowFor = func(q string) pgx.Row {
+				if strings.Contains(q, "from system_state where key=") {
+					return boolRow(tc.stored)
+				}
+				return nil
+			}
+			s := &Store{Pool: fakeDB{tx: tx}}
+			_, e := s.SaveUpstream(context.Background(), Upstream{ID: "id", BaseURL: "http://192.168.1.20"}, false, Audit{Actor: "tester", Action: "upstream.update"}, tc.defaultVal)
+			var conflict *UpstreamEgressConflictError
+			if tc.wantErr {
+				if !errors.As(e, &conflict) || tx.commit {
+					t.Fatalf("want conflict: err=%v commit=%v", e, tx.commit)
+				}
+				return
+			}
+			if e != nil || !tx.commit || !tc.wantCommit {
+				t.Fatalf("want commit: err=%v commit=%v", e, tx.commit)
+			}
+		})
 	}
 }

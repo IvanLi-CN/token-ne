@@ -59,11 +59,13 @@ describe("upstream egress settings", () => {
   });
 
   it("renders the upstream conflict list from a rejected disable", async () => {
+    let sent: unknown;
     vi.stubGlobal(
       "fetch",
       vi.fn().mockImplementation((url: string, init?: RequestInit) => {
         if (url !== "/api/settings/upstream-egress") return Promise.resolve(response({}, 404));
         if (init?.method === "PUT") {
+          sent = JSON.parse(String(init.body));
           return Promise.resolve(
             response(
               {
@@ -92,14 +94,17 @@ describe("upstream egress settings", () => {
       </AppProviders>,
     );
     const toggle = await screen.findByRole("switch", { name: "允许 HTTP 与私网上游" });
+    expect(toggle.getAttribute("aria-checked")).toBe("true");
     fireEvent.click(toggle);
     fireEvent.click(screen.getByRole("button", { name: "保存上游连接策略" }));
     expect(await screen.findByRole("alert")).toBeTruthy();
+    expect(sent).toEqual({ allow_insecure_upstreams: false });
     expect(screen.getByText(/upstreams.u1.base_url: LAN: must use https/)).toBeTruthy();
   });
 
   it("resets a stored override and clears the failed save alert", async () => {
     let deleted = false;
+    let sent: unknown;
     vi.stubGlobal(
       "fetch",
       vi.fn().mockImplementation((url: string, init?: RequestInit) => {
@@ -114,6 +119,7 @@ describe("upstream egress settings", () => {
           );
         }
         if (init?.method === "PUT") {
+          sent = JSON.parse(String(init.body));
           return Promise.resolve(
             response(
               {
@@ -141,13 +147,39 @@ describe("upstream egress settings", () => {
         <UpstreamEgressCard />
       </AppProviders>,
     );
-    fireEvent.click(await screen.findByRole("switch", { name: "允许 HTTP 与私网上游" }));
+    const toggle = await screen.findByRole("switch", { name: "允许 HTTP 与私网上游" });
+    expect(toggle.getAttribute("aria-checked")).toBe("true");
+    fireEvent.click(toggle);
     fireEvent.click(screen.getByRole("button", { name: "保存上游连接策略" }));
     expect(await screen.findByRole("alert")).toBeTruthy();
+    expect(sent).toEqual({ allow_insecure_upstreams: false });
     fireEvent.click(screen.getByRole("button", { name: "恢复部署默认值" }));
     await waitFor(() => expect(deleted).toBe(true));
     expect(await screen.findByText("默认值")).toBeTruthy();
     expect(screen.queryByRole("alert")).toBeNull();
     expect(screen.queryByRole("button", { name: "恢复部署默认值" })).toBeNull();
+  });
+
+  it("reflects a stored enabled policy", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation((url: string) => {
+        if (url !== "/api/settings/upstream-egress") return Promise.resolve(response({}, 404));
+        return Promise.resolve(
+          response({
+            allow_insecure_upstreams: true,
+            effective_source: { allow_insecure_upstreams: "database" },
+          }),
+        );
+      }),
+    );
+    render(
+      <AppProviders client={createQueryClient()}>
+        <UpstreamEgressCard />
+      </AppProviders>,
+    );
+    const toggle = await screen.findByRole("switch", { name: "允许 HTTP 与私网上游" });
+    await waitFor(() => expect(toggle.getAttribute("aria-checked")).toBe("true"));
+    expect(screen.getByText("数据库")).toBeTruthy();
   });
 });

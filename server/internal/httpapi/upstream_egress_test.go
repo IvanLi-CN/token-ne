@@ -175,6 +175,17 @@ func TestUpstreamEgressResetRejectsStrictConflict(t *testing.T) {
 	}
 }
 
+func TestUpstreamEgressResetAlreadyStrictSkipsConflict(t *testing.T) {
+	h, f, cfg, cookie := upstreamEgressTestAPI(t, false)
+	allow := false
+	f.upstreamEgress = &allow
+	f.upstreams["u1"] = store.Upstream{ID: "u1", Name: "LAN", BaseURL: "http://192.168.1.20:8080"}
+	w := request(h, cfg, cookie, "DELETE", "/api/settings/upstream-egress", "")
+	if w.Code != 200 || f.upstreamEgress != nil || !strings.Contains(w.Body.String(), `"default"`) {
+		t.Fatalf("no-op reset: %d %s stored=%v", w.Code, w.Body.String(), f.upstreamEgress)
+	}
+}
+
 func TestUpstreamEgressConflictCheckerResolvesHostnames(t *testing.T) {
 	rows := []store.Upstream{{ID: "u1", Name: "LAN", BaseURL: "https://internal.example"}}
 	lookup := func(context.Context, string) ([]net.IPAddr, error) {
@@ -242,8 +253,15 @@ func TestUpstreamSaveMapsEgressConflict(t *testing.T) {
 
 func TestRestoreUpstreamMapsEgressConflict(t *testing.T) {
 	h, f, cfg, cookie := upstreamEgressTestAPI(t, false)
+	id := uuid.NewString()
+	archived := time.Now()
+	f.upstreams[id] = store.Upstream{
+		ID: id, Name: "race", Kind: "api_key", BaseURL: "https://8.8.8.8",
+		AuthStyle: "bearer", Enabled: true, Connect: 10000, FirstByte: 90000, Idle: 300000,
+		ImageMaxAttempts: 1, ArchivedAt: &archived,
+	}
 	f.restoreErr = &store.UpstreamEgressConflictError{Path: "base_url", Reason: "must use https"}
-	w := request(h, cfg, cookie, "POST", "/api/upstreams/"+uuid.NewString()+"/restore", "")
+	w := request(h, cfg, cookie, "POST", "/api/upstreams/"+id+"/restore", "")
 	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "insecure_upstreams_present") || !strings.Contains(w.Body.String(), "base_url") {
 		t.Fatalf("restore egress conflict: %d %s", w.Code, w.Body.String())
 	}
@@ -272,6 +290,8 @@ func TestInsecureUpstreamValidation(t *testing.T) {
 	for _, blocked := range []string{
 		"http://169.254.169.254",
 		"http://[fe80::1]",
+		"http://[fe80::1%25eth0]:11434",
+		"http://[::ffff:169.254.169.254]",
 		"http://100.100.100.200",
 		"http://metadata.google.internal",
 		"http://0.0.0.0",
@@ -302,5 +322,29 @@ func TestAllowedUpstreamAddress(t *testing.T) {
 		if got := allowedUpstreamAddress(net.ParseIP(tc.ip), tc.relaxed); got != tc.want {
 			t.Errorf("allowedUpstreamAddress(%s, %v) = %v, want %v", tc.ip, tc.relaxed, got, tc.want)
 		}
+	}
+}
+
+func TestRestoreUpstreamRejectsRelaxedDenyList(t *testing.T) {
+	h, f, cfg, cookie := upstreamEgressTestAPI(t, true)
+	id := uuid.NewString()
+	archived := time.Now()
+	f.upstreams[id] = store.Upstream{
+		ID: id, Name: "metadata", Kind: "api_key", BaseURL: "http://169.254.169.254",
+		AuthStyle: "bearer", Enabled: true, Connect: 10000, FirstByte: 90000, Idle: 300000,
+		ImageMaxAttempts: 1, ArchivedAt: &archived,
+	}
+	w := request(h, cfg, cookie, "POST", "/api/upstreams/"+id+"/restore", "")
+	if w.Code != http.StatusUnprocessableEntity || !strings.Contains(w.Body.String(), "base_url") {
+		t.Fatalf("relaxed restore deny-list: %d %s", w.Code, w.Body.String())
+	}
+}
+
+func TestUpstreamEgressEnableSkipsConflictScan(t *testing.T) {
+	h, f, cfg, cookie := upstreamEgressTestAPI(t, false)
+	f.upstreams["u1"] = store.Upstream{ID: "u1", Name: "LAN", BaseURL: "http://192.168.1.20:8080"}
+	w := request(h, cfg, cookie, "PUT", "/api/settings/upstream-egress", `{"allow_insecure_upstreams":true}`)
+	if w.Code != 200 || f.upstreamEgress == nil || !*f.upstreamEgress {
+		t.Fatalf("enable with insecure upstream: %d %s stored=%v", w.Code, w.Body.String(), f.upstreamEgress)
 	}
 }

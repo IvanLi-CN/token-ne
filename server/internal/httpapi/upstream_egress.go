@@ -97,10 +97,16 @@ func (a *API) updateUpstreamEgressSettings(w http.ResponseWriter, r *http.Reques
 }
 
 func (a *API) resetUpstreamEgressSettings(w http.ResponseWriter, r *http.Request) {
-	// A reset falls back to the deployment default. Only a strict fallback can
-	// create a conflict with existing upstreams; a relaxed fallback cannot.
+	// A reset falls back to the deployment default. Only a transition from a
+	// relaxed effective policy to a strict fallback can create a conflict; a
+	// no-op delete or a relaxed fallback cannot.
+	current, err := a.upstreamEgress(r.Context())
+	if err != nil {
+		storageError(w, r, err, "")
+		return
+	}
 	var check func([]store.Upstream) ([]store.UpstreamEgressConflict, error)
-	if !a.cfg.AllowPrivateUpstreams {
+	if current.AllowInsecure && !a.cfg.AllowPrivateUpstreams {
 		check = a.upstreamEgressConflictCheck(r.Context())
 	}
 	audit := auditFor(r, "settings.upstream_egress.reset", "system_settings", "upstream_egress")
@@ -154,6 +160,8 @@ func upstreamEgressConflicts(ctx context.Context, rows []store.Upstream, lookup 
 		}
 	}
 	if len(pending) > 0 {
+		lookupCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+		defer cancel()
 		var wg sync.WaitGroup
 		slots := make(chan struct{}, 8)
 		for _, item := range pending {
@@ -162,8 +170,6 @@ func upstreamEgressConflicts(ctx context.Context, rows []store.Upstream, lookup 
 				defer wg.Done()
 				slots <- struct{}{}
 				defer func() { <-slots }()
-				lookupCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
-				defer cancel()
 				ips, lookupErr := lookup(lookupCtx, host)
 				if lookupErr != nil {
 					return

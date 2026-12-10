@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"strconv"
 	"time"
 
@@ -376,6 +377,9 @@ func upstreamEgressFrom(ctx context.Context, q queryRower) (bool, bool, error) {
 	return allow, true, nil
 }
 
+// lookupIPAddr is injectable so the DNS branch can be tested deterministically.
+var lookupIPAddr = net.DefaultResolver.LookupIPAddr
+
 // requireUpstreamEgress re-reads the policy inside the caller's locked
 // transaction. The deployment default is immutable at runtime; a stored row
 // wins over it. Only the strict policy needs a URL check.
@@ -391,8 +395,20 @@ func requireUpstreamEgress(ctx context.Context, tx pgx.Tx, u Upstream, defaultAl
 	if effective {
 		return nil
 	}
-	if reason, _ := upstreampolicy.StrictBaseURLConflict(u.BaseURL); reason != "" {
+	reason, host := upstreampolicy.StrictBaseURLConflict(u.BaseURL)
+	if reason != "" {
 		return &UpstreamEgressConflictError{Path: "base_url", Reason: reason}
+	}
+	if host != "" {
+		lookupCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+		defer cancel()
+		if ips, e := lookupIPAddr(lookupCtx, host); e == nil {
+			for _, ip := range ips {
+				if !upstreampolicy.PublicIP(ip.IP) {
+					return &UpstreamEgressConflictError{Path: "base_url", Reason: "resolves to a non-public address"}
+				}
+			}
+		}
 	}
 	return nil
 }
