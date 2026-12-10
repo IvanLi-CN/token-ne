@@ -927,16 +927,7 @@ async fn inference(State(state): State<ServerState>, req: Request) -> Response {
             StatusCode::SERVICE_UNAVAILABLE,
         );
     }
-    let cooled: Vec<_> = candidates
-        .iter()
-        .copied()
-        .filter(|candidate| {
-            state
-                .core
-                .ratelimit
-                .cooling(&candidate.upstream.id, &resolution_model)
-        })
-        .collect();
+    let cooled = cooled_candidates(&state, &candidates, &resolution_model);
     candidates.retain(|candidate| {
         !state
             .core
@@ -1101,6 +1092,23 @@ fn record_rejection(
     });
 }
 
+fn cooled_candidates<'a>(
+    state: &ServerState,
+    candidates: &[routing::Candidate<'a>],
+    model_id: &str,
+) -> Vec<routing::Candidate<'a>> {
+    candidates
+        .iter()
+        .copied()
+        .filter(|candidate| {
+            state
+                .core
+                .ratelimit
+                .cooling(&candidate.upstream.id, model_id)
+        })
+        .collect()
+}
+
 fn model_not_found(state: &ServerState, config: &crate::config::Config) -> Response {
     state
         .core
@@ -1245,16 +1253,7 @@ async fn image(State(state): State<ServerState>, req: Request) -> Response {
             StatusCode::SERVICE_UNAVAILABLE,
         );
     }
-    let cooled: Vec<_> = candidates
-        .iter()
-        .copied()
-        .filter(|candidate| {
-            state
-                .core
-                .ratelimit
-                .cooling(&candidate.upstream.id, &resolution.model.model_id)
-        })
-        .collect();
+    let cooled = cooled_candidates(&state, &candidates, &resolution.model.model_id);
     candidates.retain(|candidate| {
         !state
             .core
