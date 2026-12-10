@@ -17,6 +17,9 @@ func TestRollupUsageKeepsReasoningEffortAndExcludesImportedRowsIntegration(t *te
 	if _, err := s.Pool.Exec(ctx, `delete from usage_rollup_hourly where bucket_start = $1`, hour); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := s.Pool.Exec(ctx, `delete from usage_rollup_dirty_hours where bucket_start = $1`, hour); err != nil {
+		t.Fatal(err)
+	}
 	high := "high"
 	low := "low"
 	model := "rollup-" + suffix
@@ -40,9 +43,22 @@ values($1,$2,$3,$4,$5,'/v1/chat/completions',$6,false,'success',$7,5,1000,0.05,0
 		t.Fatal(err)
 	}
 
+	var dirty int
+	if err := s.Pool.QueryRow(ctx, `select count(*) from usage_rollup_dirty_hours where bucket_start = $1`, hour).Scan(&dirty); err != nil {
+		t.Fatal(err)
+	}
+	if dirty != 1 {
+		t.Fatalf("dirty hours = %d, want 1", dirty)
+	}
 	rows, err := s.RollupUsage(ctx, hour, hour.Add(time.Hour))
 	if err != nil {
 		t.Fatal(err)
+	}
+	if err := s.Pool.QueryRow(ctx, `select count(*) from usage_rollup_dirty_hours where bucket_start = $1`, hour).Scan(&dirty); err != nil {
+		t.Fatal(err)
+	}
+	if dirty != 0 {
+		t.Fatalf("dirty hours after rollup = %d, want 0", dirty)
 	}
 	if rows != 2 {
 		t.Fatalf("rollup rows = %d, want 2", rows)
@@ -72,6 +88,20 @@ where bucket_start = $1 and requested_model = $2`, hour, model).Scan(&highReques
 	}
 	if highRequests != 3 || lowRequests != 1 {
 		t.Fatalf("late-event rollup high=%d low=%d", highRequests, lowRequests)
+	}
+	if err := s.SetRollupResume(ctx, hour); err != nil {
+		t.Fatal(err)
+	}
+	progress, err := s.RollupProgress(ctx)
+	if err != nil || progress.ResumeFrom == nil || !progress.ResumeFrom.Equal(hour) {
+		t.Fatalf("rollup progress = %+v err=%v", progress, err)
+	}
+	if err := s.ClearRollupResume(ctx, hour.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	progress, err = s.RollupProgress(ctx)
+	if err != nil || progress.ResumeFrom != nil || progress.CoveredThrough == nil || !progress.CoveredThrough.Equal(hour.Add(time.Hour)) {
+		t.Fatalf("cleared rollup progress = %+v err=%v", progress, err)
 	}
 
 	groups, err := s.UsageRollupBreakdown(ctx, UsageRange{From: hour, To: hour.Add(time.Hour)}, "reasoning_effort", 10)
@@ -122,5 +152,10 @@ where bucket_start = $1 and requested_model = $2`, hour, model).Scan(&highReques
 	days, err := s.UsageTimeseriesRollup(ctx, UsageRange{From: hour, To: hour.Add(2 * time.Hour), Timezone: "UTC"}, "1d")
 	if err != nil || len(days) != 1 || days[0].Requests != 9 {
 		t.Fatalf("rollup day series = %+v err=%v", days, err)
+	}
+	s.UsageRollupRetentionDays = 1
+	pruned, err := s.PruneUsageRollups(ctx, time.Now().UTC(), 10)
+	if err != nil || pruned < 2 {
+		t.Fatalf("pruned rollups = %d err=%v", pruned, err)
 	}
 }

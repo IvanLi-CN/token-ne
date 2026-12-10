@@ -126,22 +126,61 @@ on conflict (bucket_start, source) do update set
 	if _, err := tx.Exec(ctx, latencySQL, from, to); err != nil {
 		return 0, err
 	}
+	if _, err := tx.Exec(ctx, `delete from usage_rollup_dirty_hours where bucket_start >= $1 and bucket_start < $2`, from, to); err != nil {
+		return 0, err
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return 0, err
 	}
 	return tag.RowsAffected(), nil
 }
 
-// RollupFloor reports the earliest rolled-up hour. Retention uses it before
-// pruning so a fresh deployment first backfills the retained window instead of
-// deleting raw events that were never aggregated.
-func (s *Store) RollupFloor(ctx context.Context) (time.Time, bool, error) {
-	var floor *time.Time
-	if err := s.Pool.QueryRow(ctx, `select min(bucket_start) from usage_rollup_hourly`).Scan(&floor); err != nil {
-		return time.Time{}, false, err
+// RollupProgress is the durable cursor used before pruning. ResumeFrom is set
+// before a chunk starts and survives a crash; CoveredThrough only advances
+// after every chunk and dirty hour has succeeded.
+type RollupProgress struct {
+	ResumeFrom     *time.Time
+	CoveredThrough *time.Time
+}
+
+func (s *Store) RollupProgress(ctx context.Context) (RollupProgress, error) {
+	var p RollupProgress
+	err := s.Pool.QueryRow(ctx, `select resume_from, covered_through from usage_rollup_progress where id = true`).Scan(&p.ResumeFrom, &p.CoveredThrough)
+	return p, err
+}
+
+func (s *Store) SetRollupResume(ctx context.Context, at time.Time) error {
+	_, err := s.Pool.Exec(ctx, `insert into usage_rollup_progress (id, resume_from) values (true, $1)
+on conflict (id) do update set resume_from = excluded.resume_from, updated_at = now()`, at.UTC())
+	return err
+}
+
+func (s *Store) ClearRollupResume(ctx context.Context, coveredThrough time.Time) error {
+	_, err := s.Pool.Exec(ctx, `insert into usage_rollup_progress (id, resume_from, covered_through) values (true, null, $1)
+on conflict (id) do update set
+ resume_from = null,
+ covered_through = greatest(coalesce(usage_rollup_progress.covered_through, excluded.covered_through), excluded.covered_through),
+ updated_at = now()`, coveredThrough.UTC())
+	return err
+}
+
+// DirtyRollupHours lists complete hours whose raw facts changed after the
+// normal refresh window. RollupUsage clears each hour in the same transaction.
+func (s *Store) DirtyRollupHours(ctx context.Context, from, to time.Time) ([]time.Time, error) {
+	rows, err := s.Pool.Query(ctx, `select bucket_start from usage_rollup_dirty_hours
+where bucket_start >= $1 and bucket_start < $2 and bucket_start < date_trunc('hour', now())
+order by bucket_start`, from.UTC(), to.UTC())
+	if err != nil {
+		return nil, err
 	}
-	if floor == nil {
-		return time.Time{}, false, nil
+	defer rows.Close()
+	var out []time.Time
+	for rows.Next() {
+		var at time.Time
+		if err := rows.Scan(&at); err != nil {
+			return nil, err
+		}
+		out = append(out, at.UTC())
 	}
-	return floor.UTC(), true, nil
+	return out, rows.Err()
 }

@@ -4895,7 +4895,7 @@ paths:
             default: 1h
         - name: include_rollup
           in: query
-          description: 为 true 时，1h/1d 的保留期之前网关桶从小时汇总读取；5m 没有汇总表示，仍读原始事件。
+          description: 为 true 时，1h/1d 的保留期之前网关桶从小时汇总读取；5m 没有汇总表示，短期区间仍读原始事件，早于原始保留期的 5m 请求返回 400。
           schema:
             type: boolean
             default: false

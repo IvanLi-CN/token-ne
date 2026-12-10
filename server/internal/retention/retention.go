@@ -44,8 +44,12 @@ type Store interface {
 	FinishScheduledTask(context.Context, string, bool, *string, *time.Time, *time.Time, bool, store.Audit) error
 	RenewScheduledTaskLease(context.Context, string, time.Duration, time.Time) error
 	RollupUsage(context.Context, time.Time, time.Time) (int64, error)
-	RollupFloor(context.Context) (time.Time, bool, error)
+	RollupProgress(context.Context) (store.RollupProgress, error)
+	SetRollupResume(context.Context, time.Time) error
+	ClearRollupResume(context.Context, time.Time) error
+	DirtyRollupHours(context.Context, time.Time, time.Time) ([]time.Time, error)
 	PruneUsage(context.Context, time.Time, int) (int64, error)
+	PruneUsageRollups(context.Context, time.Time, int) (int64, error)
 	PruneAudit(context.Context, time.Time, int) (int64, error)
 	PruneRouteRejections(context.Context, time.Time, int) (int64, error)
 	BusinessTimezone(context.Context) (string, bool, error)
@@ -139,7 +143,7 @@ func (s *Service) runOnce(ctx context.Context, trigger string, audit store.Audit
 	} else {
 		rollupRows, rollupErr = s.rollupBeforePrune(ctx, now)
 	}
-	var usageEvents, auditEvents, rejections int64
+	var usageEvents, rollupEvents, auditEvents, rejections int64
 	batches := 0
 	var firstErr error
 	if rollupErr != nil {
@@ -162,6 +166,12 @@ func (s *Service) runOnce(ctx context.Context, trigger string, audit store.Audit
 			break
 		}
 		usageEvents += usage
+		rollupCount, err := s.Store.PruneUsageRollups(ctx, now, Batch)
+		if err != nil {
+			firstErr = fmt.Errorf("prune usage rollups: %w", err)
+			break
+		}
+		rollupEvents += rollupCount
 		auditCount, err := s.Store.PruneAudit(ctx, now, Batch)
 		if err != nil {
 			firstErr = fmt.Errorf("prune audit: %w", err)
@@ -175,7 +185,7 @@ func (s *Service) runOnce(ctx context.Context, trigger string, audit store.Audit
 		}
 		rejections += rejectionCount
 		batches++
-		if usage == 0 && auditCount == 0 && rejectionCount == 0 {
+		if usage == 0 && rollupCount == 0 && auditCount == 0 && rejectionCount == 0 {
 			break
 		}
 	}
@@ -184,6 +194,7 @@ func (s *Service) runOnce(ctx context.Context, trigger string, audit store.Audit
 	next := nextRun(task, trigger, success, time.Now(), s.zone(ctx))
 	summary := map[string]any{
 		"usage_events":     usageEvents,
+		"usage_rollups":    rollupEvents,
 		"audit_events":     auditEvents,
 		"route_rejections": rejections,
 		"rollup_rows":      rollupRows,
@@ -207,7 +218,7 @@ const rollupChunk = 24 * time.Hour
 
 // rollupBeforePrune aggregates complete gateway hours before any raw event is
 // deleted. The first run on an existing deployment backfills the whole
-// retained window; later runs only refresh the last two hours for late events.
+// retained window; later runs refresh the last two hours and any dirty hours.
 func (s *Service) rollupBeforePrune(ctx context.Context, now time.Time) (int64, error) {
 	to := now.UTC().Truncate(time.Hour)
 	days := s.RetentionDays
@@ -215,16 +226,19 @@ func (s *Service) rollupBeforePrune(ctx context.Context, now time.Time) (int64, 
 		days = 30
 	}
 	cutoff := now.UTC().AddDate(0, 0, -days).Truncate(time.Hour)
-	from := to.Add(-2 * time.Hour)
-	floor, ok, err := s.Store.RollupFloor(ctx)
+	progress, err := s.Store.RollupProgress(ctx)
 	if err != nil {
-		return 0, fmt.Errorf("read rollup floor: %w", err)
+		return 0, fmt.Errorf("read rollup progress: %w", err)
 	}
-	if !ok || floor.After(cutoff) {
+	from := to.Add(-2 * time.Hour)
+	switch {
+	case progress.ResumeFrom != nil:
+		from = progress.ResumeFrom.UTC()
+	case progress.CoveredThrough == nil || progress.CoveredThrough.Before(cutoff):
 		from = cutoff
 	}
-	if !from.Before(to) {
-		return 0, nil
+	if from.Before(cutoff) {
+		from = cutoff
 	}
 	var rows int64
 	for start := from; start.Before(to); {
@@ -232,12 +246,32 @@ func (s *Service) rollupBeforePrune(ctx context.Context, now time.Time) (int64, 
 		if end.After(to) {
 			end = to
 		}
+		if err := s.Store.SetRollupResume(ctx, start); err != nil {
+			return rows, fmt.Errorf("mark rollup resume %s: %w", start, err)
+		}
 		n, err := s.Store.RollupUsage(ctx, start, end)
 		if err != nil {
 			return rows, fmt.Errorf("aggregate %s..%s: %w", start, end, err)
 		}
 		rows += n
 		start = end
+	}
+	dirty, err := s.Store.DirtyRollupHours(ctx, cutoff, to)
+	if err != nil {
+		return rows, fmt.Errorf("list dirty rollup hours: %w", err)
+	}
+	for _, hour := range dirty {
+		if err := s.Store.SetRollupResume(ctx, hour); err != nil {
+			return rows, fmt.Errorf("mark dirty rollup %s: %w", hour, err)
+		}
+		n, err := s.Store.RollupUsage(ctx, hour, hour.Add(time.Hour))
+		if err != nil {
+			return rows, fmt.Errorf("aggregate dirty %s: %w", hour, err)
+		}
+		rows += n
+	}
+	if err := s.Store.ClearRollupResume(ctx, to); err != nil {
+		return rows, fmt.Errorf("clear rollup resume: %w", err)
 	}
 	return rows, nil
 }

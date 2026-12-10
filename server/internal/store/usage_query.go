@@ -522,6 +522,9 @@ select coalesce(sum(n),0)::bigint from (
 // gateway hours from usage_rollup_hourly. Latency percentiles come from the
 // merged raw/rollup histograms, not from recent raw samples alone.
 func (s *Store) UsageOverviewRollup(ctx context.Context, r UsageRange) (UsageOverview, error) {
+	if !r.From.Before(s.rollupCutoff()) {
+		return s.UsageOverview(ctx, r)
+	}
 	var v UsageOverview
 	facts, args := s.usageFactsSQL(r)
 	err := s.Pool.QueryRow(ctx, `select `+usageTotalsPaired+`,
@@ -610,8 +613,11 @@ core_version,count(*)::bigint
 // gateway hours. Five-minute buckets have no rollup representation and fall
 // back to the raw query; the overview page only asks for 5m on short windows.
 func (s *Store) UsageTimeseriesRollup(ctx context.Context, r UsageRange, interval string) ([]UsagePoint, error) {
-	if interval == "5m" {
+	if !r.From.Before(s.rollupCutoff()) {
 		return s.UsageTimeseries(ctx, r, interval)
+	}
+	if interval == "5m" {
+		return nil, errors.New("5m interval cannot cover rollups")
 	}
 	facts, args := s.usageFactsSQL(r)
 	var query string
@@ -787,6 +793,9 @@ func (s *Store) UsageBreakdown(ctx context.Context, r UsageRange, group string) 
 // the long-range counterpart of UsageBreakdown: old gateway hours come from the
 // rollup, imported rows stay raw.
 func (s *Store) UsageBreakdownRollup(ctx context.Context, r UsageRange, group string) ([]UsageGroup, error) {
+	if !r.From.Before(s.rollupCutoff()) {
+		return s.UsageBreakdown(ctx, r, group)
+	}
 	var column string
 	switch group {
 	case "model":
@@ -1083,6 +1092,35 @@ func (s *Store) PruneUsage(ctx context.Context, now time.Time, limit int) (int64
 	return s.prune(ctx, now.Add(-time.Duration(days)*24*time.Hour), limit, `delete from usage_events where event_id in (
 		select event_id from usage_events where occurred_at < $1 and source = 'gateway'
 		order by occurred_at,event_id limit $2 for update skip locked)`)
+}
+
+// PruneUsageRollups deletes old hourly aggregates only when an operator has
+// explicitly set USAGE_ROLLUP_RETENTION_DAYS; zero keeps them forever.
+func (s *Store) PruneUsageRollups(ctx context.Context, now time.Time, limit int) (int64, error) {
+	days := s.UsageRollupRetentionDays
+	if days <= 0 {
+		return 0, nil
+	}
+	if days > 36500 {
+		days = 36500
+	}
+	cutoff := now.Add(-time.Duration(days) * 24 * time.Hour)
+	var total int64
+	for _, sql := range []string{
+		`delete from usage_rollup_hourly where ctid in (
+		 select ctid from usage_rollup_hourly where bucket_start < $1
+		 order by bucket_start limit $2 for update skip locked)`,
+		`delete from usage_rollup_latency_hourly where ctid in (
+		 select ctid from usage_rollup_latency_hourly where bucket_start < $1
+		 order by bucket_start limit $2 for update skip locked)`,
+	} {
+		n, err := s.prune(ctx, cutoff, limit, sql)
+		if err != nil {
+			return total, err
+		}
+		total += n
+	}
+	return total, nil
 }
 
 func (s *Store) PruneAudit(ctx context.Context, now time.Time, limit int) (int64, error) {

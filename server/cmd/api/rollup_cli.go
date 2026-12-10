@@ -38,7 +38,15 @@ func rollupCommand(args []string) error {
 		}
 		to = parsed
 	}
-	from := to.Add(-24 * time.Hour)
+	cfg, e := config.LoadForRetentionCLI()
+	if e != nil {
+		return e
+	}
+	days := cfg.UsageRetentionDays
+	if days <= 0 {
+		days = 30
+	}
+	from := to.AddDate(0, 0, -days)
 	if *fromRaw != "" {
 		parsed, e := time.Parse(time.RFC3339, *fromRaw)
 		if e != nil {
@@ -52,10 +60,6 @@ func rollupCommand(args []string) error {
 		return errors.New("--from must be earlier than --to")
 	}
 
-	cfg, e := config.LoadForRetentionCLI()
-	if e != nil {
-		return e
-	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 	defer cancel()
 	repo, e := store.Open(ctx, cfg.DatabaseURL)

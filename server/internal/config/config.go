@@ -74,6 +74,9 @@ type Config struct {
 	RejectionBurst              int
 	UsageRetentionDays          int
 	RouteRejectionRetentionDays int
+	// UsageRollupRetentionDays keeps hourly rollups bounded when set. Zero
+	// keeps them forever, which is the default for long-term statistics.
+	UsageRollupRetentionDays int
 }
 
 func Load() (Config, error) {
@@ -100,6 +103,7 @@ func Load() (Config, error) {
 		RejectionBurst:               120,
 		UsageRetentionDays:           30,
 		RouteRejectionRetentionDays:  7,
+		UsageRollupRetentionDays:     0,
 	}
 	var e error
 	c.MasterKey, e = base64.StdEncoding.DecodeString(os.Getenv("MASTER_KEY"))
@@ -112,6 +116,13 @@ func Load() (Config, error) {
 			return c, errors.New("TZ must be an IANA timezone region name")
 		}
 		c.Timezone, c.TimezoneSet = name, true
+	}
+	if value, ok := lookup("USAGE_ROLLUP_RETENTION_DAYS"); ok {
+		n, err := strconv.Atoi(value)
+		if err != nil || n < 0 || n > 36500 {
+			return c, errors.New("USAGE_ROLLUP_RETENTION_DAYS must be an integer between 0 and 36500")
+		}
+		c.UsageRollupRetentionDays = n
 	}
 	for _, item := range []struct {
 		name string
@@ -285,6 +296,14 @@ func LoadForRetentionCLI() (Config, error) {
 	}
 	c.UsageRetentionDays = 30
 	c.RouteRejectionRetentionDays = 7
+	c.UsageRollupRetentionDays = 0
+	if value, ok := lookup("USAGE_ROLLUP_RETENTION_DAYS"); ok {
+		n, err := strconv.Atoi(value)
+		if err != nil || n < 0 || n > 36500 {
+			return c, errors.New("USAGE_ROLLUP_RETENTION_DAYS must be an integer between 0 and 36500")
+		}
+		c.UsageRollupRetentionDays = n
+	}
 	for _, item := range []struct {
 		name string
 		dst  *int

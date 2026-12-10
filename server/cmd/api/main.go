@@ -97,6 +97,7 @@ func main() {
 	defer repo.Close()
 	repo.UsageRetentionDays = cfg.UsageRetentionDays
 	repo.RouteRejectionRetentionDays = cfg.RouteRejectionRetentionDays
+	repo.UsageRollupRetentionDays = cfg.UsageRollupRetentionDays
 	if err := repo.Bootstrap(startup, cfg.AdminUsername, cfg.AdminPassword); err != nil {
 		slog.Error("admin bootstrap failed")
 		os.Exit(1)

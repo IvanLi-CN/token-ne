@@ -33,6 +33,7 @@ type Store struct {
 	// documented 30/7 day defaults.
 	UsageRetentionDays          int
 	RouteRejectionRetentionDays int
+	UsageRollupRetentionDays    int
 }
 
 func Open(ctx context.Context, dsn string) (*Store, error) {

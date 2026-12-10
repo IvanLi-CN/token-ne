@@ -286,8 +286,24 @@ func (r *subscriptionRepo) RollupUsage(context.Context, time.Time, time.Time) (i
 	return 0, nil
 }
 
-func (r *subscriptionRepo) RollupFloor(context.Context) (time.Time, bool, error) {
-	return time.Time{}, false, nil
+func (r *subscriptionRepo) RollupProgress(context.Context) (store.RollupProgress, error) {
+	return store.RollupProgress{}, nil
+}
+
+func (r *subscriptionRepo) SetRollupResume(context.Context, time.Time) error {
+	return nil
+}
+
+func (r *subscriptionRepo) ClearRollupResume(context.Context, time.Time) error {
+	return nil
+}
+
+func (r *subscriptionRepo) DirtyRollupHours(context.Context, time.Time, time.Time) ([]time.Time, error) {
+	return nil, nil
+}
+
+func (r *subscriptionRepo) PruneUsageRollups(context.Context, time.Time, int) (int64, error) {
+	return 0, nil
 }
 
 func (r *subscriptionRepo) PruneAudit(context.Context, time.Time, int) (int64, error) {

@@ -158,6 +158,9 @@ function HistoricalOverview() {
                 {displayNumber(summary.data.requests)}
               </strong>
               <p>成功率、用量和分位延迟按所选时间范围统计。时间以浏览器所在时区显示。</p>
+              <p className="muted text-xs">
+                长期区间的 P95 延迟由小时直方图估算；短期区间使用原始样本。
+              </p>
             </div>
             {series.isError ? (
               <ErrorState
