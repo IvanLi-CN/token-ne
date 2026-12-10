@@ -13,6 +13,14 @@ const windowMs: Record<string, number> = {
   "24h": 24 * 60 * 60_000,
 };
 
+/** Affinity sources that name a bound target; fresh/disabled do not. */
+const affinityTargetSources: Record<string, true> = {
+  exact: true,
+  manual: true,
+  fault_failover: true,
+  temporary_failover: true,
+};
+
 /**
  * A retried request leaves its first upstream before reaching the terminal
  * one. Keeping that first send on a different enabled upstream makes the
@@ -56,7 +64,7 @@ function trace(state: DemoState, record: DemoRecord, focusUpstreamId?: string): 
   // Keep the demo affinity target on the first attempt so the recorded target
   // and the attempt chain cannot contradict each other after a failover.
   const affinityTarget =
-    record.affinity_source && attempts[0]
+    record.affinity_source != null && affinityTargetSources[record.affinity_source] && attempts[0]
       ? attempts[0].upstream_id
       : (record.affinity_upstream_id ?? null);
   const affinitySource = affinityTarget ? (record.affinity_source ?? null) : null;

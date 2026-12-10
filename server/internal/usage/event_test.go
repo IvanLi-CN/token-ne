@@ -344,6 +344,18 @@ func TestDecodeAttemptsAndRouteTrace(t *testing.T) {
 	}); p == nil || p.Path != "events[0].route.candidates[0].order" {
 		t.Fatalf("candidate order path: %#v", p)
 	}
+	if _, p := decode(func(e map[string]any) {
+		e["route_trace"].(map[string]any)["requested_model"] = "bad\x00model"
+	}); p == nil || p.Path != "events[0].route.requested_model" {
+		t.Fatalf("route model NUL path: %#v", p)
+	}
+	if _, p := decode(func(e map[string]any) {
+		e["route_trace"].(map[string]any)["resolution"] = map[string]any{
+			"decision": map[string]any{"code": "bad\x00code"},
+		}
+	}); p == nil || p.Path != "events[0].route.resolution" {
+		t.Fatalf("route resolution NUL path: %#v", p)
+	}
 }
 
 func TestDecodeRejectionOnlyBatch(t *testing.T) {
