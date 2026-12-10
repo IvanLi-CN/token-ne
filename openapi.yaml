@@ -4944,6 +4944,49 @@ paths:
         "503":
           $ref: "#/components/responses/AdminStorageUnavailable"
 
+  /api/usage/rollups:
+    get:
+      tags: [usage]
+      summary: 长期小时汇总
+      operationId: getUsageRollups
+      security:
+        - cookieAuth: []
+      parameters:
+        - $ref: "#/components/parameters/From"
+        - $ref: "#/components/parameters/To"
+        - $ref: "#/components/parameters/Source"
+        - name: group_by
+          in: query
+          required: true
+          description: 汇总只含网关来源；导入历史仍从 usage_events 查询。
+          schema:
+            type: string
+            enum: [model, upstream, downstream_key, reasoning_effort, source]
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 50
+      responses:
+        "200":
+          description: 长期汇总分布
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UsageBreakdown"
+        "400":
+          $ref: "#/components/responses/AdminBadRequest"
+        "401":
+          $ref: "#/components/responses/AdminUnauthorized"
+        "403":
+          $ref: "#/components/responses/AdminForbidden"
+        "500":
+          $ref: "#/components/responses/AdminInternal"
+        "503":
+          $ref: "#/components/responses/AdminStorageUnavailable"
+
   /api/usage/sources:
     get:
       tags: [usage]

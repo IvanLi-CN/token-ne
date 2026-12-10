@@ -210,7 +210,7 @@ export function breakdown(
   rows: RequestSummary[],
   from: string,
   to: string,
-  group: "model" | "upstream" | "source",
+  group: "model" | "upstream" | "downstream_key" | "reasoning_effort" | "source",
   source?: string | null,
 ): UsageGroup[] {
   const groups = new Map<string, Totals>();
@@ -220,7 +220,11 @@ export function breakdown(
         ? (row.requested_model ?? "未归属")
         : group === "upstream"
           ? (row.upstream_id ?? "未归属")
-          : sourceOf(row);
+          : group === "downstream_key"
+            ? (row.downstream_key_id ?? "未归属")
+            : group === "reasoning_effort"
+              ? (reasoningEffort(row) ?? "未声明")
+              : sourceOf(row);
     groups.set(key, addRow(groups.get(key) ?? emptyTotals(), row));
   }
   return [...groups.entries()]
@@ -235,6 +239,11 @@ export function breakdown(
           : (sum.cost_usd / sum.total_tokens) * 1_000_000,
     }))
     .sort((left, right) => right.requests - left.requests);
+}
+
+function reasoningEffort(row: RequestSummary): string | null {
+  if (!("reasoning_effort" in row)) return null;
+  return typeof row.reasoning_effort === "string" ? row.reasoning_effort : null;
 }
 
 export function sources(rows: RequestSummary[]): UsageSource[] {

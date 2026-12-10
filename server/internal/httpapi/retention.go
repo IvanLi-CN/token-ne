@@ -7,5 +7,5 @@ func (a *API) retentionService() (*retention.Service, bool) {
 	if !ok {
 		return nil, false
 	}
-	return &retention.Service{Store: s, Timezone: a.cfg.Timezone, TimezoneSet: a.cfg.TimezoneSet}, true
+	return &retention.Service{Store: s, Timezone: a.cfg.Timezone, TimezoneSet: a.cfg.TimezoneSet, RetentionDays: a.cfg.UsageRetentionDays}, true
 }

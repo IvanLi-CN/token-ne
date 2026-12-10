@@ -518,6 +518,73 @@ func (s *Store) UsageBreakdown(ctx context.Context, r UsageRange, group string) 
 	})
 }
 
+// UsageRollupBreakdown reads the long-lived hourly aggregates. It is the
+// read surface for ranges whose raw gateway events have already been pruned.
+// Imported history stays in usage_events and is not part of these rows.
+func (s *Store) UsageRollupBreakdown(ctx context.Context, r UsageRange, group string, limit int) ([]UsageGroup, error) {
+	var column string
+	switch group {
+	case "model":
+		column = "coalesce(resolved_model, requested_model)"
+	case "upstream":
+		column = "upstream_id::text"
+	case "downstream_key":
+		column = "downstream_key_id::text"
+	case "reasoning_effort":
+		column = "reasoning_effort"
+	case "source":
+		column = "source"
+	default:
+		return nil, errors.New("unsupported rollup group")
+	}
+	if limit < 1 {
+		limit = 50
+	}
+	if limit > 100 {
+		limit = 100
+	}
+	where := "bucket_start >= $1 and bucket_start < $2"
+	args := []any{r.From, r.To}
+	if r.Source != nil {
+		where += " and source = $3"
+		args = append(args, *r.Source)
+	}
+	args = append(args, limit)
+	rows, err := s.Pool.Query(ctx, fmt.Sprintf(`select coalesce(%s,'unknown') as key,
+coalesce(sum(requests),0),
+coalesce(sum(total_tokens),0)::text,
+sum(cost_usd)::float8,
+coalesce(sum(cost_known_requests),0),
+coalesce(sum(success_requests),0),
+coalesce(sum(failure_requests),0),
+coalesce(sum(input_tokens),0),
+coalesce(sum(text_input_tokens),0),
+coalesce(sum(cached_input_tokens_paired),0),
+coalesce(sum(input_tokens_paired),0),
+coalesce(sum(cached_input_tokens),0),
+coalesce(sum(cache_write_tokens),0),
+coalesce(sum(audio_input_tokens),0),
+coalesce(sum(output_tokens),0),
+coalesce(sum(text_output_tokens),0),
+coalesce(sum(reasoning_tokens),0),
+coalesce(sum(audio_output_tokens),0),
+coalesce(sum(image_input_tokens),0),
+coalesce(sum(cached_image_input_tokens),0),
+coalesce(sum(image_output_tokens),0)
+from usage_rollup_hourly where source = 'gateway' and `+where+` group by 1 order by sum(requests) desc,key limit $%d`, column, len(args)), args...)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (UsageGroup, error) {
+		var g UsageGroup
+		err := row.Scan(append([]any{&g.Key}, g.fields()...)...)
+		if err == nil {
+			g.normalize()
+		}
+		return g, err
+	})
+}
+
 // UsageSources lists every source that has reported usage, with its coverage.
 func (s *Store) UsageSources(ctx context.Context) ([]UsageSource, error) {
 	rows, err := s.Pool.Query(ctx, `select source, coalesce(sum(request_count),0), min(occurred_at), max(occurred_at)

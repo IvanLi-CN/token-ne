@@ -119,6 +119,19 @@ export const usageApi = {
       requireRows,
     );
   },
+  rollups: (
+    range: Window,
+    group_by: "model" | "upstream" | "downstream_key" | "reasoning_effort" | "source",
+    signal: AbortSignal,
+    limit = 10,
+  ) => {
+    const params = rangeParams(range, null);
+    params.set("group_by", group_by);
+    params.set("limit", String(limit));
+    return apiRequest<{ data: UsageGroup[] }>(`/usage/rollups?${params}`, { signal }).then(
+      requireRows,
+    );
+  },
   sources: (signal: AbortSignal) =>
     apiRequest<{ data: UsageSource[] }>("/usage/sources", { signal }).then(requireRows),
 };

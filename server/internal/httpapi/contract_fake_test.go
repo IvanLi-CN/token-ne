@@ -204,6 +204,10 @@ func (f *fakeRepo) UsageBreakdown(_ context.Context, _ store.UsageRange, group s
 	f.breakdownGroup = group
 	return append([]store.UsageGroup{}, f.groups...), f.queryErr
 }
+func (f *fakeRepo) UsageRollupBreakdown(_ context.Context, _ store.UsageRange, group string, _ int) ([]store.UsageGroup, error) {
+	f.breakdownGroup = group
+	return append([]store.UsageGroup{}, f.groups...), f.queryErr
+}
 func (f *fakeRepo) UsageSources(context.Context) ([]store.UsageSource, error) {
 	return append([]store.UsageSource{}, f.sources...), f.queryErr
 }

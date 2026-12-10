@@ -32,6 +32,10 @@ type usageRepository interface {
 	BusinessTimezone(context.Context) (string, bool, error)
 }
 
+type usageRollupRepository interface {
+	UsageRollupBreakdown(context.Context, store.UsageRange, string, int) ([]store.UsageGroup, error)
+}
+
 type usageAPI struct {
 	repo           usageRepository
 	metrics        *metrics.Registry
@@ -51,6 +55,7 @@ func registerUsage(m *http.ServeMux, a *API, registry *metrics.Registry) {
 	m.HandleFunc("GET /api/overview", withUsageRequestID(a.protect(u.overview)))
 	m.HandleFunc("GET /api/usage/timeseries", withUsageRequestID(a.protect(u.timeseries)))
 	m.HandleFunc("GET /api/usage/breakdown", withUsageRequestID(a.protect(u.breakdown)))
+	m.HandleFunc("GET /api/usage/rollups", withUsageRequestID(a.protect(u.rollups)))
 	m.HandleFunc("GET /api/usage/sources", withUsageRequestID(a.protect(u.sources)))
 	m.HandleFunc("GET /api/requests", withUsageRequestID(a.protect(u.requests)))
 	m.HandleFunc("GET /api/requests/{request_id}", withUsageRequestID(a.protect(u.request)))
@@ -271,6 +276,36 @@ func (a usageAPI) breakdown(w http.ResponseWriter, r *http.Request) {
 func (a usageAPI) sources(w http.ResponseWriter, r *http.Request) {
 	out, err := a.repo.UsageSources(r.Context())
 	usageJSON(w, r, usageData[store.UsageSource]{emptySlice(out)}, err)
+}
+
+func (a usageAPI) rollups(w http.ResponseWriter, r *http.Request) {
+	repo, ok := a.repo.(usageRollupRepository)
+	if !ok {
+		fail(w, r, 503, "storage_unavailable", "usage rollups are unavailable", nil)
+		return
+	}
+	v, ok := parseUsageRange(w, r)
+	if !ok {
+		return
+	}
+	group := r.URL.Query().Get("group_by")
+	switch group {
+	case "model", "upstream", "downstream_key", "reasoning_effort", "source":
+	default:
+		usageBadQuery(w, r, "group_by must be model, upstream, downstream_key, reasoning_effort or source")
+		return
+	}
+	limit := 50
+	if raw := r.URL.Query().Get("limit"); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n < 1 || n > 100 {
+			usageBadQuery(w, r, "limit must be between 1 and 100")
+			return
+		}
+		limit = n
+	}
+	out, err := repo.UsageRollupBreakdown(r.Context(), v, group, limit)
+	usageJSON(w, r, usageData[store.UsageGroup]{emptySlice(out)}, err)
 }
 
 func (a usageAPI) requests(w http.ResponseWriter, r *http.Request) {
