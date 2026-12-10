@@ -76,7 +76,7 @@ fn config(models: Vec<Value>, routes: Vec<Value>, bindings: Vec<Value>) -> Confi
 
 fn options() -> ValidationOptions {
     ValidationOptions {
-        allow_private_upstreams: true,
+        allow_insecure_upstreams: true,
     }
 }
 

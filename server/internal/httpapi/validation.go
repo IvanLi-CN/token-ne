@@ -14,6 +14,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/IvanLi-CN/token-ne/server/internal/store"
+	"github.com/IvanLi-CN/token-ne/server/internal/upstreampolicy"
 	"github.com/google/uuid"
 )
 
@@ -79,7 +80,7 @@ func ValidateModel(m store.Model) []Detail {
 	}
 	return nil
 }
-func ValidateUpstream(u store.Upstream, allowPrivate bool) []Detail {
+func ValidateUpstream(u store.Upstream, allowInsecure bool) []Detail {
 	if !validName(u.Name, 128) {
 		return detail("name", "must contain 1 to 128 characters")
 	}
@@ -97,14 +98,35 @@ func ValidateUpstream(u store.Upstream, allowPrivate bool) []Detail {
 		return detail("wire_protocol", "must be openai_chat_completions or openai_responses")
 	}
 	v, e := url.Parse(u.BaseURL)
-	if e != nil || v.Hostname() == "" || v.User != nil || v.RawQuery != "" || v.Fragment != "" || (!allowPrivate && v.Scheme != "https") || (allowPrivate && v.Scheme != "http" && v.Scheme != "https") {
-		return detail("base_url", "must be an HTTPS URL without credentials, query or fragment")
+	schemeOK := e == nil && v.Hostname() != "" && v.Scheme == "https"
+	if allowInsecure {
+		schemeOK = e == nil && v.Hostname() != "" && (v.Scheme == "http" || v.Scheme == "https")
 	}
-	if !allowPrivate {
-		if ip := net.ParseIP(v.Hostname()); ip != nil && !publicIP(ip) {
+	if !schemeOK || v.User != nil || v.RawQuery != "" || v.Fragment != "" {
+		reason := "must be an HTTPS URL without credentials, query or fragment"
+		if allowInsecure {
+			reason = "must be an HTTP or HTTPS URL without credentials, query or fragment"
+		}
+		return detail("base_url", reason)
+	}
+	host := v.Hostname()
+	// net.ParseIP rejects scoped IPv6 ("fe80::1%eth0"); strip the zone so a
+	// zoned literal cannot skip the address-class check.
+	if i := strings.LastIndexByte(host, '%'); i >= 0 {
+		host = host[:i]
+	}
+	if allowInsecure {
+		if upstreampolicy.BlockedRelaxedHost(host) {
+			return detail("base_url", "cloud metadata hostnames are not allowed")
+		}
+		if ip := net.ParseIP(host); ip != nil && upstreampolicy.BlockedInsecureIP(ip) {
+			return detail("base_url", "link-local, metadata and non-unicast addresses are not allowed")
+		}
+	} else {
+		if ip := net.ParseIP(host); ip != nil && !upstreampolicy.PublicIP(ip) {
 			return detail("base_url", "private addresses are not allowed")
 		}
-		if strings.EqualFold(v.Hostname(), "localhost") {
+		if upstreampolicy.BlockedStrictHost(host) {
 			return detail("base_url", "private addresses are not allowed")
 		}
 	}
@@ -206,16 +228,4 @@ func boundedPageLimit(s string, max int) (int, error) {
 		return 0, fmt.Errorf("limit must be between 1 and %d", max)
 	}
 	return n, nil
-}
-func publicIP(ip net.IP) bool {
-	if !ip.IsGlobalUnicast() || ip.IsPrivate() || ip.IsLoopback() || ip.IsLinkLocalUnicast() {
-		return false
-	}
-	for _, s := range []string{"100.64.0.0/10", "192.0.0.0/24", "192.0.2.0/24", "198.18.0.0/15", "198.51.100.0/24", "203.0.113.0/24", "240.0.0.0/4", "2001:db8::/32"} {
-		_, n, _ := net.ParseCIDR(s)
-		if n.Contains(ip) {
-			return false
-		}
-	}
-	return true
 }

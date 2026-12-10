@@ -34,6 +34,34 @@ pub struct Config {
     /// 自动档位移交阈值；缺失表示功能引入前的行为。
     #[serde(default)]
     pub affinity_preferences: Option<AffinityPreferences>,
+    /// 管理员保存的放宽出站策略；缺失时沿用部署环境变量。
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_present"
+    )]
+    pub upstream_egress: Option<UpstreamEgress>,
+}
+
+/// A present `null` is not the same as an absent override: it would silently
+/// fall back to the deployment default while the publisher believed a policy
+/// was in force. Reject it at the config boundary.
+fn deserialize_present<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    match Option::<T>::deserialize(deserializer)? {
+        Some(value) => Ok(Some(value)),
+        None => Err(<D::Error as serde::de::Error>::custom("must be an object")),
+    }
+}
+
+/// 系统设置下发的上游出站策略。字段存在即覆盖部署默认值。
+#[derive(Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct UpstreamEgress {
+    pub allow_insecure: bool,
 }
 
 /// Global automatic tier-handover thresholds. The block is an incremental
@@ -88,6 +116,9 @@ pub struct Features {
     /// 路由轨迹能力开关；控制面只在核心声明且功能启用时发布 true。
     #[serde(default)]
     pub route_trace: bool,
+    /// 放宽出站策略能力；快照携带 `upstream_egress` 时必须为 true。
+    #[serde(default)]
+    pub upstream_insecure_egress: bool,
 }
 #[derive(Clone, Serialize, Deserialize)]
 pub struct DownstreamKey {
@@ -626,7 +657,7 @@ fn default_image_nonstream_inspect_bytes() -> u64 {
 fn default_image_sse_event_bytes() -> u64 {
     64 * 1024 * 1024
 }
-#[derive(Clone, Default)]
+#[derive(Clone, Copy, Default)]
 pub struct ValidationOptions {
-    pub allow_private_upstreams: bool,
+    pub allow_insecure_upstreams: bool,
 }

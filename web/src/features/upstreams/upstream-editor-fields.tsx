@@ -279,6 +279,12 @@ export function UpstreamConnectionSection({
         <p role="status" aria-live="polite" className="muted text-xs">
           {replaceNote}
         </p>
+        {baseUrl.trim().toLowerCase().startsWith("http://") && (
+          <p role="status" className="text-xs text-[var(--warning)]">
+            HTTP 明文连接会把 API Key 和请求内容暴露给链路上的观察者；只在受信任的网络中使用。
+            若保存被拒绝，请在系统设置 → 上游连接中开启「允许 HTTP 与私网上游」。
+          </p>
+        )}
       </div>
       <input type="hidden" name="auth_style" value={authStyle} readOnly />
       <Field

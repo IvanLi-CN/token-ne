@@ -51,6 +51,16 @@ window.fetch = async (input, init) => {
   }
   if (url === "/api/auth/me") return Response.json({ id: "fixture-admin", username: "operator" });
   if (url === "/api/settings/auth") return Response.json(settings);
+  if (url === "/api/settings/general")
+    return Response.json({
+      timezone: "Asia/Shanghai",
+      effective_source: { timezone: "database" },
+    });
+  if (url === "/api/settings/upstream-egress")
+    return Response.json({
+      allow_insecure_upstreams: false,
+      effective_source: { allow_insecure_upstreams: "default" },
+    });
   return Response.json(
     {
       error: {

@@ -466,7 +466,7 @@ func TestUpstreamEgressBindingIntegration(t *testing.T) {
 	upstream := Upstream{ID: uuid.NewString(), Name: name, Kind: "api_key", BaseURL: "https://example.test", AuthStyle: "bearer",
 		Hint: "hint", Enabled: true, Connect: 10000, FirstByte: 90000, Idle: 300000,
 		Ciphertext: []byte("cipher"), Nonce: make([]byte, 12), EgressProxyID: &created.ID}
-	saved, e := f.store.SaveUpstreamWithPort(f.ctx, upstream, true, f.ports, f.audit)
+	saved, e := f.store.SaveUpstreamWithPort(f.ctx, upstream, true, f.ports, f.audit, true)
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -489,7 +489,7 @@ func TestUpstreamEgressBindingIntegration(t *testing.T) {
 
 	// Unbinding to direct egress clears the column.
 	saved.EgressProxyID = nil
-	if saved, e = f.store.SaveUpstream(f.ctx, saved, false, f.audit); e != nil || saved.EgressProxyID != nil {
+	if saved, e = f.store.SaveUpstream(f.ctx, saved, false, f.audit, true); e != nil || saved.EgressProxyID != nil {
 		t.Fatalf("unbind: %+v %v", saved, e)
 	}
 
@@ -498,7 +498,7 @@ func TestUpstreamEgressBindingIntegration(t *testing.T) {
 	dangling := uuid.NewString()
 	saved.EgressProxyID = &dangling
 	var field *FieldError
-	if _, e = f.store.SaveUpstream(f.ctx, saved, false, f.audit); !errors.As(e, &field) || !errors.Is(e, ErrReference) || field.Path != "egress_proxy_id" {
+	if _, e = f.store.SaveUpstream(f.ctx, saved, false, f.audit, true); !errors.As(e, &field) || !errors.Is(e, ErrReference) || field.Path != "egress_proxy_id" {
 		t.Fatalf("dangling reference = %v, want egress_proxy_id reference error", e)
 	}
 	if read, e := f.store.Upstream(f.ctx, saved.ID); e != nil || read.EgressProxyID != nil {

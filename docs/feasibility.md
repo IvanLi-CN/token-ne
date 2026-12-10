@@ -128,7 +128,7 @@ Caddy 的 `/reverse_proxy/upstreams` 返回 `num_requests`，但它是按 `dial`
 | PostgreSQL 写入放大 | 高频插入拖慢查询 | 批量写入、只保留必要索引、30 天保留；超过阈值再分区或引入列式存储 |
 | 指标基数爆炸 | Prometheus 内存和查询恶化 | 标签只允许 model、upstream、status、core_version 等低基数维度 |
 | TypeScript 7 / Vite 8 / Storybook 10 组合不兼容 | 前端无法构建 | 初始化时跑一次真实构建门禁；不通过则降级到 TypeScript 5.9，保持其他最新主版本 |
-| 上游 URL 可配置导致 SSRF | 控制面可被用来访问内网 | 默认只允许 `https` 和公网地址；开发模式显式放开；核心二次校验 |
+| 上游 URL 可配置导致 SSRF | 控制面可被用来访问内网 | 默认只允许 `https` 和公网地址；系统设置显式放宽后允许 `http`、RFC1918、loopback 与 ULA，仍拒绝 link-local、元数据与 CGNAT；未绑定出站代理时核心逐请求二次校验；绑定代理时只在保存、禁用扫描和 store 写入时校验 |
 | 控制面不可用 | 无法改配置或部署 | 核心使用本地配置缓存继续服务；用量写入核心私有 spool，core 自行重放；默认保留 24 小时 |
 | 用量 spool 写满 | 控制面长期不可用时可能丢失旧用量 | 按 `spool_max_bytes` 和 `spool_max_age_hours` 限制；删除最旧未确认段并记录 `spool_dropped_total`；容量按峰值请求量预估 |
 | 配置缓存过期或被吊销 | 控制面不可用时仍按旧 Key/上游服务 | 缓存只在被控制面成功控制过后有效；记录 `config_age` 并告警；需要立即吊销时停止实例，而不是依赖缓存自动失效 |

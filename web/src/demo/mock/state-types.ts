@@ -21,6 +21,7 @@ import type {
   RuntimeVersion,
   SourceMapping,
   SourceModel,
+  UpstreamEgressSettings,
   UpstreamPolicy,
 } from "../../lib/api";
 import type { RequestCompressionAlgorithm, RequestCompressionLevel } from "../../lib/compression";
@@ -60,6 +61,8 @@ export interface DemoState {
   authSettings: AuthSettings;
   /** Effective business timezone view; a demo save flips its source to `database`. */
   generalSettings: GeneralSettings;
+  /** Effective upstream egress policy; a demo save flips its source to `database`. */
+  upstreamEgress: UpstreamEgressSettings;
   features: Feature[];
   priceSnapshot: PriceSnapshotState;
   priceSnapshotRun: PriceSyncRun;

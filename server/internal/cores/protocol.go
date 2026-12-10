@@ -56,14 +56,15 @@ var features = []string{"chat_completions", "responses", "embeddings", "stream_u
 // features: every core must declare the global set, while routing and policy
 // semantics are only required by snapshots that actually carry them.
 const (
-	FeatureModelNameRouting     = "model_name_routing"
-	FeatureUpstreamModelPolicy  = "upstream_model_policy"
-	FeatureEgressProxy          = "egress_proxy"
-	FeatureImages               = "images"
-	FeatureHTTPCompression      = "http_compression"
-	FeatureProtocolConversion   = store.FeatureProtocolConversion
-	FeatureConversationAffinity = "conversation_affinity"
-	FeatureRouteTrace           = "route_trace"
+	FeatureModelNameRouting       = "model_name_routing"
+	FeatureUpstreamModelPolicy    = "upstream_model_policy"
+	FeatureEgressProxy            = "egress_proxy"
+	FeatureImages                 = "images"
+	FeatureHTTPCompression        = "http_compression"
+	FeatureProtocolConversion     = store.FeatureProtocolConversion
+	FeatureConversationAffinity   = "conversation_affinity"
+	FeatureRouteTrace             = "route_trace"
+	FeatureUpstreamInsecureEgress = store.FeatureUpstreamInsecureEgress
 )
 
 func UUID(id string, v7 bool) bool {
@@ -140,6 +141,7 @@ func SnapshotFeatures(body []byte) ([]string, error) {
 		ModelRoutes             []json.RawMessage          `json:"model_routes"`
 		UpstreamPolicies        []json.RawMessage          `json:"upstream_policies"`
 		EgressProxies           []json.RawMessage          `json:"egress_proxies"`
+		UpstreamEgress          json.RawMessage            `json:"upstream_egress"`
 		RequestCompressionLevel json.RawMessage            `json:"request_compression_level"`
 		Upstreams               []struct {
 			EgressProxyID json.RawMessage `json:"egress_proxy_id"`
@@ -160,6 +162,11 @@ func SnapshotFeatures(body []byte) ([]string, error) {
 	}
 	if len(probe.UpstreamPolicies) > 0 {
 		required = append(required, FeatureUpstreamModelPolicy)
+	}
+	// A published egress policy overrides the core's deployment default; a core
+	// that ignored it would keep enforcing the old policy for every request.
+	if nonNullJSON(probe.UpstreamEgress) {
+		required = append(required, FeatureUpstreamInsecureEgress)
 	}
 	// A bound upstream needs the capability even when egress_proxies is empty:
 	// a core that ignored the binding would route direct.

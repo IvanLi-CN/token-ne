@@ -570,17 +570,17 @@ func (s *Store) finishCatalogImport(ctx context.Context, tx pgx.Tx, upstreamID s
 // A stale expected revision is rejected before any change, retained
 // capabilities keep their catalog binding, removed capabilities lose it, and
 // the revision advances once in the same transaction as the full replacement.
-func (s *Store) SaveUpstreamPhaseTwo(ctx context.Context, u Upstream, expected int64, a Audit) (Upstream, int64, error) {
-	return s.saveUpstreamPhaseTwo(ctx, u, expected, nil, a)
+func (s *Store) SaveUpstreamPhaseTwo(ctx context.Context, u Upstream, expected int64, a Audit, defaultAllowInsecure bool) (Upstream, int64, error) {
+	return s.saveUpstreamPhaseTwo(ctx, u, expected, nil, a, defaultAllowInsecure)
 }
 
 // SaveUpstreamPhaseTwoWithPort reserves the binding port in the same
 // transaction as the upstream update.
-func (s *Store) SaveUpstreamPhaseTwoWithPort(ctx context.Context, u Upstream, expected int64, ports PortRange, a Audit) (Upstream, int64, error) {
-	return s.saveUpstreamPhaseTwo(ctx, u, expected, &ports, a)
+func (s *Store) SaveUpstreamPhaseTwoWithPort(ctx context.Context, u Upstream, expected int64, ports PortRange, a Audit, defaultAllowInsecure bool) (Upstream, int64, error) {
+	return s.saveUpstreamPhaseTwo(ctx, u, expected, &ports, a, defaultAllowInsecure)
 }
 
-func (s *Store) saveUpstreamPhaseTwo(ctx context.Context, u Upstream, expected int64, ports *PortRange, a Audit) (Upstream, int64, error) {
+func (s *Store) saveUpstreamPhaseTwo(ctx context.Context, u Upstream, expected int64, ports *PortRange, a Audit, defaultAllowInsecure bool) (Upstream, int64, error) {
 	// The column is not-null with a floor of 1; an unset budget means the
 	// contract default, exactly as on create.
 	if u.ImageMaxAttempts == 0 {
@@ -594,6 +594,13 @@ func (s *Store) saveUpstreamPhaseTwo(ctx context.Context, u Upstream, expected i
 	models := u.Models
 	var revision int64
 	e := s.mutate(ctx, a, func(tx pgx.Tx) error {
+		// Keep the egress policy check and upstream writes mutually exclusive.
+		if _, err := tx.Exec(ctx, upstreamEgressLockSQL); err != nil {
+			return err
+		}
+		if err := requireUpstreamEgress(ctx, tx, u, defaultAllowInsecure); err != nil {
+			return err
+		}
 		var current int64
 		if err := tx.QueryRow(ctx, "select capabilities_revision from upstreams where id=$1 for update", u.ID).Scan(&current); err != nil {
 			return normalize(err)

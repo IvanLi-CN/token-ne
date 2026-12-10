@@ -35,7 +35,7 @@ type catalogRepository interface {
 // upstreamRevisionRepository replaces the capability set with the revision
 // check and catalog-binding preservation required by the current contract.
 type upstreamRevisionRepository interface {
-	SaveUpstreamPhaseTwo(context.Context, store.Upstream, int64, store.Audit) (store.Upstream, int64, error)
+	SaveUpstreamPhaseTwo(context.Context, store.Upstream, int64, store.Audit, bool) (store.Upstream, int64, error)
 }
 
 // capabilitiesRevisionRepository is the narrow read the list/detail decorators
@@ -215,6 +215,11 @@ func (a *API) syncUpstreamCatalog(w http.ResponseWriter, r *http.Request) {
 		storageError(w, r, err, "")
 		return
 	}
+	policy, err := a.upstreamEgress(r.Context())
+	if err != nil {
+		storageError(w, r, err, "")
+		return
+	}
 	run, err := repo.StartCatalogSync(r.Context(), id)
 	if err != nil {
 		catalogError(w, r, err)
@@ -227,7 +232,7 @@ func (a *API) syncUpstreamCatalog(w http.ResponseWriter, r *http.Request) {
 		storageError(w, r, err, "")
 		return
 	}
-	run, err = a.applyCatalogSync(execCtx, repo, u, run.ID)
+	run, err = a.applyCatalogSync(execCtx, repo, u, run.ID, policy.AllowInsecure)
 	if err != nil {
 		catalogError(w, r, err)
 		return
@@ -241,6 +246,11 @@ func (a *API) syncUpstreamCatalog(w http.ResponseWriter, r *http.Request) {
 func (a *API) syncAllUpstreamCatalogs(w http.ResponseWriter, r *http.Request) {
 	repo, ok := a.catalogRepo(w, r)
 	if !ok {
+		return
+	}
+	policy, err := a.upstreamEgress(r.Context())
+	if err != nil {
+		storageError(w, r, err, "")
 		return
 	}
 	items, err := repo.StartCatalogSyncBatch(r.Context())
@@ -259,7 +269,7 @@ func (a *API) syncAllUpstreamCatalogs(w http.ResponseWriter, r *http.Request) {
 			_, _ = repo.FailCatalogSync(execCtx, items[i].UpstreamID, *items[i].RunID, "upstream could not be read before the catalog fetch")
 			continue
 		}
-		if _, err = a.applyCatalogSync(execCtx, repo, u, *items[i].RunID); err != nil {
+		if _, err = a.applyCatalogSync(execCtx, repo, u, *items[i].RunID, policy.AllowInsecure); err != nil {
 			_, _ = repo.FailCatalogSync(execCtx, items[i].UpstreamID, *items[i].RunID, "catalog sync could not be applied")
 			continue
 		}
@@ -273,11 +283,11 @@ func (a *API) syncAllUpstreamCatalogs(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 202, map[string]any{"data": items})
 }
 
-func (a *API) applyCatalogSync(ctx context.Context, repo catalogRepository, u store.Upstream, runID string) (store.CatalogSyncRun, error) {
+func (a *API) applyCatalogSync(ctx context.Context, repo catalogRepository, u store.Upstream, runID string, allowInsecure bool) (store.CatalogSyncRun, error) {
 	if err := repo.TouchCatalogSync(ctx, u.ID, runID); err != nil {
 		return store.CatalogSyncRun{}, err
 	}
-	models, err := a.fetchUpstreamModels(ctx, u)
+	models, err := a.fetchUpstreamModels(ctx, u, allowInsecure)
 	if err != nil {
 		return repo.FailCatalogSync(ctx, u.ID, runID, err.Error())
 	}
@@ -447,11 +457,16 @@ func (a *API) fetchModelsFromInput(w http.ResponseWriter, r *http.Request) {
 		}
 		u.Ciphertext, u.Nonce = ciphertext, nonce
 	}
-	if d := ValidateUpstream(u, a.cfg.AllowPrivateUpstreams); len(d) > 0 {
+	policy, e := a.upstreamEgress(r.Context())
+	if e != nil {
+		storageError(w, r, e, "")
+		return
+	}
+	if d := ValidateUpstream(u, policy.AllowInsecure); len(d) > 0 {
 		fail(w, r, 422, "validation_failed", "invalid upstream request", d)
 		return
 	}
-	models, err := a.fetchUpstreamModels(r.Context(), u)
+	models, err := a.fetchUpstreamModels(r.Context(), u, policy.AllowInsecure)
 	if err != nil {
 		// A bound profile that cannot be reached is not the address's fault, and
 		// the sibling connection test already calls it 503.
@@ -492,7 +507,7 @@ func (a *API) upstreamByOrigin(ctx context.Context, baseURL string) (store.Upstr
 // errors, non-2xx status and malformed JSON fail the sync. Providers may
 // advertise placeholder or duplicate entries (HUB does); those entries are
 // skipped so one bad row cannot hide an otherwise usable catalog.
-func (a *API) fetchUpstreamModels(ctx context.Context, u store.Upstream) ([]store.CatalogModel, error) {
+func (a *API) fetchUpstreamModels(ctx context.Context, u store.Upstream, allowInsecure bool) ([]store.CatalogModel, error) {
 	key, err := auth.Decrypt(a.cfg.MasterKey, u.Ciphertext, u.Nonce)
 	if err != nil {
 		return nil, errors.New("upstream API key decryption failed")
@@ -515,7 +530,7 @@ func (a *API) fetchUpstreamModels(ctx context.Context, u store.Upstream) ([]stor
 		req.Header.Set("x-api-key", key)
 	}
 	// A bound upstream must reach its proxy; there is no direct fallback.
-	transport, err := a.upstreamTransport(ctx, u)
+	transport, err := a.upstreamTransport(ctx, u, allowInsecure)
 	if err != nil {
 		return nil, err
 	}

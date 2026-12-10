@@ -16,6 +16,7 @@ import (
 
 	"github.com/IvanLi-CN/token-ne/server/internal/auth"
 	"github.com/IvanLi-CN/token-ne/server/internal/store"
+	"github.com/IvanLi-CN/token-ne/server/internal/upstreampolicy"
 	"github.com/IvanLi-CN/token-ne/server/internal/upstreamproviders"
 	"github.com/google/uuid"
 )
@@ -177,9 +178,9 @@ func (a *API) requireUpstreamCapabilities(w http.ResponseWriter, r *http.Request
 	return true
 }
 
-func (a *API) validateUpstreamBaseURL(w http.ResponseWriter, r *http.Request, u *store.Upstream) bool {
+func (a *API) validateUpstreamBaseURL(w http.ResponseWriter, r *http.Request, u *store.Upstream, allowInsecure bool) bool {
 	u.BaseURL = normalizeUpstreamBaseURL(u.BaseURL)
-	if a.cfg.AllowPrivateUpstreams {
+	if allowInsecure {
 		return true
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
@@ -310,14 +311,19 @@ func (a *API) saveUpstream(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if d := ValidateUpstream(u, a.cfg.AllowPrivateUpstreams); len(d) > 0 {
+	policy, policyErr := a.upstreamEgress(r.Context())
+	if policyErr != nil {
+		storageError(w, r, policyErr, "")
+		return
+	}
+	if d := ValidateUpstream(u, policy.AllowInsecure); len(d) > 0 {
 		fail(w, r, 422, "validation_failed", "invalid upstream", d)
 		return
 	}
 	if !a.requireUpstreamCapabilities(w, r, u) {
 		return
 	}
-	if !a.validateUpstreamBaseURL(w, r, &u) {
+	if !a.validateUpstreamBaseURL(w, r, &u, policy.AllowInsecure) {
 		return
 	}
 	var oldUpstream store.Upstream
@@ -371,18 +377,21 @@ func (a *API) saveUpstream(w http.ResponseWriter, r *http.Request) {
 		var e error
 		if needsPort {
 			if bound, ok := a.repo.(interface {
-				SaveUpstreamPhaseTwoWithPort(context.Context, store.Upstream, int64, store.PortRange, store.Audit) (store.Upstream, int64, error)
+				SaveUpstreamPhaseTwoWithPort(context.Context, store.Upstream, int64, store.PortRange, store.Audit, bool) (store.Upstream, int64, error)
 			}); ok {
-				v, revision, e = bound.SaveUpstreamPhaseTwoWithPort(r.Context(), u, *body.CapabilitiesRevision, a.egressPorts(), audi)
+				v, revision, e = bound.SaveUpstreamPhaseTwoWithPort(r.Context(), u, *body.CapabilitiesRevision, a.egressPorts(), audi, a.cfg.AllowPrivateUpstreams)
 			} else {
 				fail(w, r, 500, "storage_unavailable", "atomic upstream binding is unavailable", nil)
 				return
 			}
 		} else {
-			v, revision, e = saver.SaveUpstreamPhaseTwo(r.Context(), u, *body.CapabilitiesRevision, audi)
+			v, revision, e = saver.SaveUpstreamPhaseTwo(r.Context(), u, *body.CapabilitiesRevision, audi, a.cfg.AllowPrivateUpstreams)
 		}
 		if e != nil {
 			if a.writePortAllocationError(w, r, e, "egress_proxy_id") {
+				return
+			}
+			if writeUpstreamEgressConflict(w, r, e) {
 				return
 			}
 			var field *store.FieldError
@@ -404,18 +413,21 @@ func (a *API) saveUpstream(w http.ResponseWriter, r *http.Request) {
 	var e error
 	if needsPort {
 		if bound, ok := a.repo.(interface {
-			SaveUpstreamWithPort(context.Context, store.Upstream, bool, store.PortRange, store.Audit) (store.Upstream, error)
+			SaveUpstreamWithPort(context.Context, store.Upstream, bool, store.PortRange, store.Audit, bool) (store.Upstream, error)
 		}); ok {
-			v, e = bound.SaveUpstreamWithPort(r.Context(), u, create, a.egressPorts(), audi)
+			v, e = bound.SaveUpstreamWithPort(r.Context(), u, create, a.egressPorts(), audi, a.cfg.AllowPrivateUpstreams)
 		} else {
 			fail(w, r, 500, "storage_unavailable", "atomic upstream binding is unavailable", nil)
 			return
 		}
 	} else {
-		v, e = a.repo.SaveUpstream(r.Context(), u, create, audi)
+		v, e = a.repo.SaveUpstream(r.Context(), u, create, audi, a.cfg.AllowPrivateUpstreams)
 	}
 	if e != nil {
 		if a.writePortAllocationError(w, r, e, "egress_proxy_id") {
+			return
+		}
+		if writeUpstreamEgressConflict(w, r, e) {
 			return
 		}
 		var field *store.FieldError
@@ -494,7 +506,26 @@ func (a *API) restoreUpstream(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := r.PathValue("upstream_id")
-	if _, e := a.repo.RestoreUpstream(r.Context(), id, reason, auditFor(r, "upstream.restore", "upstream", id)); e != nil {
+	policy, e := a.upstreamEgress(r.Context())
+	if e != nil {
+		storageError(w, r, e, "")
+		return
+	}
+	archived, e := a.repo.UpstreamIncludingArchived(r.Context(), id)
+	if e != nil {
+		storageError(w, r, e, "")
+		return
+	}
+	// The store guard only enforces the strict policy. Restore must also apply
+	// the relaxed deny-list, which create and update already enforce.
+	if d := ValidateUpstream(archived, policy.AllowInsecure); len(d) > 0 {
+		fail(w, r, 422, "validation_failed", "invalid upstream", d)
+		return
+	}
+	if _, e := a.repo.RestoreUpstream(r.Context(), id, reason, auditFor(r, "upstream.restore", "upstream", id), a.cfg.AllowPrivateUpstreams); e != nil {
+		if writeUpstreamEgressConflict(w, r, e) {
+			return
+		}
 		storageError(w, r, e, "")
 		return
 	}
@@ -576,7 +607,7 @@ func safeDial(allow bool) func(context.Context, string, string) (net.Conn, error
 			return nil, errors.New("upstream DNS resolution failed")
 		}
 		for _, ip := range ips {
-			if !allow && !publicIP(ip.IP) {
+			if !allowedUpstreamAddress(ip.IP, allow) {
 				return nil, errors.New("upstream address is blocked")
 			}
 		}
@@ -589,6 +620,16 @@ func safeDial(allow bool) func(context.Context, string, string) (net.Conn, error
 		return nil, errors.New("upstream connection failed")
 	}
 }
+
+// allowedUpstreamAddress is the per-dial check. The relaxed policy admits
+// private, loopback and ULA targets but keeps link-local metadata and the
+// other hard-blocked classes out.
+func allowedUpstreamAddress(ip net.IP, allowInsecure bool) bool {
+	if allowInsecure {
+		return !upstreampolicy.BlockedInsecureIP(ip)
+	}
+	return upstreampolicy.PublicIP(ip)
+}
 func (a *API) testUpstream(w http.ResponseWriter, r *http.Request) {
 	if !validUUID(w, r, "upstream_id") {
 		return
@@ -598,7 +639,12 @@ func (a *API) testUpstream(w http.ResponseWriter, r *http.Request) {
 		storageError(w, r, e, "")
 		return
 	}
-	if d := ValidateUpstream(u, a.cfg.AllowPrivateUpstreams); len(d) > 0 {
+	policy, e := a.upstreamEgress(r.Context())
+	if e != nil {
+		storageError(w, r, e, "")
+		return
+	}
+	if d := ValidateUpstream(u, policy.AllowInsecure); len(d) > 0 {
 		fail(w, r, 422, "validation_failed", "invalid upstream", d)
 		return
 	}
@@ -622,7 +668,7 @@ func (a *API) testUpstream(w http.ResponseWriter, r *http.Request) {
 		req.Header.Set("x-api-key", key)
 	}
 	// The test must exercise the same egress the request path would use.
-	tr, trErr := a.upstreamTransport(r.Context(), u)
+	tr, trErr := a.upstreamTransport(r.Context(), u, policy.AllowInsecure)
 	if trErr != nil {
 		fail(w, r, 503, "no_upstream_available", "bound egress proxy is unavailable", nil)
 		return
@@ -667,7 +713,7 @@ func validatePublicHost(ctx context.Context, raw string, lookup func(context.Con
 		return errors.New("upstream hostname cannot be resolved")
 	}
 	for _, ip := range ips {
-		if !publicIP(ip.IP) {
+		if !upstreampolicy.PublicIP(ip.IP) {
 			return errors.New("upstream hostname resolves to a blocked address")
 		}
 	}

@@ -4,7 +4,7 @@ import { createMemoryRouter, RouterProvider } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AppProviders } from "../../app/providers";
 import type { AuthSettings } from "../../lib/api";
-import { createQueryClient } from "../../lib/query-client";
+import { createQueryClient, queryKeys } from "../../lib/query-client";
 import SettingsPage from "./page";
 
 const settings: AuthSettings = {
@@ -38,6 +38,11 @@ function response(body: unknown, status = 200) {
 }
 
 function mount() {
+  const client = createQueryClient();
+  client.setQueryData(queryKeys.upstreamEgress, {
+    allow_insecure_upstreams: false,
+    effective_source: { allow_insecure_upstreams: "default" },
+  });
   const router = createMemoryRouter(
     [
       { path: "/system/settings", Component: SettingsPage },
@@ -46,7 +51,7 @@ function mount() {
     { initialEntries: ["/system/settings"] },
   );
   render(
-    <AppProviders client={createQueryClient()}>
+    <AppProviders client={client}>
       <RouterProvider router={router} />
     </AppProviders>,
   );
@@ -79,7 +84,7 @@ describe("system settings", () => {
     mount();
     await screen.findByDisplayValue("https://auth.example.com");
     await screen.findByRole("button", { name: "保存业务时区" });
-    expect(document.querySelectorAll(".surface-card")).toHaveLength(2);
+    expect(document.querySelectorAll(".surface-card")).toHaveLength(3);
     expect(screen.getAllByText(/数据库/).length).toBeGreaterThan(0);
     fireEvent.click(screen.getByRole("button", { name: "保存认证设置" }));
     await waitFor(() => expect(saved).toBeDefined());

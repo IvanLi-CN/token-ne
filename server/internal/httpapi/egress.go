@@ -700,9 +700,9 @@ func (a *API) egressProxyHost() string {
 // of silently falling back to direct egress, which is what the contract
 // forbids. Both the catalog sync and the connection test use this, so neither
 // can bypass the binding.
-func (a *API) upstreamTransport(ctx context.Context, u store.Upstream) (*http.Transport, error) {
+func (a *API) upstreamTransport(ctx context.Context, u store.Upstream, allowInsecure bool) (*http.Transport, error) {
 	direct := func() *http.Transport {
-		dial := safeDial(a.cfg.AllowPrivateUpstreams)
+		dial := safeDial(allowInsecure)
 		return &http.Transport{Proxy: nil, DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
 			ctx, cancel := context.WithTimeout(ctx, time.Duration(u.Connect)*time.Millisecond)
 			defer cancel()

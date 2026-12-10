@@ -12,6 +12,7 @@ import (
 
 	"github.com/IvanLi-CN/token-ne/server/internal/modelglob"
 	"github.com/IvanLi-CN/token-ne/server/internal/store"
+	"github.com/IvanLi-CN/token-ne/server/internal/upstreampolicy"
 )
 
 // SnapshotDetail is one field-level reason a configuration snapshot is
@@ -97,6 +98,7 @@ type snapshotEnvelope struct {
 	ModelRoutes      []map[string]json.RawMessage `json:"model_routes"`
 	UpstreamPolicies []map[string]json.RawMessage `json:"upstream_policies"`
 	EgressProxies    []map[string]json.RawMessage `json:"egress_proxies"`
+	UpstreamEgress   json.RawMessage              `json:"upstream_egress"`
 }
 
 type snapshotProxy struct {
@@ -147,6 +149,12 @@ func ValidateSnapshot(body []byte) error {
 	if err := validateEgress(envelope); err != nil {
 		return err
 	}
+	if err := validateUpstreamEgress(envelope); err != nil {
+		return err
+	}
+	if err := validateUpstreamEgressTargets(envelope); err != nil {
+		return err
+	}
 	if err := validateSnapshotCompression(envelope); err != nil {
 		return err
 	}
@@ -163,6 +171,69 @@ func ValidateSnapshot(body []byte) error {
 		return err
 	}
 	return validateRouteRules(routes, models, upstreams)
+}
+
+// validateUpstreamEgress keeps the relaxed-egress policy a closed object and
+// requires the capability flag in the same body. A core that ignored the field
+// would keep its deployment default while the administrator believes the
+// override is in force.
+func validateUpstreamEgress(envelope snapshotEnvelope) error {
+	raw := envelope.UpstreamEgress
+	if len(raw) == 0 {
+		return nil
+	}
+	if string(raw) == "null" {
+		return snapshotReject("upstream_egress", "must be an object")
+	}
+	var object map[string]json.RawMessage
+	if json.Unmarshal(raw, &object) != nil {
+		return snapshotReject("upstream_egress", "must be an object")
+	}
+	if field, ok := firstUnknownField(object, map[string]bool{"allow_insecure": true}); ok {
+		return snapshotReject("upstream_egress."+field, "unknown field")
+	}
+	value, ok := object["allow_insecure"]
+	if !ok {
+		return snapshotReject("upstream_egress.allow_insecure", "is required")
+	}
+	var allow *bool
+	if json.Unmarshal(value, &allow) != nil || allow == nil {
+		return snapshotReject("upstream_egress.allow_insecure", "must be a boolean")
+	}
+	if enabled, ok := featureTrue(envelope.Features, FeatureUpstreamInsecureEgress); !ok || !enabled {
+		return snapshotReject("features."+FeatureUpstreamInsecureEgress, "must be true when the snapshot carries an upstream egress policy")
+	}
+	return nil
+}
+
+// validateUpstreamEgressTargets keeps the strict policy and the upstream list
+// consistent in the same signed body. A strict policy paired with an http or
+// non-public literal target would be rejected by every core at load time, so
+// the publisher must fail the build with the same field path instead.
+func validateUpstreamEgressTargets(envelope snapshotEnvelope) error {
+	if len(envelope.UpstreamEgress) == 0 {
+		return nil
+	}
+	var policy struct {
+		AllowInsecure *bool `json:"allow_insecure"`
+	}
+	if json.Unmarshal(envelope.UpstreamEgress, &policy) != nil || policy.AllowInsecure == nil || *policy.AllowInsecure {
+		return nil
+	}
+	for i, item := range envelope.Upstreams {
+		raw, ok := item["base_url"]
+		if !ok {
+			continue
+		}
+		var base string
+		if json.Unmarshal(raw, &base) != nil {
+			continue
+		}
+		if reason, _ := upstreampolicy.StrictBaseURLConflict(base); reason != "" {
+			return snapshotReject(fmt.Sprintf("upstreams[%d].base_url", i), reason)
+		}
+	}
+	return nil
 }
 
 // validateAffinityPreferences checks the incremental optional tier-handover

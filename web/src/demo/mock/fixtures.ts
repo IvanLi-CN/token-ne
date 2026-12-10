@@ -16,6 +16,7 @@ import type {
   PriceSnapshotState,
   PriceSyncRun,
   RuntimeVersion,
+  UpstreamEgressSettings,
   UpstreamPolicy,
 } from "../../lib/api";
 import { type ProxyPresetData, presetFor, type SceneId } from "../scenes";
@@ -768,6 +769,14 @@ function buildGeneralSettings(): GeneralSettings {
   };
 }
 
+function buildUpstreamEgress(): UpstreamEgressSettings {
+  // The deployment default stays authoritative until an operator saves one.
+  return {
+    allow_insecure_upstreams: false,
+    effective_source: { allow_insecure_upstreams: "default" },
+  };
+}
+
 function buildAuthSettings(now: number): AuthSettings {
   return {
     revision: 4,
@@ -932,6 +941,7 @@ export function buildFixtures(now: number, scene: SceneId, share: ShareState, pr
     } satisfies AuthConfig,
     authSettings: buildAuthSettings(now),
     generalSettings: buildGeneralSettings(),
+    upstreamEgress: buildUpstreamEgress(),
     features: buildFeatures(),
     dataPlane: {
       stream_usage_injection: true,

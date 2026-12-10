@@ -172,7 +172,21 @@ export const modelRoutes: Route[] = [
     pattern: /^\/upstreams\/([^/]+)\/restore$/,
     handler: (state, call) => {
       const id = decodeURIComponent(call.path.split("/")[2]);
-      return restoreUpstream(state, id)
+      const result = restoreUpstream(state, id);
+      if (result.conflict) {
+        return failure(
+          409,
+          "insecure_upstreams_present",
+          "active upstreams still require relaxed egress",
+          [
+            {
+              path: `upstreams.${id}.base_url`,
+              reason: `${result.name ?? "upstream"}: ${result.conflict}`,
+            },
+          ],
+        );
+      }
+      return result.restored
         ? { response: new Response(null, { status: 204 }), label: `恢复上游 ${id}` }
         : notFound("上游");
     },

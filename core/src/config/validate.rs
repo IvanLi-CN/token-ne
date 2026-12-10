@@ -163,11 +163,24 @@ impl Config {
                 ConfigError(path)
             }
         })?;
-        config.validate(instance, options)?;
+        let effective = config.validation_options(*options);
+        config.validate(instance, &effective)?;
         Ok(config)
+    }
+
+    /// 快照中的策略存在时覆盖部署默认值；缺失时保持环境变量的行为。
+    pub fn validation_options(&self, deployment: ValidationOptions) -> ValidationOptions {
+        self.upstream_egress
+            .map_or(deployment, |policy| ValidationOptions {
+                allow_insecure_upstreams: policy.allow_insecure,
+            })
     }
     pub fn validate(&self, instance: &str, options: &ValidationOptions) -> Result<()> {
         self.validate_identity(instance)?;
+        require(
+            self.upstream_egress.is_none() || self.features.upstream_insecure_egress,
+            "features.upstream_insecure_egress",
+        )?;
         self.validate_unique_ids()?;
         self.validate_downstream_keys()?;
         self.validate_models()?;
@@ -760,7 +773,7 @@ pub fn public_ip(ip: IpAddr) -> bool {
 pub fn validate_upstream_url(raw: &str, options: &ValidationOptions) -> Result<Url> {
     let u = Url::parse(raw).map_err(|_| ConfigError("upstreams.base_url".into()))?;
     require(
-        (u.scheme() == "https" || (options.allow_private_upstreams && u.scheme() == "http"))
+        (u.scheme() == "https" || (options.allow_insecure_upstreams && u.scheme() == "http"))
             && u.host_str().is_some()
             && u.username().is_empty()
             && u.password().is_none()
@@ -768,18 +781,49 @@ pub fn validate_upstream_url(raw: &str, options: &ValidationOptions) -> Result<U
             && u.fragment().is_none(),
         "upstreams.base_url",
     )?;
-    if !options.allow_private_upstreams {
-        let host = u.host_str().unwrap_or_default().trim_matches(['[', ']']);
-        require(
-            host != "localhost"
-                && !host.ends_with(".localhost")
-                && !host.ends_with(".local")
-                && host != "metadata.google.internal",
-            "upstreams.base_url",
-        )?;
+    let host = u.host_str().unwrap_or_default().trim_matches(['[', ']']);
+    if options.allow_insecure_upstreams {
+        require(!blocked_relaxed_host(host), "upstreams.base_url")?;
+        if let Ok(ip) = host.parse::<IpAddr>() {
+            require(!blocked_insecure_ip(ip), "upstreams.base_url")?;
+        }
+    } else {
+        require(!blocked_strict_host(host), "upstreams.base_url")?;
         if let Ok(ip) = host.parse::<IpAddr>() {
             require(public_ip(ip), "upstreams.base_url")?;
         }
     }
     Ok(u)
+}
+
+/// 放宽策略仍拒绝的地址类别：link-local（含云元数据）、CGNAT（含
+/// 100.100.100.200）、unspecified、multicast 与广播。私网、loopback 和
+/// IPv6 ULA 正是放宽策略要放开的对象。
+pub fn blocked_insecure_ip(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v) => {
+            v.is_link_local()
+                || v.is_unspecified()
+                || v.is_multicast()
+                || v.is_broadcast()
+                || (v.octets()[0] == 100 && (64..=127).contains(&v.octets()[1]))
+        }
+        IpAddr::V6(v) => v.to_ipv4_mapped().map_or_else(
+            || v.is_unspecified() || v.is_multicast() || v.is_unicast_link_local(),
+            |v| blocked_insecure_ip(IpAddr::V4(v)),
+        ),
+    }
+}
+
+fn blocked_strict_host(host: &str) -> bool {
+    let host = host.trim_end_matches('.').to_ascii_lowercase();
+    host == "localhost"
+        || host.ends_with(".localhost")
+        || host.ends_with(".local")
+        || host == "metadata.google.internal"
+}
+
+fn blocked_relaxed_host(host: &str) -> bool {
+    host.trim_end_matches('.')
+        .eq_ignore_ascii_case("metadata.google.internal")
 }

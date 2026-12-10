@@ -6,6 +6,7 @@ export const queryKeys = {
   authConfig: ["auth", "config"] as const,
   authSettings: ["settings", "auth"] as const,
   generalSettings: ["settings", "general"] as const,
+  upstreamEgress: ["settings", "upstream-egress"] as const,
   features: ["features"] as const,
   version: ["system", "version"] as const,
   overview: (filters: object = {}) => ["overview", filters] as const,

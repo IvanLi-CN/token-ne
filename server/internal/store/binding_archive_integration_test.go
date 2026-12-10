@@ -78,7 +78,7 @@ func TestUpstreamBindingTombstoneAndReviveIntegration(t *testing.T) {
 		}
 		in.Models = caps
 		_, revision, err := s.SaveUpstreamPhaseTwo(ctx, in, revisions[upstreamID],
-			Audit{Actor: "tester", Action: "upstream.update", TargetID: &upstreamID, Payload: []byte(`{}`)})
+			Audit{Actor: "tester", Action: "upstream.update", TargetID: &upstreamID, Payload: []byte(`{}`)}, true)
 		return revision, err
 	}
 
@@ -211,7 +211,7 @@ func TestCatalogImportRevivesArchivedBindingIntegration(t *testing.T) {
 		}
 		in.Models = caps
 		_, _, err = s.SaveUpstreamPhaseTwo(ctx, in, revisions[upstreamID],
-			Audit{Actor: "tester", Action: "upstream.update", TargetID: &upstreamID, Payload: []byte(`{}`)})
+			Audit{Actor: "tester", Action: "upstream.update", TargetID: &upstreamID, Payload: []byte(`{}`)}, true)
 		return err
 	}
 
@@ -349,7 +349,7 @@ func TestUpstreamBindingsRequireLiveModelsIntegration(t *testing.T) {
 			t.Fatal(err)
 		}
 		in.Models = caps
-		_, _, err = s.SaveUpstreamPhaseTwo(ctx, in, revisions[upstreamID], audit("upstream.update", upstreamID))
+		_, _, err = s.SaveUpstreamPhaseTwo(ctx, in, revisions[upstreamID], audit("upstream.update", upstreamID), true)
 		return err
 	}
 
@@ -422,7 +422,7 @@ select count(*) from upstream_models where upstream_id=$1 and model_id=$2 and ar
 		t.Fatal(err)
 	}
 	in.Models = []Capability{{UpstreamModelID: "live-still", ModelID: liveModel, Enabled: true}}
-	_, _, err = s.SaveUpstreamPhaseTwo(ctx, in, revisions[upstreamID], audit("upstream.update", upstreamID))
+	_, _, err = s.SaveUpstreamPhaseTwo(ctx, in, revisions[upstreamID], audit("upstream.update", upstreamID), true)
 	field = nil
 	if !errors.Is(err, ErrConflict) || !errors.As(err, &field) || field.Path != "upstream" {
 		t.Fatalf("archived upstream save = %v, want upstream conflict", err)
@@ -462,7 +462,7 @@ func TestCatalogImportRepairsReleasedBindingNameIntegration(t *testing.T) {
 			t.Fatal(err)
 		}
 		in.Models = caps
-		_, _, err = s.SaveUpstreamPhaseTwo(ctx, in, revisions[upstreamID], audit)
+		_, _, err = s.SaveUpstreamPhaseTwo(ctx, in, revisions[upstreamID], audit, true)
 		return err
 	}
 

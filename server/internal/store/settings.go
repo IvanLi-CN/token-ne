@@ -4,21 +4,28 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"strconv"
 	"time"
 
 	"github.com/IvanLi-CN/token-ne/server/internal/businesstime"
 	"github.com/IvanLi-CN/token-ne/server/internal/schedule"
+	"github.com/IvanLi-CN/token-ne/server/internal/upstreampolicy"
 	"github.com/jackc/pgx/v5"
 )
 
 const (
 	streamUsageInjectionKey               = "stream_usage_injection"
+	upstreamEgressAllowInsecureKey        = "allow_insecure_upstreams"
 	requestCompressionAlgorithmKey        = "default_request_compression_algorithm"
 	requestCompressionLevelKey            = "default_request_compression_level"
 	affinityLastResortMaxContextTokensKey = "affinity_last_resort_max_context_tokens"
 	affinityStandardMaxContextTokensKey   = "affinity_standard_max_context_tokens"
 )
+
+// upstreamEgressLockSQL serializes upstream writes with the egress setting so
+// a strict disable cannot race an upstream save.
+const upstreamEgressLockSQL = "select pg_advisory_xact_lock(hashtext('upstream-egress-policy'))"
 
 // BusinessTimezone returns the stored business timezone override and whether
 // a row exists. A missing row is the environment value, not an error.
@@ -332,4 +339,148 @@ func (s *Store) SetStreamUsageInjection(ctx context.Context, enabled bool, a Aud
  on conflict(key) do update set value=excluded.value, updated_at=now()`, streamUsageInjectionKey, enabled)
 		return e
 	})
+}
+
+// UpstreamEgress reports the stored relaxed-egress override and whether the
+// administrator ever saved one. A missing row is the deployment default, not
+// an error.
+func (s *Store) UpstreamEgress(ctx context.Context) (bool, bool, error) {
+	return upstreamEgressFrom(ctx, s.Pool)
+}
+
+// UpstreamEgressConflictError means the current policy no longer permits the
+// upstream's base URL. The API maps it to a retryable 409.
+type UpstreamEgressConflictError struct {
+	Path   string
+	Reason string
+}
+
+func (e *UpstreamEgressConflictError) Error() string { return e.Path + ": " + e.Reason }
+
+// Unwrap exposes ErrConflict so a caller that does not special-case the type
+// still maps the write to a conflict instead of storage unavailability.
+func (e *UpstreamEgressConflictError) Unwrap() error { return ErrConflict }
+
+type queryRower interface {
+	QueryRow(context.Context, string, ...any) pgx.Row
+}
+
+func upstreamEgressFrom(ctx context.Context, q queryRower) (bool, bool, error) {
+	var allow bool
+	e := q.QueryRow(ctx, `select (value)::boolean from system_state where key=$1`, upstreamEgressAllowInsecureKey).Scan(&allow)
+	if errors.Is(e, pgx.ErrNoRows) {
+		return false, false, nil
+	}
+	if e != nil {
+		return false, false, normalize(e)
+	}
+	return allow, true, nil
+}
+
+// lookupIPAddr is injectable so the DNS branch can be tested deterministically.
+var lookupIPAddr = net.DefaultResolver.LookupIPAddr
+
+// requireUpstreamEgress re-reads the policy inside the caller's locked
+// transaction. The deployment default is immutable at runtime; a stored row
+// wins over it. Only the strict policy needs a URL check.
+func requireUpstreamEgress(ctx context.Context, tx pgx.Tx, u Upstream, defaultAllowInsecure bool) error {
+	allow, stored, e := upstreamEgressFrom(ctx, tx)
+	if e != nil {
+		return e
+	}
+	effective := defaultAllowInsecure
+	if stored {
+		effective = allow
+	}
+	if effective {
+		return nil
+	}
+	reason, host := upstreampolicy.StrictBaseURLConflict(u.BaseURL)
+	if reason != "" {
+		return &UpstreamEgressConflictError{Path: "base_url", Reason: reason}
+	}
+	if host != "" {
+		lookupCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+		defer cancel()
+		if ips, e := lookupIPAddr(lookupCtx, host); e == nil {
+			for _, ip := range ips {
+				if !upstreampolicy.PublicIP(ip.IP) {
+					return &UpstreamEgressConflictError{Path: "base_url", Reason: "resolves to a non-public address"}
+				}
+			}
+		}
+	}
+	return nil
+}
+
+// UpstreamEgressConflict is one active upstream the strict policy would reject.
+// The store returns the rows so the API can build the same details for a failed
+// disable or reset without re-reading them outside the transaction.
+type UpstreamEgressConflict struct {
+	ID     string
+	Name   string
+	Reason string
+}
+
+// SetUpstreamEgress writes the override, or deletes it when allow is nil, under
+// the same advisory lock upstream writes take. The check callback runs inside
+// the transaction, so a concurrent upstream save cannot slip an unsafe row
+// between the conflict scan and the settings write.
+func (s *Store) SetUpstreamEgress(ctx context.Context, allow *bool, a Audit, check func([]Upstream) ([]UpstreamEgressConflict, error)) ([]UpstreamEgressConflict, error) {
+	tx, e := s.Pool.Begin(ctx)
+	if e != nil {
+		return nil, e
+	}
+	defer tx.Rollback(ctx)
+	if _, e = tx.Exec(ctx, upstreamEgressLockSQL); e != nil {
+		return nil, e
+	}
+	if check != nil {
+		rows, e := upstreamsTx(ctx, tx)
+		if e != nil {
+			return nil, e
+		}
+		conflicts, e := check(rows)
+		if e != nil {
+			return nil, e
+		}
+		if len(conflicts) > 0 {
+			return conflicts, nil
+		}
+	}
+	if allow == nil {
+		_, e = tx.Exec(ctx, `delete from system_state where key=$1`, upstreamEgressAllowInsecureKey)
+	} else {
+		_, e = tx.Exec(ctx, `insert into system_state(key,value) values($1,to_jsonb($2::boolean))
+ on conflict(key) do update set value=excluded.value, updated_at=now()`, upstreamEgressAllowInsecureKey, *allow)
+	}
+	if e != nil {
+		return nil, normalize(e)
+	}
+	if e = writeAudit(ctx, tx, a); e != nil {
+		return nil, e
+	}
+	if e = tx.Commit(ctx); e != nil {
+		return nil, e
+	}
+	return nil, nil
+}
+
+// upstreamsTx is the active-upstream read used by the egress check. It stays in
+// the same transaction as the settings write.
+func upstreamsTx(ctx context.Context, tx pgx.Tx) ([]Upstream, error) {
+	rows, e := tx.Query(ctx, "select "+upstreamColumns+" from upstreams where archived_at is null order by created_at,id")
+	if e != nil {
+		return nil, e
+	}
+	defer rows.Close()
+	out := []Upstream{}
+	for rows.Next() {
+		u, e := scanUpstream(rows)
+		if e != nil {
+			return nil, e
+		}
+		out = append(out, u)
+	}
+	return out, rows.Err()
 }

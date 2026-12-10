@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/IvanLi-CN/token-ne/server/internal/store"
+	"github.com/IvanLi-CN/token-ne/server/internal/upstreampolicy"
 	"github.com/google/uuid"
 )
 
@@ -60,7 +61,7 @@ func TestValidation(t *testing.T) {
 	if len(ValidateKey(k)) == 0 {
 		t.Fatal("duplicate permission")
 	}
-	if publicIP(net.ParseIP("::ffff:127.0.0.1")) {
+	if upstreampolicy.PublicIP(net.ParseIP("::ffff:127.0.0.1")) {
 		t.Fatal("mapped private IP accepted")
 	}
 }

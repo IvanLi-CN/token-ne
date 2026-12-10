@@ -29,6 +29,12 @@ const FeatureProtocolConversion = "protocol_conversion"
 // publishing a budget that core would silently ignore.
 const FeatureImageAttemptBudget = "image_attempt_budget"
 
+// FeatureUpstreamInsecureEgress is the core capability that gates a published
+// relaxed upstream egress policy. A core without it would keep the deployment
+// default, so the control plane refuses the override until every serving core
+// declares it.
+const FeatureUpstreamInsecureEgress = "upstream_insecure_egress"
+
 type Admin struct {
 	ID             string `json:"id"`
 	Username       string `json:"username"`
@@ -439,9 +445,9 @@ type Repository interface {
 	UpstreamNames(context.Context, []string) ([]UpstreamName, error)
 	UpstreamIncludingArchived(context.Context, string) (Upstream, error)
 	ArchiveUpstream(context.Context, string, *string, Audit) (Upstream, error)
-	RestoreUpstream(context.Context, string, *string, Audit) (Upstream, error)
+	RestoreUpstream(context.Context, string, *string, Audit, bool) (Upstream, error)
 	PurgeUpstream(context.Context, string, *string, Audit) error
-	SaveUpstream(context.Context, Upstream, bool, Audit) (Upstream, error)
+	SaveUpstream(context.Context, Upstream, bool, Audit, bool) (Upstream, error)
 	Keys(context.Context) ([]Key, error)
 	Key(context.Context, string) (Key, error)
 	KeyIncludingArchived(context.Context, string) (Key, error)
@@ -453,6 +459,8 @@ type Repository interface {
 	RecordAudit(context.Context, Audit) error
 	StreamUsageInjection(context.Context) (bool, error)
 	SetStreamUsageInjection(context.Context, bool, Audit) error
+	UpstreamEgress(context.Context) (bool, bool, error)
+	SetUpstreamEgress(context.Context, *bool, Audit, func([]Upstream) ([]UpstreamEgressConflict, error)) ([]UpstreamEgressConflict, error)
 	BusinessTimezone(context.Context) (string, bool, error)
 	SetBusinessTimezone(context.Context, string, Audit) error
 	SetDataPlaneSettings(context.Context, bool, *string, *string, *int64, *int64, Audit) error

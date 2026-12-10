@@ -26,6 +26,8 @@ type fakeRepo struct {
 	audits            []store.Audit
 	pingErr           error
 	deleteErr         error
+	saveErr           error
+	restoreErr        error
 	saveModelErr      error
 	lastSavedModel    *store.Model
 	ingestFn          func(context.Context, usage.Batch) (usage.Result, error)
@@ -38,6 +40,7 @@ type fakeRepo struct {
 	breakdownGroup    string
 	queryErr          error
 	injection         *bool
+	upstreamEgress    *bool
 	compression       *store.RequestCompressionDefaults
 	affinity          *store.AffinityPreferences
 	businessTimezone  string
@@ -67,6 +70,30 @@ func (f *fakeRepo) StreamUsageInjection(context.Context) (bool, error) {
 		return false, store.ErrNotFound
 	}
 	return *f.injection, nil
+}
+
+func (f *fakeRepo) UpstreamEgress(context.Context) (bool, bool, error) {
+	if f.upstreamEgress == nil {
+		return false, false, nil
+	}
+	return *f.upstreamEgress, true, nil
+}
+
+func (f *fakeRepo) SetUpstreamEgress(ctx context.Context, allow *bool, a store.Audit, check func([]store.Upstream) ([]store.UpstreamEgressConflict, error)) ([]store.UpstreamEgressConflict, error) {
+	if check != nil {
+		rows, err := f.Upstreams(ctx)
+		if err != nil {
+			return nil, err
+		}
+		conflicts, err := check(rows)
+		if err != nil || len(conflicts) > 0 {
+			return conflicts, err
+		}
+	}
+	f.upstreamEgress = allow
+	a.Created = time.Now().UTC()
+	f.audits = append(f.audits, a)
+	return nil, nil
 }
 
 // coreFeatures is the fake fleet declaration used by the wire-protocol gate.
@@ -413,7 +440,10 @@ func (f *fakeRepo) ArchiveUpstream(_ context.Context, id string, reason *string,
 	return u, nil
 }
 
-func (f *fakeRepo) RestoreUpstream(_ context.Context, id string, reason *string, a store.Audit) (store.Upstream, error) {
+func (f *fakeRepo) RestoreUpstream(_ context.Context, id string, reason *string, a store.Audit, _ bool) (store.Upstream, error) {
+	if f.restoreErr != nil {
+		return store.Upstream{}, f.restoreErr
+	}
 	u, ok := f.upstreams[id]
 	if !ok {
 		return store.Upstream{}, store.ErrNotFound
@@ -444,7 +474,10 @@ func (f *fakeRepo) PurgeUpstream(_ context.Context, id string, reason *string, a
 	f.audits = append(f.audits, a)
 	return nil
 }
-func (f *fakeRepo) SaveUpstream(_ context.Context, u store.Upstream, create bool, a store.Audit) (store.Upstream, error) {
+func (f *fakeRepo) SaveUpstream(_ context.Context, u store.Upstream, create bool, a store.Audit, _ bool) (store.Upstream, error) {
+	if f.saveErr != nil {
+		return store.Upstream{}, f.saveErr
+	}
 	if u.Source.Type == "" {
 		u.Source = store.UpstreamSource{Type: "manual"}
 	}
@@ -511,8 +544,8 @@ func (f *fakeRepo) TouchSystemAPIKey(_ context.Context, id string) error {
 	return nil
 }
 
-func (f *fakeRepo) SaveUpstreamPhaseTwo(ctx context.Context, u store.Upstream, _ int64, a store.Audit) (store.Upstream, int64, error) {
-	v, err := f.SaveUpstream(ctx, u, false, a)
+func (f *fakeRepo) SaveUpstreamPhaseTwo(ctx context.Context, u store.Upstream, _ int64, a store.Audit, defaultAllowInsecure bool) (store.Upstream, int64, error) {
+	v, err := f.SaveUpstream(ctx, u, false, a, defaultAllowInsecure)
 	return v, 1, err
 }
 
