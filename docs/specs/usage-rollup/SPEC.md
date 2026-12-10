@@ -38,17 +38,19 @@
 
 - 保留期清理前 MUST 先完成对应小时的汇总；汇总失败时 MUST NOT 删除原始事件。
 - 首次在已有部署上运行时 MUST 至少回填当前保留窗口；之后每次运行 MUST 刷新最近两个完整小时。
-- 汇总表 MUST NOT 受 `USAGE_RETENTION_DAYS` 删除；`api rollup --from/--to` MUST 可手动回填任意合法区间。
+- 汇总表与延迟直方图表 MUST NOT 受 `USAGE_RETENTION_DAYS` 删除；`api rollup --from/--to` MUST 可手动回填任意合法区间。
 
 ### REQ-ROLLUP-005
 
 - `GET /api/usage/rollups` MUST 按 `group_by=model|upstream|downstream_key|reasoning_effort|source` 返回长期汇总，`limit` 为 1–100。
 - 读取面 MUST NOT 把导入行混入汇总；需要导入历史时继续使用现有 `usage_events` 查询。
-- `GET /api/overview` 与 `GET /api/usage/breakdown` MUST 支持 `include_rollup=true`：保留期之前的网关小时读汇总，近期网关事件与导入历史读原始表；同一事实 MUST NOT 同时从两处计数。
-- 汇总模式下的总览延迟分位数 MUST 为 `null`，MUST NOT 只用近期原始样本冒充全区间。
-- 统计页的区间摘要与模型排名 MUST 使用汇总模式；总览页趋势、P95 延迟与来源对比可继续使用原始事件。
+- `GET /api/overview`、`GET /api/usage/timeseries` 与 `GET /api/usage/breakdown` MUST 支持 `include_rollup=true`：保留期之前的网关小时读汇总，近期网关事件与导入历史读原始表；同一事实 MUST NOT 同时从两处计数。
+- 1h/1d 趋势 MUST 使用汇总；5m 没有汇总表示，MUST 继续读原始事件。
+- 总览延迟 MUST 由原始样本与汇总直方图合并后计算；直方图桶 MUST 为固定对数桶，分位数按桶上界返回，MUST 在文档中说明这是估算值。
+- 统计页的区间摘要与模型排名、总览页摘要/趋势/模型与上游分布 MUST 使用汇总模式。
 
 ## Verification
 
 - 真实 PostgreSQL 上验证：网关两行同一小时同一思考等级合并、不同思考等级分行、导入行不进入汇总、重跑幂等。
+- 真实 PostgreSQL 上验证：延迟直方图与近期原始样本合并、P95 按桶上界返回、1h/1d 序列与来源过滤。
 - `server/internal/retention` 验证汇总失败时清理调用次数为零。

@@ -24,6 +24,9 @@ func TestRollupUsageKeepsReasoningEffortAndExcludesImportedRowsIntegration(t *te
 		event := testEvent(instance, version, model, nil, 100, 20, 10)
 		event.OccurredAt = hour.Add(5 * time.Minute)
 		event.ReasoningEffort = effort
+		event.Stream = ptr(true)
+		event.Duration = ptr(400)
+		event.TTFT = ptr(100)
 		return event
 	}
 	for _, event := range []usage.Event{makeEvent(&high), makeEvent(&high), makeEvent(&low)} {
@@ -97,7 +100,7 @@ where bucket_start = $1 and requested_model = $2`, hour, model).Scan(&highReques
 	if err != nil {
 		t.Fatal(err)
 	}
-	if overview.Requests != 9 || overview.CostKnownRequests != 5 || overview.LatencySamples != 0 || overview.P95Latency != nil {
+	if overview.Requests != 9 || overview.CostKnownRequests != 5 || overview.LatencySamples != 5 || overview.P95Latency == nil || *overview.P95Latency != 512 {
 		t.Fatalf("rollup overview = %+v", overview)
 	}
 	models, err := s.UsageBreakdownRollup(ctx, UsageRange{From: hour, To: hour.Add(time.Hour)}, "model")
@@ -111,5 +114,13 @@ where bucket_start = $1 and requested_model = $2`, hour, model).Scan(&highReques
 	importedOverview, err := s.UsageOverviewRollup(ctx, UsageRange{From: hour, To: hour.Add(time.Hour), Source: &imported})
 	if err != nil || importedOverview.Requests != 5 {
 		t.Fatalf("imported rollup overview = %+v err=%v", importedOverview, err)
+	}
+	series, err := s.UsageTimeseriesRollup(ctx, UsageRange{From: hour, To: hour.Add(2 * time.Hour)}, "1h")
+	if err != nil || len(series) != 1 || series[0].Requests != 9 {
+		t.Fatalf("rollup series = %+v err=%v", series, err)
+	}
+	days, err := s.UsageTimeseriesRollup(ctx, UsageRange{From: hour, To: hour.Add(2 * time.Hour), Timezone: "UTC"}, "1d")
+	if err != nil || len(days) != 1 || days[0].Requests != 9 {
+		t.Fatalf("rollup day series = %+v err=%v", days, err)
 	}
 }

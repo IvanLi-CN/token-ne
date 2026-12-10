@@ -40,7 +40,7 @@ const groupColumns: Column<UsageGroup>[] = [
 function Breakdown({ range, group }: { range: TimeRange; group: "model" | "upstream" }) {
   const query = useQuery({
     queryKey: [...queryKeys.overview(range), group],
-    queryFn: ({ signal }) => usageApi.breakdown(rangeWindow(range), group, signal),
+    queryFn: ({ signal }) => usageApi.breakdown(rangeWindow(range), group, signal, null, true),
     ...polling,
   });
   const title = group === "model" ? "按模型" : "按上游";
@@ -102,7 +102,7 @@ function HistoricalOverview() {
   const [metric, setMetric] = useState<Metric>("requests");
   const summary = useQuery({
     queryKey: [...queryKeys.overview(range), "summary"],
-    queryFn: ({ signal }) => usageApi.overview(rangeWindow(range), signal),
+    queryFn: ({ signal }) => usageApi.overview(rangeWindow(range), signal, null, true),
     ...polling,
   });
   const window = rangeWindow(range);
@@ -110,7 +110,7 @@ function HistoricalOverview() {
   const interval = hours > 72 ? "1d" : hours > 6 ? "1h" : "5m";
   const series = useQuery({
     queryKey: [...queryKeys.overview(range), "series"],
-    queryFn: ({ signal }) => usageApi.series(window, interval, signal),
+    queryFn: ({ signal }) => usageApi.series(window, interval, signal, null, true),
     ...polling,
   });
   const recent = useQuery({

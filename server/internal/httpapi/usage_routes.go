@@ -34,6 +34,7 @@ type usageRepository interface {
 
 type usageRollupRepository interface {
 	UsageOverviewRollup(context.Context, store.UsageRange) (store.UsageOverview, error)
+	UsageTimeseriesRollup(context.Context, store.UsageRange, string) ([]store.UsagePoint, error)
 	UsageBreakdownRollup(context.Context, store.UsageRange, string) ([]store.UsageGroup, error)
 	UsageRollupBreakdown(context.Context, store.UsageRange, string, int) ([]store.UsageGroup, error)
 }
@@ -271,7 +272,18 @@ func (a usageAPI) timeseries(w http.ResponseWriter, r *http.Request) {
 		}
 		v.Timezone = projection.Name
 	}
-	out, err := a.repo.UsageTimeseries(r.Context(), v, interval)
+	var out []store.UsagePoint
+	var err error
+	if includeRollup(r) {
+		repo, ok := a.repo.(usageRollupRepository)
+		if !ok {
+			fail(w, r, 503, "storage_unavailable", "usage rollups are unavailable", nil)
+			return
+		}
+		out, err = repo.UsageTimeseriesRollup(r.Context(), v, interval)
+	} else {
+		out, err = a.repo.UsageTimeseries(r.Context(), v, interval)
+	}
 	usageJSON(w, r, usageData[store.UsagePoint]{emptySlice(out)}, err)
 }
 
