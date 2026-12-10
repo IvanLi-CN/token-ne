@@ -66,6 +66,10 @@
 - `counts` 只在上游口径下计算，统计当前返回页内去重后的请求数；会话口径为 `{terminal:0,touched:0}`。
 - 同一请求在结果中只出现一次。`GET /api/requests` 仍只按终态 `upstream_id` 过滤，不增加 `attempt_scope`；上游“经过此上游”视图使用本端点。
 
+## 上游名称补查
+
+`GET /api/upstreams/names?id=<uuid>&id=<uuid>` 仅管理员会话可用。传入 1–100 个规范 UUID，重复 ID 去重；任一参数无效或查询串编码错误时，整个请求返回 `422`，不返回部分结果。响应为 `{ "data": [{ "id": "<uuid>", "name": "<当前名称>" }] }`，顺序不保证；归档和不存在的 ID 不返回，尚未归档的禁用上游仍可返回。此读面不修改路由事实。
+
 ## 拒绝事实
 
 `GET /api/route-rejections?window=15m|1h|6h|24h&reason=<reason>&limit=1..100`：

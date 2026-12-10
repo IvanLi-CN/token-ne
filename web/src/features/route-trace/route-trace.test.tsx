@@ -1,10 +1,25 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen, within } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { QueryClientProvider } from "@tanstack/react-query";
+import { act, cleanup, render as renderUI, screen, waitFor, within } from "@testing-library/react";
+import type { ReactElement } from "react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { createQueryClient, queryKeys } from "../../lib/query-client";
 import type { RouteTraceRequest } from "./api";
 import { RouteTraceList } from "./route-trace";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+});
+
+function render(ui: ReactElement, client = createQueryClient()) {
+  return renderUI(ui, {
+    wrapper: ({ children }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    ),
+  });
+}
 
 const trace: RouteTraceRequest = {
   request_id: "req-1",
@@ -170,5 +185,129 @@ describe("RouteTraceList", () => {
       .filter((item) => item.classList.contains("route-trace-attempt"));
     expect(within(attempts[0]).queryByText("失败链")).toBeNull();
     expect(within(attempts[1]).getByText("失败链")).toBeTruthy();
+  });
+
+  it("uses the cached directory without requesting names and prefers the attempt label", async () => {
+    vi.useFakeTimers();
+    const fetchNames = vi.fn();
+    vi.stubGlobal("fetch", fetchNames);
+    const client = createQueryClient();
+    client.setQueryData(queryKeys.upstreams, [
+      { id: "up-1", name: "主上游现名" },
+      { id: "up-2", name: "目录候选" },
+      { id: "up-3", name: "未尝试的上游" },
+    ]);
+    render(
+      <RouteTraceList traces={[{ ...trace, attempts: trace.attempts.slice(0, 1) }]} />,
+      client,
+    );
+    const candidates = within(screen.getByRole("region", { name: "候选顺序" }));
+    expect(candidates.getByText("主上游")).toBeTruthy();
+    expect(candidates.queryByText("主上游现名")).toBeNull();
+    expect(candidates.getByText("目录候选")).toBeTruthy();
+    expect(candidates.getByText("未尝试的上游")).toBeTruthy();
+    await act(() => vi.advanceTimersByTimeAsync(50));
+    expect(fetchNames).not.toHaveBeenCalled();
+  });
+
+  it("switches to batched names when the unused directory expires", async () => {
+    vi.useFakeTimers();
+    const fetchNames = vi.fn(async (_input: string, _init?: RequestInit) =>
+      Response.json({ data: [{ id: "up-3", name: "更新后的名称" }] }),
+    );
+    vi.stubGlobal("fetch", fetchNames);
+    const client = createQueryClient();
+    const directory = client.fetchQuery({
+      queryKey: queryKeys.upstreams,
+      queryFn: async () => [{ id: "up-3", name: "目录中的名称" }],
+      gcTime: 200,
+    });
+    render(<RouteTraceList traces={[trace]} />, client);
+    await act(async () => {
+      await directory;
+    });
+    expect(screen.getByText("目录中的名称")).toBeTruthy();
+    await act(() => vi.advanceTimersByTimeAsync(100));
+    expect(fetchNames).not.toHaveBeenCalled();
+
+    await act(() => vi.advanceTimersByTimeAsync(100));
+    await act(() => vi.advanceTimersByTimeAsync(50));
+    expect(screen.queryByText("目录中的名称")).toBeNull();
+    expect(screen.getByText("更新后的名称")).toBeTruthy();
+    expect(fetchNames.mock.calls).toEqual([["/api/upstreams/names?id=up-3", expect.anything()]]);
+  });
+
+  it("batches missing names and reuses hits and misses across a changed trace set", async () => {
+    const extra = {
+      upstream_id: "87654321-absent",
+      upstream_model: "atlas-1",
+      reason: "policy_denied",
+    };
+    const first = {
+      ...trace,
+      route_trace: trace.route_trace && {
+        ...trace.route_trace,
+        excluded: [...(trace.route_trace.excluded ?? []), extra],
+      },
+    };
+    const fetchNames = vi.fn(async (_input: string) =>
+      Response.json({ data: [{ id: "up-3", name: "补齐的名称" }] }),
+    );
+    vi.stubGlobal("fetch", fetchNames);
+    const client = createQueryClient();
+    const view = render(
+      <RouteTraceList traces={[first, { ...first, request_id: "req-2" }]} />,
+      client,
+    );
+    expect(await screen.findAllByText("补齐的名称")).toHaveLength(2);
+    expect(screen.getAllByText("87654321")).toHaveLength(2);
+    expect(fetchNames).toHaveBeenCalledTimes(1);
+    const lookup = new URL(fetchNames.mock.calls[0][0], "http://localhost");
+    expect(lookup.pathname).toBe("/api/upstreams/names");
+    expect(lookup.searchParams.getAll("id")).toEqual(["up-3", extra.upstream_id]);
+
+    view.unmount();
+    render(<RouteTraceList traces={[{ ...first, request_id: "req-3" }]} compact />, client);
+    expect(screen.getByText("补齐的名称")).toBeTruthy();
+    expect(screen.getByTitle(extra.upstream_id).textContent).toBe("87654321");
+    expect(client.isFetching()).toBe(0);
+    expect(fetchNames).toHaveBeenCalledTimes(1);
+  });
+
+  it("evicts a name after the last trace stops using it", async () => {
+    vi.useFakeTimers();
+    const fetchNames = vi
+      .fn()
+      .mockImplementationOnce(async () => Response.json({ data: [{ id: "up-3", name: "旧名称" }] }))
+      .mockImplementationOnce(async () =>
+        Response.json({ data: [{ id: "up-3", name: "新名称" }] }),
+      );
+    vi.stubGlobal("fetch", fetchNames);
+    const client = createQueryClient();
+    const view = render(<RouteTraceList traces={[trace]} />, client);
+    await act(() => vi.advanceTimersByTimeAsync(50));
+    expect(screen.getByText("旧名称")).toBeTruthy();
+    view.unmount();
+    await act(() => vi.advanceTimersByTimeAsync(5 * 60_000));
+
+    render(<RouteTraceList traces={[trace]} />, client);
+    expect(screen.queryByText("旧名称")).toBeNull();
+    expect(screen.getByText("up-3")).toBeTruthy();
+    await act(() => vi.advanceTimersByTimeAsync(50));
+    expect(screen.getByText("新名称")).toBeTruthy();
+  });
+
+  it("does not hide routing facts when name lookup fails", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(null, { status: 403 })),
+    );
+    const client = createQueryClient();
+    render(<RouteTraceList traces={[trace]} />, client);
+    await waitFor(() =>
+      expect(client.getQueryState(queryKeys.upstreamName("up-3"))?.status).toBe("error"),
+    );
+    expect(screen.getByText("up-3")).toBeTruthy();
+    expect(screen.getByText("策略拒绝")).toBeTruthy();
   });
 });

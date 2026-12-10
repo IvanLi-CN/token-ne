@@ -118,6 +118,16 @@ export const modelRoutes: Route[] = [
   },
   {
     method: "GET",
+    pattern: /^\/upstreams\/names$/,
+    handler: (state, call) => {
+      const ids = new Set(call.url.searchParams.getAll("id"));
+      return json({
+        data: state.upstreams.filter(({ id }) => ids.has(id)).map(({ id, name }) => ({ id, name })),
+      });
+    },
+  },
+  {
+    method: "GET",
     pattern: /^\/upstreams\/([^/]+)$/,
     handler: (state, call) => {
       const id = decodeURIComponent(call.path.split("/")[2]);

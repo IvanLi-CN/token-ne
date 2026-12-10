@@ -436,6 +436,7 @@ type Repository interface {
 	Upstream(context.Context, string) (Upstream, error)
 	ArchivedUpstreams(context.Context) ([]UpstreamTrash, error)
 	UpstreamsByState(context.Context, string) ([]Upstream, error)
+	UpstreamNames(context.Context, []string) ([]UpstreamName, error)
 	UpstreamIncludingArchived(context.Context, string) (Upstream, error)
 	ArchiveUpstream(context.Context, string, *string, Audit) (Upstream, error)
 	RestoreUpstream(context.Context, string, *string, Audit) (Upstream, error)

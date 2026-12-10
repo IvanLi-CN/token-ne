@@ -113,6 +113,30 @@ func (s *Store) UpstreamsByState(ctx context.Context, state string) ([]Upstream,
 	}
 	return out, nil
 }
+
+type UpstreamName struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
+// UpstreamNames returns the active directory projection for the requested IDs.
+func (s *Store) UpstreamNames(ctx context.Context, ids []string) ([]UpstreamName, error) {
+	rows, err := s.Pool.Query(ctx, `select id::text,name from upstreams where id=any($1::uuid[]) and archived_at is null`, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]UpstreamName, 0, len(ids))
+	for rows.Next() {
+		var entry UpstreamName
+		if err := rows.Scan(&entry.ID, &entry.Name); err != nil {
+			return nil, err
+		}
+		out = append(out, entry)
+	}
+	return out, rows.Err()
+}
+
 func (s *Store) SaveUpstream(ctx context.Context, u Upstream, create bool, a Audit) (Upstream, error) {
 	return s.saveUpstream(ctx, u, create, nil, a)
 }

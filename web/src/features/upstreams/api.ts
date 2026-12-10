@@ -156,6 +156,11 @@ export interface TestResult {
 }
 export const upstreamsApi = {
   list: (signal?: AbortSignal) => listData<Upstream>("/upstreams", signal),
+  names: (ids: string[], signal: AbortSignal) =>
+    listData<Pick<Upstream, "id" | "name">>(
+      `/upstreams/names?${new URLSearchParams(ids.map((id) => ["id", id]))}`,
+      signal,
+    ),
   providers: (signal?: AbortSignal) =>
     apiRequest<ProviderCatalog>("/upstream-providers", { signal }),
   listArchived: (signal?: AbortSignal) =>
