@@ -210,6 +210,33 @@ describe("RouteTraceList", () => {
     expect(fetchNames).not.toHaveBeenCalled();
   });
 
+  it("switches to batched names when the unused directory expires", async () => {
+    vi.useFakeTimers();
+    const fetchNames = vi.fn(async (_input: string, _init?: RequestInit) =>
+      Response.json({ data: [{ id: "up-3", name: "更新后的名称" }] }),
+    );
+    vi.stubGlobal("fetch", fetchNames);
+    const client = createQueryClient();
+    const directory = client.fetchQuery({
+      queryKey: queryKeys.upstreams,
+      queryFn: async () => [{ id: "up-3", name: "目录中的名称" }],
+      gcTime: 200,
+    });
+    render(<RouteTraceList traces={[trace]} />, client);
+    await act(async () => {
+      await directory;
+    });
+    expect(screen.getByText("目录中的名称")).toBeTruthy();
+    await act(() => vi.advanceTimersByTimeAsync(100));
+    expect(fetchNames).not.toHaveBeenCalled();
+
+    await act(() => vi.advanceTimersByTimeAsync(100));
+    await act(() => vi.advanceTimersByTimeAsync(50));
+    expect(screen.queryByText("目录中的名称")).toBeNull();
+    expect(screen.getByText("更新后的名称")).toBeTruthy();
+    expect(fetchNames.mock.calls).toEqual([["/api/upstreams/names?id=up-3", expect.anything()]]);
+  });
+
   it("batches missing names and reuses hits and misses across a changed trace set", async () => {
     const extra = {
       upstream_id: "87654321-absent",

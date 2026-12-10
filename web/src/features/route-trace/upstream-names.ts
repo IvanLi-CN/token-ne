@@ -1,13 +1,7 @@
-import {
-  type QueryClient,
-  queryOptions,
-  useQueries,
-  useQuery,
-  useQueryClient,
-} from "@tanstack/react-query";
-import { useMemo } from "react";
+import { type QueryClient, queryOptions, useQueries, useQueryClient } from "@tanstack/react-query";
+import { useMemo, useSyncExternalStore } from "react";
 import { queryKeys } from "../../lib/query-client";
-import { upstreamsApi } from "../upstreams/api";
+import { type Upstream, upstreamsApi } from "../upstreams/api";
 import type { RouteTraceRequest } from "./api";
 
 const batchDelayMs = 40;
@@ -88,13 +82,20 @@ export function attemptUpstreamName(trace: RouteTraceRequest, id: string) {
 
 export function useTraceUpstreamNames(traces: RouteTraceRequest[]) {
   const client = useQueryClient();
-  // Observe the directory if another view already fetched it; never start a
-  // full directory read here or tie name lookup to the trace's polling interval.
-  const { data: directory, fetchStatus } = useQuery({
-    queryKey: queryKeys.upstreams,
-    queryFn: ({ signal }) => upstreamsApi.list(signal),
-    enabled: false,
-  });
+  // Listen to the cache, not the directory query: a query observer would stop
+  // the directory from being collected even if that observer never fetches it.
+  const { subscribe, getSnapshot } = useMemo(
+    () => ({
+      subscribe: (notify: () => void) =>
+        client.getQueryCache().subscribe(({ query: { queryKey } }) => {
+          if (queryKey.length === 1 && queryKey[0] === queryKeys.upstreams[0]) notify();
+        }),
+      getSnapshot: () => client.getQueryState<Upstream[]>(queryKeys.upstreams),
+    }),
+    [client],
+  );
+  const { data: directory, fetchStatus = "idle" } =
+    useSyncExternalStore(subscribe, getSnapshot, getSnapshot) ?? {};
   const directoryNames = useMemo(
     () => directory && new Map(directory.map(({ id, name }) => [id, name])),
     [directory],

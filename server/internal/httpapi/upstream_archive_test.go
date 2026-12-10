@@ -199,7 +199,12 @@ func TestUpstreamNamesHTTPContract(t *testing.T) {
 	if w.Code != 200 || strings.TrimSpace(w.Body.String()) != `{"data":[]}` {
 		t.Fatalf("unknown upstream: %d %s", w.Code, w.Body.String())
 	}
-	for _, target := range []string{path, path + "?id=bad", path + "?id=" + active + strings.Repeat("&id="+active, 100)} {
+	for _, target := range []string{
+		path,
+		path + "?id=bad",
+		path + "?id=" + active + "&id=%zz",
+		path + "?id=" + active + strings.Repeat("&id="+active, 100),
+	} {
 		w := request(h, cfg, cookie, "GET", target, "")
 		if w.Code != 422 {
 			t.Fatalf("invalid ID selection: %d %s", w.Code, w.Body.String())

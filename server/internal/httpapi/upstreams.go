@@ -91,7 +91,12 @@ func (a *API) listUpstreams(w http.ResponseWriter, r *http.Request) {
 
 func (a *API) listUpstreamNames(w http.ResponseWriter, r *http.Request) {
 	const maxIDs = 100
-	values := r.URL.Query()["id"]
+	query, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		fail(w, r, 422, "validation_failed", "invalid query string", detail("id", "must use valid URL query encoding"))
+		return
+	}
+	values := query["id"]
 	if len(values) == 0 || len(values) > maxIDs {
 		fail(w, r, 422, "validation_failed", "invalid upstream ID count", detail("id", "must contain 1 to 100 IDs"))
 		return
