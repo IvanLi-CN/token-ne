@@ -203,6 +203,9 @@ func (f *fakeRepo) UsageOverviewRollup(context.Context, store.UsageRange) (store
 func (f *fakeRepo) UsageTimeseries(context.Context, store.UsageRange, string) ([]store.UsagePoint, error) {
 	return append([]store.UsagePoint{}, f.points...), f.queryErr
 }
+func (f *fakeRepo) UsageTimeseriesRollup(context.Context, store.UsageRange, string) ([]store.UsagePoint, error) {
+	return append([]store.UsagePoint{}, f.points...), f.queryErr
+}
 func (f *fakeRepo) UsageBreakdown(_ context.Context, _ store.UsageRange, group string) ([]store.UsageGroup, error) {
 	f.breakdownGroup = group
 	return append([]store.UsageGroup{}, f.groups...), f.queryErr

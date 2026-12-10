@@ -44,4 +44,8 @@ func TestUsageRollupsEndpointReadsReasoningEffort(t *testing.T) {
 	if w.Code != 200 {
 		t.Fatalf("rollup breakdown: %d %s", w.Code, w.Body.String())
 	}
+	w = request(h, cfg, cookie, "GET", "/api/usage/timeseries?include_rollup=1&interval=1h", "")
+	if w.Code != 200 {
+		t.Fatalf("rollup timeseries: %d %s", w.Code, w.Body.String())
+	}
 }

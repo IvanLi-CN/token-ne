@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -363,12 +364,16 @@ func (g *UsageGroup) normalize() {
 // usageFactsSQL unions raw events with hourly rollups. Gateway rows older than
 // the retention cutoff come from the rollup; imported rows stay raw because
 // they are permanent. Recent gateway rows stay raw to avoid double counting.
-func (s *Store) usageFactsSQL(r UsageRange) (string, []any) {
+func (s *Store) rollupCutoff() time.Time {
 	days := s.UsageRetentionDays
 	if days <= 0 {
 		days = 30
 	}
-	cutoff := time.Now().UTC().AddDate(0, 0, -days)
+	return time.Now().UTC().AddDate(0, 0, -days)
+}
+
+func (s *Store) usageFactsSQL(r UsageRange) (string, []any) {
+	cutoff := s.rollupCutoff()
 	args := []any{r.From, r.To, cutoff, r.Source}
 	return `(
 select occurred_at, source, requested_model, resolved_model, upstream_id, downstream_key_id, reasoning_effort,
@@ -400,10 +405,122 @@ where bucket_start >= $1 and bucket_start < $2 and bucket_start < $3
 ) facts`, args
 }
 
+const latencyBuckets = 23
+
+// histogramBucketUpper returns the upper edge of a log-scale bucket. Bucket 0
+// is below 1ms; buckets 1..19 are [2^(n-1), 2^n); bucket 20 and above are
+// capped at the last threshold.
+func histogramBucketUpper(bucket int) int {
+	if bucket <= 0 {
+		return 0
+	}
+	if bucket >= 20 {
+		return 1_048_576
+	}
+	return 1 << bucket
+}
+
+func histogramTotal(hist []int64) int64 {
+	var total int64
+	for _, n := range hist {
+		total += n
+	}
+	return total
+}
+
+func histogramPercentile(hist []int64, p float64) *int {
+	total := histogramTotal(hist)
+	if total == 0 {
+		return nil
+	}
+	target := int64(math.Ceil(p * float64(total)))
+	if target < 1 {
+		target = 1
+	}
+	var seen int64
+	for bucket, n := range hist {
+		seen += n
+		if seen >= target {
+			value := histogramBucketUpper(bucket)
+			return &value
+		}
+	}
+	return nil
+}
+
+// rollupLatency merges recent raw latency samples with the stored histograms
+// for old gateway hours. Imported rows stay in the raw side, matching the
+// totals union.
+func (s *Store) rollupLatency(ctx context.Context, r UsageRange) ([]int64, []int64, int64, error) {
+	cutoff := s.rollupCutoff()
+	args := []any{r.From, r.To, cutoff, r.Source}
+	histogram := func(valueColumn, histColumn string) ([]int64, error) {
+		query := `
+select bucket, sum(n)::bigint from (
+ select width_bucket(` + valueColumn + `, ` + latencyThresholdsSQL + `)::int as bucket, count(*)::bigint as n
+ from usage_events
+ where occurred_at >= $1 and occurred_at < $2
+  and (occurred_at >= $3 or source <> 'gateway')
+  and ($4::text is null or source = $4)
+  and ` + valueColumn + ` is not null
+ group by 1
+ union all
+ select (u.ordinality - 1)::int as bucket, u.n
+ from usage_rollup_latency_hourly l
+ cross join lateral unnest(l.` + histColumn + `) with ordinality as u(n, ordinality)
+ where l.bucket_start >= $1 and l.bucket_start < $2 and l.bucket_start < $3
+  and l.source = 'gateway' and ($4::text is null or $4 = 'gateway')
+) h group by bucket`
+		rows, err := s.Pool.Query(ctx, query, args...)
+		if err != nil {
+			return nil, err
+		}
+		defer rows.Close()
+		out := make([]int64, latencyBuckets)
+		for rows.Next() {
+			var bucket int
+			var n int64
+			if err := rows.Scan(&bucket, &n); err != nil {
+				return nil, err
+			}
+			if bucket >= 0 && bucket < len(out) {
+				out[bucket] += n
+			}
+		}
+		return out, rows.Err()
+	}
+	duration, err := histogram("duration_ms", "duration_hist")
+	if err != nil {
+		return nil, nil, 0, err
+	}
+	ttft, err := histogram("ttft_ms", "ttft_hist")
+	if err != nil {
+		return nil, nil, 0, err
+	}
+	var ttftSum int64
+	err = s.Pool.QueryRow(ctx, `
+select coalesce(sum(n),0)::bigint from (
+ select coalesce(sum(ttft_ms),0)::bigint as n
+ from usage_events
+ where occurred_at >= $1 and occurred_at < $2
+  and (occurred_at >= $3 or source <> 'gateway')
+  and ($4::text is null or source = $4)
+  and ttft_ms is not null
+ union all
+ select coalesce(sum(ttft_sum_ms),0)::bigint as n
+ from usage_rollup_latency_hourly
+ where bucket_start >= $1 and bucket_start < $2 and bucket_start < $3
+  and source = 'gateway' and ($4::text is null or $4 = 'gateway')
+) s`, args...).Scan(&ttftSum)
+	if err != nil {
+		return nil, nil, 0, err
+	}
+	return duration, ttft, ttftSum, nil
+}
+
 // UsageOverviewRollup reads the same window as UsageOverview but fills old
-// gateway hours from usage_rollup_hourly. Latency percentiles are unavailable
-// in the rollup, so they stay null instead of silently describing only recent
-// rows.
+// gateway hours from usage_rollup_hourly. Latency percentiles come from the
+// merged raw/rollup histograms, not from recent raw samples alone.
 func (s *Store) UsageOverviewRollup(ctx context.Context, r UsageRange) (UsageOverview, error) {
 	var v UsageOverview
 	facts, args := s.usageFactsSQL(r)
@@ -413,13 +530,28 @@ func (s *Store) UsageOverviewRollup(ctx context.Context, r UsageRange) (UsageOve
  from `+facts, args...).Scan(
 		append(v.fields(), &v.P95Latency, &v.P95TTFT, &v.P50Latency, &v.LatencySamples, &v.P50TTFT, &v.TTFTSamples,
 			&v.AvgTTFT, &v.AvgAttempts)...)
-	if err == nil {
-		v.normalize()
-		if v.Requests > 0 {
-			v.SuccessRate = float64(v.SuccessRequests) / float64(v.Requests)
-		}
+	if err != nil {
+		return v, err
 	}
-	return v, err
+	duration, ttft, ttftSum, err := s.rollupLatency(ctx, r)
+	if err != nil {
+		return v, err
+	}
+	v.LatencySamples = histogramTotal(duration)
+	v.TTFTSamples = histogramTotal(ttft)
+	v.P50Latency = histogramPercentile(duration, 0.5)
+	v.P95Latency = histogramPercentile(duration, 0.95)
+	v.P50TTFT = histogramPercentile(ttft, 0.5)
+	v.P95TTFT = histogramPercentile(ttft, 0.95)
+	if v.TTFTSamples > 0 {
+		avg := float64(ttftSum) / float64(v.TTFTSamples)
+		v.AvgTTFT = &avg
+	}
+	v.normalize()
+	if v.Requests > 0 {
+		v.SuccessRate = float64(v.SuccessRequests) / float64(v.Requests)
+	}
+	return v, nil
 }
 
 func (s *Store) UsageOverview(ctx context.Context, r UsageRange) (UsageOverview, error) {
@@ -472,6 +604,51 @@ core_version,count(*)::bigint
 		point.Bucket = point.Bucket.UTC()
 		return point, err
 	})
+}
+
+// UsageTimeseriesRollup builds the trend from recent raw events plus old
+// gateway hours. Five-minute buckets have no rollup representation and fall
+// back to the raw query; the overview page only asks for 5m on short windows.
+func (s *Store) UsageTimeseriesRollup(ctx context.Context, r UsageRange, interval string) ([]UsagePoint, error) {
+	if interval == "5m" {
+		return s.UsageTimeseries(ctx, r, interval)
+	}
+	facts, args := s.usageFactsSQL(r)
+	var query string
+	if interval == "1d" {
+		zone := r.Timezone
+		if zone == "" {
+			zone = "UTC"
+		}
+		query = `select date_trunc('day', occurred_at at time zone $5) at time zone $5 as bucket, ` + usageTotalsPaired +
+			` from ` + facts + ` group by bucket order by bucket`
+		args = append(args, zone)
+	} else if interval == "1h" {
+		query = `select date_bin('1 hour', occurred_at, '1970-01-01 00:00:00+00'::timestamptz) as bucket, ` + usageTotalsPaired +
+			` from ` + facts + ` group by bucket order by bucket`
+	} else {
+		return nil, errors.New("unsupported interval")
+	}
+	rows, err := s.Pool.Query(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	points, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (UsagePoint, error) {
+		var p UsagePoint
+		err := row.Scan(append([]any{&p.Bucket}, p.fields()...)...)
+		if err == nil {
+			p.normalize()
+		}
+		p.Bucket = p.Bucket.UTC()
+		return p, err
+	})
+	if err != nil {
+		return nil, err
+	}
+	if interval == "1d" {
+		return fillUsageDayBuckets(points, r)
+	}
+	return points, nil
 }
 
 func (s *Store) UsageTimeseries(ctx context.Context, r UsageRange, interval string) ([]UsagePoint, error) {

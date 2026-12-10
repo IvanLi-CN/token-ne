@@ -4851,7 +4851,7 @@ paths:
         - $ref: "#/components/parameters/Source"
         - name: include_rollup
           in: query
-          description: 为 true 时，保留期之前的网关小时从 usage_rollup_hourly 读取；导入历史仍读原始事件。延迟分位数在该模式下为空。
+          description: 为 true 时，保留期之前的网关小时从 usage_rollup_hourly 读取；导入历史仍读原始事件。延迟分位数由原始样本与汇总直方图合并估算。
           schema:
             type: boolean
             default: false
@@ -4893,6 +4893,12 @@ paths:
             type: string
             enum: [5m, 1h, 1d]
             default: 1h
+        - name: include_rollup
+          in: query
+          description: 为 true 时，1h/1d 的保留期之前网关桶从小时汇总读取；5m 没有汇总表示，仍读原始事件。
+          schema:
+            type: boolean
+            default: false
       responses:
         "200":
           description: 时间序列

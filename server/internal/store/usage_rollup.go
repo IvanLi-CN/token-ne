@@ -6,6 +6,10 @@ import (
 	"time"
 )
 
+// latencyThresholdsSQL defines the fixed log-scale histogram buckets. With 21
+// thresholds width_bucket returns 0..22; bucket 0 is <1ms and 22 is >=1h.
+const latencyThresholdsSQL = `ARRAY[1,2,4,8,16,32,64,128,256,512,1024,2048,4096,8192,16384,32768,65536,131072,262144,524288,1048576]`
+
 // RollupUsage aggregates complete gateway hours into usage_rollup_hourly.
 // The upsert replaces the whole bucket, so late events and source corrections
 // are reflected without double counting. Imported history is excluded: it is
@@ -16,7 +20,12 @@ func (s *Store) RollupUsage(ctx context.Context, from, to time.Time) (int64, err
 	if !from.Before(to) {
 		return 0, errors.New("rollup range must cover at least one hour")
 	}
-	tag, err := s.Pool.Exec(ctx, `
+	tx, err := s.Pool.Begin(ctx)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	tag, err := tx.Exec(ctx, `
 insert into usage_rollup_hourly (
  bucket_start, source, requested_model, resolved_model, upstream_id, downstream_key_id, reasoning_effort,
  requests, success_requests, failure_requests, cost_known_requests, total_tokens,
@@ -73,6 +82,51 @@ do update set
  cost_usd = excluded.cost_usd,
  updated_at = now()`, from, to)
 	if err != nil {
+		return 0, err
+	}
+	latencySQL := `
+with base as (
+ select date_trunc('hour', occurred_at at time zone 'UTC') at time zone 'UTC' as bucket_start,
+  source,
+  width_bucket(duration_ms, ` + latencyThresholdsSQL + `) as duration_bucket,
+  width_bucket(ttft_ms, ` + latencyThresholdsSQL + `) as ttft_bucket,
+  duration_ms, ttft_ms
+ from usage_events
+ where source = 'gateway' and occurred_at >= $1 and occurred_at < $2
+), hours as (
+ select distinct bucket_start, source from base
+), duration_counts as (
+ select bucket_start, source, duration_bucket as bucket, count(*)::bigint as n
+ from base where duration_ms is not null group by 1,2,3
+), ttft_counts as (
+ select bucket_start, source, ttft_bucket as bucket, count(*)::bigint as n
+ from base where ttft_ms is not null group by 1,2,3
+), ttft_sums as (
+ select bucket_start, source, coalesce(sum(ttft_ms),0)::bigint as total
+ from base where ttft_ms is not null group by 1,2
+), buckets as (
+ select generate_series(0,22) as bucket
+)
+insert into usage_rollup_latency_hourly(bucket_start, source, duration_hist, ttft_hist, ttft_sum_ms)
+select h.bucket_start, h.source,
+ array_agg(coalesce(d.n,0) order by b.bucket)::bigint[],
+ array_agg(coalesce(t.n,0) order by b.bucket)::bigint[],
+ coalesce(max(s.total),0)
+from hours h
+cross join buckets b
+left join duration_counts d on d.bucket_start=h.bucket_start and d.source=h.source and d.bucket=b.bucket
+left join ttft_counts t on t.bucket_start=h.bucket_start and t.source=h.source and t.bucket=b.bucket
+left join ttft_sums s on s.bucket_start=h.bucket_start and s.source=h.source
+group by 1,2
+on conflict (bucket_start, source) do update set
+ duration_hist = excluded.duration_hist,
+ ttft_hist = excluded.ttft_hist,
+ ttft_sum_ms = excluded.ttft_sum_ms,
+ updated_at = now()`
+	if _, err := tx.Exec(ctx, latencySQL, from, to); err != nil {
+		return 0, err
+	}
+	if err := tx.Commit(ctx); err != nil {
 		return 0, err
 	}
 	return tag.RowsAffected(), nil

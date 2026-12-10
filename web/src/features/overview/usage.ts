@@ -107,9 +107,16 @@ export const usageApi = {
       throw new ApiError(502, "invalid_response", "总览接口未返回请求数。");
     return result;
   },
-  series: (range: Window, interval: string, signal: AbortSignal, source?: string | null) => {
+  series: (
+    range: Window,
+    interval: string,
+    signal: AbortSignal,
+    source?: string | null,
+    includeRollup = false,
+  ) => {
     const params = rangeParams(range, source);
     params.set("interval", interval);
+    if (includeRollup) params.set("include_rollup", "1");
     return apiRequest<{ data: UsagePoint[] }>(`/usage/timeseries?${params}`, { signal }).then(
       requireRows,
     );
