@@ -131,6 +131,11 @@ func TestPublicTokenMetricsContractAndCors(t *testing.T) {
 	if strings.Contains(w.Body.String(), "request_id") || strings.Contains(w.Body.String(), "upstream") || strings.Contains(w.Body.String(), "credential") {
 		t.Fatal("public aggregate leaked request or identifier data")
 	}
+	plain := httptest.NewRecorder()
+	api.get(plain, httptest.NewRequest(http.MethodGet, publicTokenMetricsPath, nil))
+	if plain.Code != http.StatusOK || plain.Header().Get("Access-Control-Allow-Origin") != "" || !strings.Contains(plain.Header().Get("Vary"), "Origin") {
+		t.Fatalf("origin-less response must still vary on Origin: %d %v", plain.Code, plain.Header())
+	}
 
 	preflight := httptest.NewRecorder()
 	preflightReq := httptest.NewRequest(http.MethodOptions, publicTokenMetricsPath, nil)

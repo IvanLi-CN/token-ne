@@ -49,8 +49,7 @@ func (s *Store) PublicTokenUsage(ctx context.Context, now time.Time) (PublicToke
  select $1::timestamptz - (11 - n) * interval '5 minutes' as at
  from generate_series(0,11) as n
 )
-select samples.at,
- case when count(u.event_id)=count(u.total_tokens) then coalesce(sum(u.total_tokens),0)::text end
+select samples.at, coalesce(sum(u.total_tokens),0)::text
 from samples left join usage_events u
  on u.occurred_at > samples.at - interval '1 minute' and u.occurred_at <= samples.at
  and u.source='gateway'
@@ -71,7 +70,7 @@ group by samples.at order by samples.at`, now)
 	nextDay := time.Date(localNow.Year(), localNow.Month(), localNow.Day()+1, 0, 0, 0, 0, loc)
 	currentHour := time.Date(localNow.Year(), localNow.Month(), localNow.Day(), localNow.Hour(), 0, 0, 0, loc)
 	hourlyRows, err := s.Pool.Query(ctx, `select date_trunc('hour',occurred_at at time zone $1) at time zone $1 as bucket,
- case when count(*)=count(total_tokens) then coalesce(sum(total_tokens),0)::text end
+ coalesce(sum(total_tokens),0)::text
 from usage_events where occurred_at >= $2 and occurred_at <= $3 and source='gateway'
 group by bucket order by bucket`, PublicTokenMetricsTimezone, dayStart, now)
 	if err != nil {
@@ -87,31 +86,22 @@ group by bucket order by bucket`, PublicTokenMetricsTimezone, dayStart, now)
 	}
 	out.TodayTokens = make([]PublicTokenPoint, 0, 25)
 	var cumulative int64
-	cumulativeKnown := true
 	for hour := 0; hour <= 24; hour++ {
 		at := dayStart.Add(time.Duration(hour) * time.Hour)
 		var value *int64
 		if !at.After(currentHour) {
 			if hour > 0 {
-				previous, exists := hourlyByTime[at.Add(-time.Hour).Unix()]
-				if exists && previous == nil {
-					cumulativeKnown = false
-				} else if exists {
+				if previous, exists := hourlyByTime[at.Add(-time.Hour).Unix()]; exists {
 					cumulative += *previous
 				}
 			}
 			current := cumulative
 			if at.Equal(currentHour) {
-				currentBucket, exists := hourlyByTime[at.Unix()]
-				if exists && currentBucket == nil {
-					cumulativeKnown = false
-				} else if exists {
+				if currentBucket, exists := hourlyByTime[at.Unix()]; exists {
 					current += *currentBucket
 				}
 			}
-			if cumulativeKnown {
-				value = &current
-			}
+			value = &current
 		}
 		out.TodayTokens = append(out.TodayTokens, PublicTokenPoint{At: at.UTC(), Value: value})
 	}
@@ -133,10 +123,10 @@ group by bucket order by bucket`, PublicTokenMetricsTimezone, dayStart, now)
 			break
 		}
 	}
-	byDate := map[string]*int64{}
+	byDate := map[string]int64{}
 	if firstCovered.Before(now) {
 		dailyRows, queryErr := s.Pool.Query(ctx, `select to_char(date_trunc('day',occurred_at at time zone $1),'YYYY-MM-DD'),
- case when count(*)=count(total_tokens) then coalesce(sum(total_tokens),0)::text end
+ coalesce(sum(total_tokens),0)::text
 from usage_events where occurred_at >= $2 and occurred_at < $3 and source='gateway'
 group by 1 order by 1`, PublicTokenMetricsTimezone, firstCovered, nextDay)
 		if queryErr != nil {
@@ -144,24 +134,22 @@ group by 1 order by 1`, PublicTokenMetricsTimezone, firstCovered, nextDay)
 		}
 		daily, collectErr := pgx.CollectRows(dailyRows, func(row pgx.CollectableRow) (PublicTokenDay, error) {
 			var point PublicTokenDay
-			var raw *string
+			var raw string
 			if scanErr := row.Scan(&point.Date, &raw); scanErr != nil {
 				return PublicTokenDay{}, scanErr
 			}
-			if raw != nil {
-				value, parseErr := strconv.ParseInt(*raw, 10, 64)
-				if parseErr != nil {
-					return PublicTokenDay{}, parseErr
-				}
-				point.Value = &value
+			value, parseErr := strconv.ParseInt(raw, 10, 64)
+			if parseErr != nil {
+				return PublicTokenDay{}, parseErr
 			}
+			point.Value = &value
 			return point, nil
 		})
 		if collectErr != nil {
 			return PublicTokenUsage{}, collectErr
 		}
 		for i := range daily {
-			byDate[daily[i].Date] = daily[i].Value
+			byDate[daily[i].Date] = *daily[i].Value
 		}
 	}
 	out.TokenActivity = make([]PublicTokenDay, 0, 90)
@@ -170,16 +158,9 @@ group by 1 order by 1`, PublicTokenMetricsTimezone, firstCovered, nextDay)
 		point := PublicTokenDay{Date: day.Format("2006-01-02")}
 		dayEnd := time.Date(day.Year(), day.Month(), day.Day()+1, 0, 0, 0, 0, loc)
 		if !day.Before(firstCovered) && !dayEnd.After(now) {
-			value, hasEvents := byDate[point.Date]
-			if hasEvents {
-				point.Value = value
-			} else {
-				zero := int64(0)
-				point.Value = &zero
-			}
-			if point.Value != nil {
-				knownDays++
-			}
+			value := byDate[point.Date]
+			point.Value = &value
+			knownDays++
 		}
 		out.TokenActivity = append(out.TokenActivity, point)
 	}
@@ -211,12 +192,19 @@ order by i.id limit 4097`)
 	if err != nil {
 		return nil, err
 	}
-	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (LiveInstance, error) {
+	instances, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (LiveInstance, error) {
 		var instance LiveInstance
 		err := row.Scan(&instance.ID, &instance.Address, &instance.State, &instance.Weight, &instance.Revision, &instance.HeartbeatAt,
 			&instance.LiveSupported, &instance.SpoolAttached, &instance.SpoolUnacked, &instance.SpoolBytes, &instance.OldestUnackedAt)
 		return instance, err
 	})
+	if err != nil {
+		return nil, err
+	}
+	if len(instances) > 4096 {
+		return nil, fmt.Errorf("public metrics instance cap exceeded")
+	}
+	return instances, nil
 }
 
 func collectPublicTokenPoints(rows pgx.Rows) ([]PublicTokenPoint, error) {

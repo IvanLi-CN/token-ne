@@ -32,10 +32,11 @@ Chat、Responses 和 Embeddings 只解释 `model`、`stream`、`stream_options`�
 
 ## 公开项目指标
 
-- `GET /api/public/metrics/v1/token-ne` 是唯一匿名指标端点,返回固定字段 allowlist,不返回请求级事实、错误、Key/账户/upstream 标识或凭据;成功结果由 CDN 按 `max-age=15, s-maxage=30` 短缓存。浏览器 CORS 仅允许 `https://ivanli.cc` 对该只读端点发起 GET,预检只允许 `GET` 和 `Accept`、`Content-Type`、`X-Request-Id`;其他管理 API 仍保持同源与认证策略。
-- `tokensPerMinute` 是 `usage_events` 中网关事件 `total_tokens` 在每个采样时间前 60 秒内的合计,按请求结束时刻 `occurred_at` 落桶,每 5 分钟采样一次。终态事件每条只计一次,不按上游 attempts 重复计数;未知 token 总量的当前采样点返回 `503`,绝不伪装成零。`parallelCalls` 查询当前运行及排水 core 的有界实时快照,计数为已观察到在下游请求记录加 core 报告的 overflow(被截断的在途记录),不按终态行或上游重试推算;任何服务中 core 缺少 30 秒内心跳或未声明实时快照能力、快照过期或 peer 调用失败时,整个端点返回无缓存 `503`。
-- `todayTokens` 和 90 天活动按固定无夏令时的 `Etc/GMT-8` 业务日历统计;今日序列从本地午夜至次日午夜共 25 点,每点为从午夜累计到该小时的合计,未来点为 `null`。今日与日活动只使用网关 `source='gateway'` 事件;导入历史不混入网关状态指标。若当前累计遇到 token 总量未知的网关小时,端点返回无缓存 `503`。
-- 日活动只对配置 usage retention 内完整结束的日历日声明覆盖(默认留存 30 天);超出留存、当前未结束或当天存在 token 总量未知的日期为 `null`。留存范围内确认无网关 usage 的完整日期为 `0`;状态按已知完整日期数量返回 `available`、`partial` 或 `unavailable`。
+- `GET /api/public/metrics/v1/token-ne` 是唯一匿名指标端点,返回固定字段 allowlist,不返回请求级事实、错误、Key/账户/upstream 标识或凭据;成功结果由 CDN 按 `max-age=15, s-maxage=30` 短缓存,所有响应都带 `Vary: Origin`。浏览器 CORS 仅允许 `https://ivanli.cc` 对该只读端点发起 GET,预检只允许 `GET` 和 `Accept`、`Content-Type`、`X-Request-Id`;其他管理 API 仍保持同源与认证策略。
+- `tokensPerMinute` 是 `usage_events` 中网关事件 `total_tokens` 在每个采样时间前 60 秒内的合计,按请求结束时刻 `occurred_at` 落桶,每 5 分钟采样一次,共 12 点且每点都有数值。终态事件每条只计一次,不按上游 attempts 重复计数;与用量总览一致,未记录 `total_tokens` 的事件不计入合计而不是按未知失败。
+- `parallelCalls` 查询当前运行及排水 core 的有界实时快照,计数为已观察到在下游请求记录加 core 报告的 overflow(被截断的在途记录),不按终态行或上游重试推算。它是即时仪表而非采样序列:趋势的前 11 点为 `null`,仅最后一点携带当前值;任何服务中 core 缺少 30 秒内心跳或未声明实时快照能力、快照过期或 peer 调用失败时,整个端点返回无缓存 `503`。
+- `todayTokens` 和 90 天活动按固定无夏令时的 `Etc/GMT-8` 日历统计,该公开日历独立于可配置的业务时区;今日序列从本地午夜至次日午夜共 25 点,每点为从午夜累计到该小时的合计,未来点为 `null`。今日与日活动只使用网关 `source='gateway'` 事件,导入历史不混入网关状态指标;未记录 `total_tokens` 的事件不计入合计。
+- 日活动只对配置 usage retention 内完整结束的日历日声明覆盖(默认留存 30 天);超出留存或当前未结束的日期为 `null`。留存范围内无计入 token 的完整日期为 `0`;状态按已知完整日期数量返回 `available`、`partial` 或 `unavailable`。
 
 ## 管理 API
 

@@ -103,10 +103,13 @@ func (a publicTokenMetricsAPI) options(w http.ResponseWriter, r *http.Request) {
 
 func (a publicTokenMetricsAPI) cors(w http.ResponseWriter, r *http.Request) bool {
 	origin := r.Header.Get("Origin")
+	// The success response is publicly cacheable, so every variant must declare
+	// Origin even when this request did not send one; otherwise a shared cache
+	// could replay an Origin-less body to the blog origin.
+	w.Header().Add("Vary", "Origin")
 	if origin == "" {
 		return true
 	}
-	w.Header().Add("Vary", "Origin")
 	if origin != "https://ivanli.cc" {
 		return false
 	}
