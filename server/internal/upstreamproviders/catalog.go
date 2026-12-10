@@ -8,7 +8,7 @@ import (
 
 // CatalogVersion increments whenever any preset changes. The management API
 // exposes it with the data; the audit records it at save time.
-const CatalogVersion = 1
+const CatalogVersion = 2
 
 type Preset struct {
 	ID                   string               `json:"id"`
@@ -133,6 +133,10 @@ func Catalog() []Preset {
 			Compatibility: &store.Compatibility{
 				SessionHeader: &store.SessionHeader{Name: "x-opencode-session", Source: "affinity", Hash: true},
 			},
+		},
+		{
+			ID: "commandcode", Label: "Command Code", BaseURL: "https://api.commandcode.ai/provider",
+			AuthStyle: "bearer", DocsURL: "https://commandcode.ai/docs/provider",
 		},
 		{
 			ID: "zhipu", Label: "智谱 GLM", BaseURL: "https://open.bigmodel.cn/api/paas/v4",

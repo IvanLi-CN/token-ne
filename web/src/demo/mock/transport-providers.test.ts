@@ -15,8 +15,11 @@ describe("demo provider catalog", () => {
     restore();
 
     expect(response.status).toBe(200);
-    expect(payload.version).toBe(1);
+    expect(payload.version).toBe(2);
     expect(payload.data.map((preset: { id: string }) => preset.id)).toContain("openrouter");
+    expect(
+      payload.data.find((preset: { id: string }) => preset.id === "commandcode")?.base_url,
+    ).toBe("https://api.commandcode.ai/provider");
     for (const preset of payload.data as Array<{ id: string; base_url: string }>) {
       expect(preset.base_url, preset.id).not.toMatch(/\/v1\/?$/);
     }
