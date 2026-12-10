@@ -217,7 +217,7 @@ func newRouter(cfg config.Config, repo store.Repository, a *API, registry *metri
 		w.Header().Set("X-Request-Id", id)
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		r = r.WithContext(context.WithValue(context.WithValue(r.Context(), requestKey, id), apiContextKey{}, a))
-		if strings.HasPrefix(r.URL.Path, "/api/") {
+		if strings.HasPrefix(r.URL.Path, "/api/") && !(r.URL.Path == publicTokenMetricsPath && !isWrite(r.Method)) {
 			w.Header().Set("Cache-Control", "no-store")
 			if isWrite(r.Method) && !systemAPIKeyPath(r) && !auth.ValidateOrigin(r, cfg.PublicOrigin) {
 				fail(w, r, 403, "forbidden", "same-origin request required", nil)

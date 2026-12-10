@@ -30,6 +30,14 @@ Chat、Responses 和 Embeddings 只解释 `model`、`stream`、`stream_options`�
 - 普通响应，包括 `401`、`403`、`429` 等错误，同样带 `Access-Control-Allow-Origin: *`；`Access-Control-Expose-Headers` 暴露 `x-request-id`、`Retry-After` 和 `x-token-ne-*` 诊断头。
 - 不校验 `Origin` 白名单：下游 Key 是唯一凭证，允许任意网页携带自己的 Key 调用；管理 API `/api/*` 与内部 `/internal/*` 不开放跨域，管理员会话和同源写校验保持不变。
 
+## 公开项目指标
+
+- `GET /api/public/metrics/v1/token-ne` 是唯一匿名指标端点,返回固定字段 allowlist,不返回请求级事实、错误、Key/账户/upstream 标识或凭据;成功结果由 CDN 按 `max-age=15, s-maxage=30` 短缓存,所有响应都带 `Vary: Origin`。浏览器 CORS 仅允许 `https://ivanli.cc` 对该只读端点发起 GET,预检只允许 `GET` 和 `Accept`、`Content-Type`、`X-Request-Id`;其他管理 API 仍保持同源与认证策略。
+- `tokensPerMinute` 是 `usage_events` 中网关事件 `total_tokens` 在每个采样时间前 60 秒内的合计,按请求结束时刻 `occurred_at` 落桶,每 5 分钟采样一次,共 12 点且每点都有数值。终态事件每条只计一次,不按上游 attempts 重复计数;与用量总览一致,未记录 `total_tokens` 的事件不计入合计而不是按未知失败。
+- `parallelCalls` 查询当前运行及排水 core 的有界实时快照,计数为已观察到在下游请求记录加 core 报告的 overflow(被截断的在途记录),不按终态行或上游重试推算。它是即时仪表而非采样序列:趋势的前 11 点为 `null`,仅最后一点携带当前值;任何服务中 core 缺少 30 秒内心跳或未声明实时快照能力、快照过期或 peer 调用失败时,整个端点返回无缓存 `503`。
+- `todayTokens` 和 90 天活动按固定无夏令时的 `Etc/GMT-8` 日历统计,该公开日历独立于可配置的业务时区;今日序列从本地午夜至次日午夜共 25 点,每点为从午夜累计到该小时的合计,未来点为 `null`。今日与日活动只使用网关 `source='gateway'` 事件,导入历史不混入网关状态指标;未记录 `total_tokens` 的事件不计入合计。
+- 日活动只对配置 usage retention 内完整结束的日历日声明覆盖(默认留存 30 天);超出留存或当前未结束的日期为 `null`。留存范围内无计入 token 的完整日期为 `0`;状态按已知完整日期数量返回 `available`、`partial` 或 `unavailable`。
+
 ## 管理 API
 
 管理 API 默认使用会话 Cookie，Cookie 写请求校验 `Origin` 与 `Sec-Fetch-Site`。系统模块提供 scoped `System API Key`：脚本或自动化以 Bearer 直接调用指定的管理端点，Bearer 请求跳过同源校验；系统 API Key 管理端点仍只接受管理员会话 Cookie。路径和操作：
