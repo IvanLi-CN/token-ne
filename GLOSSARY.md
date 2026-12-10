@@ -241,11 +241,11 @@ _Avoid_: Global model, model preset, upstream model
 _Avoid_: Upstream model name, catalog entry, route
 
 **Upstream model binding**:
-一条上下游模型之间的转换关系：把系统模型转换为该上游实际认得的模型 ID，含启用开关。它解决上游命名不统一的问题，是候选与发往上游名称的唯一依据；同一上游内，一条上游模型与一条系统模型各自至多出现一次。
+一条上下游模型之间的转换关系：把系统模型转换为该上游实际认得的模型 ID，含启用开关。它解决上游命名不统一的问题，是候选与发往上游名称的唯一依据；同一上游内，一条系统模型至多出现一次，一条上游模型可以服务多条系统模型绑定。
 _Avoid_: Capability, capability relation, model mapping
 
 **Binding conflict**:
-同一上游内两条绑定复用同一个系统模型或同一个上游模型 ID 的状态；它违反绑定的唯一性，不能保存，只能改绑或删除其中一条。
+同一上游内两条绑定复用同一个系统模型的状态；它违反绑定的唯一性，不能保存，只能改绑或删除其中一条。
 _Avoid_: Duplicate row, duplicate model
 
 **Upstream model catalog**:
@@ -253,7 +253,7 @@ _Avoid_: Duplicate row, duplicate model
 _Avoid_: Upstream model binding, model route, public model list
 
 **Catalog binding**:
-某个目录项与其上游模型绑定之间的显式关联；决定目录项的 `bound_model_id`，与绑定的上游模型 ID 互相独立。
+某个目录项与其上游模型绑定之间的显式关联；一个目录项可以关联多条绑定，目录项的绑定集合与各绑定的上游模型 ID 互相独立。
 _Avoid_: Upstream model name override, capability flag
 
 **Catalog sync mark**:
