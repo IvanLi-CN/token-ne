@@ -13,7 +13,7 @@ func TestRollupUsageKeepsReasoningEffortAndExcludesImportedRowsIntegration(t *te
 	suffix := uuid.NewString()[:8]
 	instance, version := registerUsageSource(t, ctx, s, suffix)
 
-	hour := time.Now().UTC().Truncate(time.Hour).Add(-time.Duration(100+uuid.New().ID()%10000) * time.Hour)
+	hour := time.Now().UTC().Truncate(time.Hour).Add(-time.Duration(744+uuid.New().ID()%10000) * time.Hour)
 	if _, err := s.Pool.Exec(ctx, `delete from usage_rollup_hourly where bucket_start = $1`, hour); err != nil {
 		t.Fatal(err)
 	}
@@ -91,5 +91,25 @@ where bucket_start = $1 and requested_model = $2`, hour, model).Scan(&highReques
 	groups, err = s.UsageRollupBreakdown(ctx, UsageRange{From: hour, To: hour.Add(time.Hour), Source: &imported}, "reasoning_effort", 10)
 	if err != nil || len(groups) != 0 {
 		t.Fatalf("imported-filtered rollup groups=%d err=%v", len(groups), err)
+	}
+
+	overview, err := s.UsageOverviewRollup(ctx, UsageRange{From: hour, To: hour.Add(time.Hour)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if overview.Requests != 9 || overview.CostKnownRequests != 5 || overview.LatencySamples != 0 || overview.P95Latency != nil {
+		t.Fatalf("rollup overview = %+v", overview)
+	}
+	models, err := s.UsageBreakdownRollup(ctx, UsageRange{From: hour, To: hour.Add(time.Hour)}, "model")
+	if err != nil || len(models) != 1 || models[0].Key != model || models[0].Requests != 9 {
+		t.Fatalf("rollup model breakdown = %+v err=%v", models, err)
+	}
+	gatewayOverview, err := s.UsageOverviewRollup(ctx, UsageRange{From: hour, To: hour.Add(time.Hour), Source: &gateway})
+	if err != nil || gatewayOverview.Requests != 4 {
+		t.Fatalf("gateway rollup overview = %+v err=%v", gatewayOverview, err)
+	}
+	importedOverview, err := s.UsageOverviewRollup(ctx, UsageRange{From: hour, To: hour.Add(time.Hour), Source: &imported})
+	if err != nil || importedOverview.Requests != 5 {
+		t.Fatalf("imported rollup overview = %+v err=%v", importedOverview, err)
 	}
 }

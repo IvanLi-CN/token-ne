@@ -308,6 +308,30 @@ const usageTotals = `coalesce(sum(request_count),0),
  coalesce(sum(cached_image_input_tokens),0),
  coalesce(sum(image_output_tokens),0)`
 
+// usageTotalsPaired is the same column list over the union of raw events and
+// hourly rollups. The union already exposes paired cache counters as columns,
+// because a rollup row has no per-request rows to re-filter.
+const usageTotalsPaired = `coalesce(sum(request_count),0),
+ coalesce(sum(total_tokens),0)::text,
+ sum(cost_usd)::float8,
+ coalesce(sum(request_count) filter (where cost_usd is not null),0),
+ coalesce(sum(success_count),0),
+ coalesce(sum(failure_count),0),
+ coalesce(sum(input_tokens),0),
+ coalesce(sum(text_input_tokens),0),
+ coalesce(sum(cached_input_tokens_paired),0),
+ coalesce(sum(input_tokens_paired),0),
+ coalesce(sum(cached_input_tokens),0),
+ coalesce(sum(cache_write_tokens),0),
+ coalesce(sum(audio_input_tokens),0),
+ coalesce(sum(output_tokens),0),
+ coalesce(sum(text_output_tokens),0),
+ coalesce(sum(reasoning_tokens),0),
+ coalesce(sum(audio_output_tokens),0),
+ coalesce(sum(image_input_tokens),0),
+ coalesce(sum(cached_image_input_tokens),0),
+ coalesce(sum(image_output_tokens),0)`
+
 // fields lists the scan targets matching usageTotals column by column.
 func (t *UsageTotals) fields() []any {
 	return []any{&t.Requests, &t.TotalTokens, &t.CostUSD, &t.CostKnownRequests, &t.SuccessRequests,
@@ -334,6 +358,68 @@ func (g *UsageGroup) normalize() {
 	}
 	v := *g.CostUSD * 1e6 / float64(tokens)
 	g.CostPerMillionTokens = &v
+}
+
+// usageFactsSQL unions raw events with hourly rollups. Gateway rows older than
+// the retention cutoff come from the rollup; imported rows stay raw because
+// they are permanent. Recent gateway rows stay raw to avoid double counting.
+func (s *Store) usageFactsSQL(r UsageRange) (string, []any) {
+	days := s.UsageRetentionDays
+	if days <= 0 {
+		days = 30
+	}
+	cutoff := time.Now().UTC().AddDate(0, 0, -days)
+	args := []any{r.From, r.To, cutoff, r.Source}
+	return `(
+select occurred_at, source, requested_model, resolved_model, upstream_id, downstream_key_id, reasoning_effort,
+ request_count, success_count, failure_count, total_tokens, cost_usd,
+ input_tokens, text_input_tokens,
+ case when input_tokens is not null then cached_input_tokens end as cached_input_tokens_paired,
+ case when cached_input_tokens is not null then input_tokens end as input_tokens_paired,
+ cached_input_tokens, cache_write_tokens, audio_input_tokens,
+ output_tokens, text_output_tokens, reasoning_tokens, audio_output_tokens,
+ image_input_tokens, cached_image_input_tokens, image_output_tokens,
+ duration_ms, ttft_ms, attempt_count
+from usage_events
+where occurred_at >= $1 and occurred_at < $2
+ and (occurred_at >= $3 or source <> 'gateway')
+ and ($4::text is null or source = $4)
+union all
+select bucket_start, source, requested_model, resolved_model, upstream_id, downstream_key_id, reasoning_effort,
+ requests, success_requests, failure_requests, total_tokens, cost_usd,
+ input_tokens, text_input_tokens,
+ cached_input_tokens_paired, input_tokens_paired,
+ cached_input_tokens, cache_write_tokens, audio_input_tokens,
+ output_tokens, text_output_tokens, reasoning_tokens, audio_output_tokens,
+ image_input_tokens, cached_image_input_tokens, image_output_tokens,
+ null::int, null::int, null::int
+from usage_rollup_hourly
+where bucket_start >= $1 and bucket_start < $2 and bucket_start < $3
+ and source = 'gateway'
+ and ($4::text is null or $4 = 'gateway')
+) facts`, args
+}
+
+// UsageOverviewRollup reads the same window as UsageOverview but fills old
+// gateway hours from usage_rollup_hourly. Latency percentiles are unavailable
+// in the rollup, so they stay null instead of silently describing only recent
+// rows.
+func (s *Store) UsageOverviewRollup(ctx context.Context, r UsageRange) (UsageOverview, error) {
+	var v UsageOverview
+	facts, args := s.usageFactsSQL(r)
+	err := s.Pool.QueryRow(ctx, `select `+usageTotalsPaired+`,
+ null::int, null::int, null::int, 0::bigint, null::int, 0::bigint, null::float8,
+ avg(attempt_count) filter (where source='gateway')::float8
+ from `+facts, args...).Scan(
+		append(v.fields(), &v.P95Latency, &v.P95TTFT, &v.P50Latency, &v.LatencySamples, &v.P50TTFT, &v.TTFTSamples,
+			&v.AvgTTFT, &v.AvgAttempts)...)
+	if err == nil {
+		v.normalize()
+		if v.Requests > 0 {
+			v.SuccessRate = float64(v.SuccessRequests) / float64(v.Requests)
+		}
+	}
+	return v, err
 }
 
 func (s *Store) UsageOverview(ctx context.Context, r UsageRange) (UsageOverview, error) {
@@ -497,6 +583,8 @@ func (s *Store) UsageBreakdown(ctx context.Context, r UsageRange, group string) 
 		column = "upstream_id::text"
 	case "downstream_key":
 		column = "downstream_key_id::text"
+	case "reasoning_effort":
+		column = "reasoning_effort"
 	case "source":
 		column = "source"
 	default:
@@ -505,6 +593,41 @@ func (s *Store) UsageBreakdown(ctx context.Context, r UsageRange, group string) 
 	where, args := r.window(1)
 	rows, err := s.Pool.Query(ctx, `select coalesce(`+column+`,'unknown') as key,`+usageTotals+
 		` from usage_events where `+where+` group by 1 order by sum(request_count) desc,key`, args...)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (UsageGroup, error) {
+		var g UsageGroup
+		err := row.Scan(append([]any{&g.Key}, g.fields()...)...)
+		if err == nil {
+			g.normalize()
+		}
+		return g, err
+	})
+}
+
+// UsageBreakdownRollup groups the union of raw events and hourly rollups. It is
+// the long-range counterpart of UsageBreakdown: old gateway hours come from the
+// rollup, imported rows stay raw.
+func (s *Store) UsageBreakdownRollup(ctx context.Context, r UsageRange, group string) ([]UsageGroup, error) {
+	var column string
+	switch group {
+	case "model":
+		column = "coalesce(resolved_model, requested_model)"
+	case "upstream":
+		column = "upstream_id::text"
+	case "downstream_key":
+		column = "downstream_key_id::text"
+	case "reasoning_effort":
+		column = "reasoning_effort"
+	case "source":
+		column = "source"
+	default:
+		return nil, errors.New("unsupported breakdown group")
+	}
+	facts, args := s.usageFactsSQL(r)
+	rows, err := s.Pool.Query(ctx, `select coalesce(`+column+`,'unknown') as key,`+usageTotalsPaired+
+		` from `+facts+` group by 1 order by sum(request_count) desc,key`, args...)
 	if err != nil {
 		return nil, err
 	}

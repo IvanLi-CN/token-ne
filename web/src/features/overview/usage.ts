@@ -92,8 +92,15 @@ function rangeParams(range: Window, source?: string | null) {
 }
 
 export const usageApi = {
-  overview: async (range: Window, signal: AbortSignal, source?: string | null) => {
-    const result = await apiRequest<Overview>(`/overview?${rangeParams(range, source)}`, {
+  overview: async (
+    range: Window,
+    signal: AbortSignal,
+    source?: string | null,
+    includeRollup = false,
+  ) => {
+    const params = rangeParams(range, source);
+    if (includeRollup) params.set("include_rollup", "1");
+    const result = await apiRequest<Overview>(`/overview?${params}`, {
       signal,
     });
     if (typeof result?.requests !== "number")
@@ -112,9 +119,11 @@ export const usageApi = {
     group_by: "model" | "upstream",
     signal: AbortSignal,
     source?: string | null,
+    includeRollup = false,
   ) => {
     const params = rangeParams(range, source);
     params.set("group_by", group_by);
+    if (includeRollup) params.set("include_rollup", "1");
     return apiRequest<{ data: UsageGroup[] }>(`/usage/breakdown?${params}`, { signal }).then(
       requireRows,
     );

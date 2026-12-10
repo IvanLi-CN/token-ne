@@ -33,6 +33,8 @@ type usageRepository interface {
 }
 
 type usageRollupRepository interface {
+	UsageOverviewRollup(context.Context, store.UsageRange) (store.UsageOverview, error)
+	UsageBreakdownRollup(context.Context, store.UsageRange, string) ([]store.UsageGroup, error)
 	UsageRollupBreakdown(context.Context, store.UsageRange, string, int) ([]store.UsageGroup, error)
 }
 
@@ -211,12 +213,28 @@ func usageBadQuery(w http.ResponseWriter, r *http.Request, reason string) {
 	fail(w, r, 400, "malformed_request", reason, nil)
 }
 
+func includeRollup(r *http.Request) bool {
+	v := r.URL.Query().Get("include_rollup")
+	return v == "1" || v == "true"
+}
+
 func (a usageAPI) overview(w http.ResponseWriter, r *http.Request) {
 	v, ok := parseUsageRange(w, r)
 	if !ok {
 		return
 	}
-	out, err := a.repo.UsageOverview(r.Context(), v)
+	var out store.UsageOverview
+	var err error
+	if includeRollup(r) {
+		repo, ok := a.repo.(usageRollupRepository)
+		if !ok {
+			fail(w, r, 503, "storage_unavailable", "usage rollups are unavailable", nil)
+			return
+		}
+		out, err = repo.UsageOverviewRollup(r.Context(), v)
+	} else {
+		out, err = a.repo.UsageOverview(r.Context(), v)
+	}
 	usageJSON(w, r, out, err)
 }
 
@@ -264,12 +282,23 @@ func (a usageAPI) breakdown(w http.ResponseWriter, r *http.Request) {
 	}
 	group := r.URL.Query().Get("group_by")
 	switch group {
-	case "model", "upstream", "downstream_key", "source":
+	case "model", "upstream", "downstream_key", "source", "reasoning_effort":
 	default:
-		usageBadQuery(w, r, "group_by must be model, upstream, downstream_key or source")
+		usageBadQuery(w, r, "group_by must be model, upstream, downstream_key, source or reasoning_effort")
 		return
 	}
-	out, err := a.repo.UsageBreakdown(r.Context(), v, group)
+	var out []store.UsageGroup
+	var err error
+	if includeRollup(r) {
+		repo, ok := a.repo.(usageRollupRepository)
+		if !ok {
+			fail(w, r, 503, "storage_unavailable", "usage rollups are unavailable", nil)
+			return
+		}
+		out, err = repo.UsageBreakdownRollup(r.Context(), v, group)
+	} else {
+		out, err = a.repo.UsageBreakdown(r.Context(), v, group)
+	}
 	usageJSON(w, r, usageData[store.UsageGroup]{emptySlice(out)}, err)
 }
 
