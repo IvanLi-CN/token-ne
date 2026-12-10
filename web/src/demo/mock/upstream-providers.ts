@@ -110,7 +110,7 @@ export const demoProviderCatalog: ProviderPreset[] = [
       ],
     },
     required_capabilities: ["upstream_rewrite_ops"],
-    docs_url: "https://platform.minimaxi.com/document",
+    docs_url: "https://platform.minimaxi.com/document/guides/chat-completion",
   },
   {
     id: "groq",

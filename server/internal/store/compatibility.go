@@ -91,6 +91,7 @@ var forbiddenHeaders = map[string]bool{
 	"x-api-key":         true,
 	"api-key":           true,
 	"x-goog-api-key":    true,
+	"x-request-id":      true,
 	"origin":            true,
 	"referer":           true,
 }
@@ -448,7 +449,10 @@ func isNullJSON(raw json.RawMessage) bool {
 }
 
 func validEndpointPath(path string) bool {
-	if path == "" || path == "/v1/images/variations" || len(path) > 256 || !strings.HasPrefix(path, "/") {
+	if path == "" || len(path) > 256 || !strings.HasPrefix(path, "/") {
+		return false
+	}
+	if strings.Contains(path, "//") || strings.Contains(path, "\\") || strings.Contains(strings.ToLower(path), "%2e") || strings.TrimRight(path, "/") == "/v1/images/variations" {
 		return false
 	}
 	return !strings.Contains(path, "://") && !strings.ContainsAny(path, "?#") && !strings.Contains(path, "..")
@@ -575,10 +579,26 @@ func compatibilitySections(raw json.RawMessage) map[string]json.RawMessage {
 	out := make(map[string]json.RawMessage, len(object))
 	for key, value := range object {
 		if !isNullJSON(value) && !bytes.Equal(bytes.TrimSpace(value), []byte("{}")) && !bytes.Equal(bytes.TrimSpace(value), []byte("[]")) {
-			out[key] = bytes.TrimSpace(value)
+			out[key] = canonicalCompatibilitySection(value)
 		}
 	}
 	return out
+}
+
+// canonicalCompatibilitySection normalizes jsonb's spaced, key-sorted text
+// and the request body's compact form before the audit compares them.
+func canonicalCompatibilitySection(raw json.RawMessage) json.RawMessage {
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.UseNumber()
+	var value any
+	if decoder.Decode(&value) != nil {
+		return bytes.TrimSpace(raw)
+	}
+	encoded, err := json.Marshal(value)
+	if err != nil {
+		return bytes.TrimSpace(raw)
+	}
+	return encoded
 }
 
 var compatibilityKeyOrder = []string{

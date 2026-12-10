@@ -48,15 +48,12 @@ export function Field({
   return (
     <div className="field">
       <label htmlFor={id}>{label}</label>
-      <div className="field-control">
-        {action ? (
-          <div className="flex items-center gap-3">
-            {cloneElement(children, { id, "aria-describedby": hint ? `${id}-hint` : undefined })}
-            {action}
-          </div>
-        ) : (
-          cloneElement(children, { id, "aria-describedby": hint ? `${id}-hint` : undefined })
-        )}
+      <div
+        className="field-control"
+        style={action ? { display: "flex", alignItems: "center", gap: "0.75rem" } : undefined}
+      >
+        {cloneElement(children, { id, "aria-describedby": hint ? `${id}-hint` : undefined })}
+        {action}
       </div>
       {hint && (
         <small id={`${id}-hint`} className="muted">

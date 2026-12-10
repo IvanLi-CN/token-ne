@@ -39,7 +39,7 @@ const MAX_PATH_BYTES: usize = 256;
 
 /// Headers the gateway owns or that would leak credentials if a preset set
 /// them. Names are lowercase; lookups lowercase the candidate.
-const FORBIDDEN_HEADERS: [&str; 18] = [
+const FORBIDDEN_HEADERS: [&str; 19] = [
     "authorization",
     "cookie",
     "host",
@@ -56,6 +56,7 @@ const FORBIDDEN_HEADERS: [&str; 18] = [
     "x-api-key",
     "api-key",
     "x-goog-api-key",
+    "x-request-id",
     "origin",
     "referer",
 ];
@@ -71,10 +72,14 @@ pub(crate) enum CompatError {
 /// An endpoint path override must stay a path: no scheme, host, traversal,
 /// query or fragment. The host always comes from the validated base URL.
 pub(crate) fn valid_endpoint_path(path: &str) -> bool {
+    let lower = path.to_ascii_lowercase();
     !path.is_empty()
-        && path != "/v1/images/variations"
         && path.len() <= MAX_PATH_BYTES
         && path.starts_with('/')
+        && !path.contains("//")
+        && !path.contains('\\')
+        && !lower.contains("%2e")
+        && path.trim_end_matches('/') != "/v1/images/variations"
         && !path.contains("://")
         && !path.contains(['?', '#'])
         && !path.contains("..")
@@ -759,7 +764,11 @@ pub(crate) fn validate_compatibility(compatibility: &Compatibility) -> Result<()
         if !is_http_token(&header.name) || forbidden_session_header(&header.name) {
             return Err("session_header.name".into());
         }
-        if compatibility.request_headers.contains_key(&header.name) {
+        if compatibility
+            .request_headers
+            .keys()
+            .any(|name| name.eq_ignore_ascii_case(&header.name))
+        {
             return Err("session_header.name".into());
         }
     }
@@ -1200,11 +1209,43 @@ mod tests {
                 ..Default::default()
             },
             Compatibility {
+                endpoint_paths: BTreeMap::from([(
+                    "images_generations".into(),
+                    "/v1/images/variations/".into(),
+                )]),
+                ..Default::default()
+            },
+            Compatibility {
+                endpoint_paths: BTreeMap::from([(
+                    "chat_completions".into(),
+                    "/v1/%2e%2e/variations".into(),
+                )]),
+                ..Default::default()
+            },
+            Compatibility {
+                endpoint_paths: BTreeMap::from([(
+                    "chat_completions".into(),
+                    "//collector.example/x".into(),
+                )]),
+                ..Default::default()
+            },
+            Compatibility {
+                endpoint_paths: BTreeMap::from([(
+                    "chat_completions".into(),
+                    "/\\collector.example/x".into(),
+                )]),
+                ..Default::default()
+            },
+            Compatibility {
                 request_headers: BTreeMap::from([("Bad Header".into(), "x".into())]),
                 ..Default::default()
             },
             Compatibility {
                 request_headers: BTreeMap::from([("Authorization".into(), "Bearer x".into())]),
+                ..Default::default()
+            },
+            Compatibility {
+                request_headers: BTreeMap::from([("X-Request-Id".into(), "x".into())]),
                 ..Default::default()
             },
             Compatibility {
@@ -1266,6 +1307,15 @@ mod tests {
             },
             Compatibility {
                 request_headers: BTreeMap::from([("x-session".into(), "1".into())]),
+                session_header: Some(SessionHeader {
+                    name: "x-session".into(),
+                    source: SessionHeaderSource::Affinity,
+                    hash: false,
+                }),
+                ..Default::default()
+            },
+            Compatibility {
+                request_headers: BTreeMap::from([("X-Session".into(), "1".into())]),
                 session_header: Some(SessionHeader {
                     name: "x-session".into(),
                     source: SessionHeaderSource::Affinity,

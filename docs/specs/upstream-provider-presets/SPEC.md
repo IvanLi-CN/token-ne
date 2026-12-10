@@ -125,7 +125,7 @@
 - 预设 MAY 提供 `endpoint_paths`，按端点种类覆盖默认路径：`chat_completions`、`responses`、`embeddings`、`images_generations`、`images_edits`。
 - core MUST 在确定上游端点后优先使用覆盖路径，再追加到规范化后的 **Upstream base URL**；未提供覆盖时保持现有 `/v1/...` 行为。
 - `wire_protocol` 与 `endpoint_paths` 同时存在时，`wire_protocol` 决定目标线协议，`endpoint_paths` 决定该协议的发送路径。
-- 覆盖路径 MUST 以 `/` 开头，MUST NOT 包含 scheme、host、`..`、查询字符串或 fragment；API MUST 拒绝其他形式。
+- 覆盖路径 MUST 以 `/` 开头，MUST NOT 包含 scheme、host、`//`、反斜杠、大小写不敏感的 `%2e`、`..`、查询字符串或 fragment；API MUST 拒绝其他形式，并拒绝去掉末尾 `/` 后等于 `/v1/images/variations` 的路径。
 - 路径覆盖 MUST NOT 改变 SSRF、TLS、重定向和出站代理校验；host 仍只来自 `base_url`。
 - Inputs: 预设端点路径、下游端点、规范化 Base URL；Outputs: 最终上游 URL 或校验错误。
 - Acceptance: 智谱 chat 请求发送到 `https://open.bigmodel.cn/api/paas/v4/chat/completions`；Perplexity 发送到 `https://api.perplexity.ai/chat/completions`。
@@ -135,6 +135,7 @@
 - 预设 MAY 声明 `session_header`：`name`、`source`（`affinity` 或 `uuid`）、`hash`（布尔，必填）。缺失或显式 `null` MUST 返回 `422 validation_failed`。
 - `source=affinity` 时，core MUST 复用现有会话亲和键的归一化值（`prompt_cache_key`，最后回退 `x-session-id`）；键缺失时 MUST 回退到请求级 UUID。
 - `hash=true` 且存在亲和键时，core MUST 计算 `sha256("token-ne/opencode-session/v1" + downstream_key_id + affinity_key)` 并取前 32 个十六进制字符；MUST NOT 把原始亲和键发送给上游。`source=uuid` 或亲和键缺失时发送请求级 UUID 原文，不应用哈希。
+- 亲和键存在但派生值不是合法 header 值（非 visible ASCII、CR/LF、DEL 或控制字符）时，core MUST 回退到请求级 UUID，不得让请求因 header 构造失败。
 - `source=uuid` 或亲和键缺失时，core MUST 为本次下游请求生成一个 UUID，并在该请求的所有上游尝试中复用；不同请求之间不保证相同。
 - 会话头 MUST 在 `request_headers` 之后、认证头之前写入；`request_headers` 与 `session_header.name` 冲突时 API MUST 拒绝保存。
 - 下游客户端 MUST NOT 被要求发送任何 session header；token-ne 的既有 `x-session-id` 回退只作为可用的亲和来源，不是上游会话头的下游前提。
@@ -145,7 +146,7 @@
 
 - 预设目录读取 MUST 使用管理员会话或现有管理权限；不得新增公开匿名端点。
 - `request_headers`、`body_defaults`、`rewrite_ops`、`endpoint_paths` 与 `session_header` MUST 在控制面保存时完整校验，错误 MUST 返回 `422 validation_failed` 并在 `details[].path` 指出字段。非可空字段的显式 `null` MUST 被拒绝。
-- header 名 MUST 符合 HTTP token 规则；值 MUST 拒绝 CR/LF、DEL 与控制字符；认证、Cookie、Host、Content-Length、hop-by-hop、`Origin`、`Referer` 与 token-ne 控制头 MUST 拒绝。
+- header 名 MUST 符合 HTTP token 规则；值 MUST 只包含 visible ASCII 与 tab，MUST 拒绝非 ASCII、CR/LF、DEL 与控制字符；认证、Cookie、Host、Content-Length、Content-Type、hop-by-hop、编码头、`Origin`、`Referer`、`x-request-id` 与 token-ne 控制头 MUST 拒绝。
 - `body_defaults` MUST 是 JSON object；`rewrite_ops` MUST 是数组且有数量上限；`endpoint_paths` MUST 只包含已知端点种类。
 - 预设与兼容覆盖 MUST NOT 包含 API Key、Cookie、Authorization 或其他秘密值；审计与日志 MUST NOT 记录 header 值或 body 默认值。
 - 路径覆盖与 Base URL 校验 MUST 保持现有 SSRF 约束：HTTPS、无 userinfo、非 loopback/link-local/私网/云元数据，除非显式开发开关。
@@ -157,6 +158,7 @@
 - 控制面 MUST 在发布上游配置前检查所有可能接收该上游流量的 core；任一 core 缺少所需 capability 时，保存 MUST 返回 `409 core_feature_unavailable`，并在详情中给出缺失能力。
 - 旧 core MUST 继续服务不含新字段的上游；新字段不得以“旧 core 静默忽略”的方式发布。
 - 编辑器在选中预设或编辑兼容覆盖时 MUST 展示预设所需 capability；缺失能力由保存时的 `409 core_feature_unavailable` 提示。已有上游不受目录新增 capability 影响，直到管理员保存新字段。
+- 快照对未声明所需 capability 的 core MUST 整条移除该上游及其能力、路由与策略，并 MUST 将该实例排除在流量池之外，避免其静默服务更少上游。
 - Inputs: 预设所需能力、core meta、上游写入；Outputs: 允许发布或 409。
 - Acceptance: 只运行旧 core 时保存带 `rewrite_ops` 的上游返回 409；升级 core 后保存成功。
 

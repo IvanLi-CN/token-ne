@@ -144,6 +144,7 @@ export function UpstreamCompatibilitySection({
   onChange: (next: string) => void;
   error?: string;
 }) {
+  const capabilities = compatibilityCapabilities(value);
   return (
     <>
       <details className="rounded-xl border border-[var(--border)] px-4 py-3">
@@ -165,6 +166,9 @@ export function UpstreamCompatibilitySection({
           </Field>
         </div>
       </details>
+      {capabilities.length > 0 && (
+        <p className="muted text-sm">{`所需 core 能力：${capabilities.join("、")}`}</p>
+      )}
       {error && (
         <p role="alert" className="field-error mt-2">
           {error}
@@ -172,6 +176,31 @@ export function UpstreamCompatibilitySection({
       )}
     </>
   );
+}
+
+/** 从编辑器里的兼容覆盖 JSON 推导所需 capability；解析失败时不提示。 */
+function compatibilityCapabilities(value: string): string[] {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(value);
+  } catch {
+    return [];
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return [];
+  const compatibility = parsed as Record<string, unknown>;
+  const out: string[] = [];
+  if (hasEntries(compatibility.endpoint_paths)) out.push("upstream_endpoint_paths");
+  if (hasEntries(compatibility.request_headers)) out.push("upstream_request_headers");
+  if (hasEntries(compatibility.body_defaults)) out.push("upstream_body_defaults");
+  if (hasEntries(compatibility.rewrite_ops) || compatibility.transform_options)
+    out.push("upstream_rewrite_ops");
+  if (compatibility.session_header) out.push("upstream_session_header");
+  return out;
+}
+
+function hasEntries(value: unknown): boolean {
+  if (Array.isArray(value)) return value.length > 0;
+  return Boolean(value && typeof value === "object" && Object.keys(value).length > 0);
 }
 
 export function UpstreamConnectionSection({

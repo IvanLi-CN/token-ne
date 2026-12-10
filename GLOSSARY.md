@@ -141,7 +141,7 @@ _Avoid_: Provider, channel, adapter
 _Avoid_: Provider list, static config
 
 **Preset application** (预设应用):
-把选中 **Upstream provider preset** 写入上游编辑器中空值（trim 后）或未编辑字段的动作；不覆盖用户已编辑字段，不写 API Key、名称和档位。
+把选中 **Upstream provider preset** 写入上游编辑器中空值（trim 后）或未编辑字段的动作；不覆盖已编辑且非空的字段，不写 API Key、名称和档位。
 _Avoid_: Sync, import
 
 **Edited state** (已编辑状态):
@@ -165,7 +165,7 @@ _Avoid_: Transformer, middleware
 _Avoid_: Base URL rewrite, route
 
 **Session header** (会话头):
-由 core 按预设的 `source` 派生并写入上游请求的 header：`affinity` 使用现有会话亲和键，`uuid` 始终使用请求级 UUID；`hash=true` 且存在亲和键时改为哈希值，亲和键缺失时回退 UUID。不要求下游客户端发送或改变行为。
+由 core 按预设的 `source` 派生并写入上游请求的 header：`affinity` 使用现有会话亲和键，`uuid` 始终使用请求级 UUID；`hash=true`、`source=affinity` 且存在亲和键时改为哈希值，`source=uuid` 或亲和键缺失时使用请求级 UUID。不要求下游客户端发送或改变行为。
 _Avoid_: Client session header, downstream header
 
 **Protocol conversion** (协议转换):

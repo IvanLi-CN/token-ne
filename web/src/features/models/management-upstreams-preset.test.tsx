@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { queryKeys } from "../../lib/query-client";
 import { model, mountUpstreams, response, setFetch, upstream } from "./management-helpers";
 
 const providerCatalog = {
@@ -123,6 +124,8 @@ describe("upstream provider presets", () => {
     fireEvent.click(screen.getByRole("button", { name: "保存上游" }));
     await waitFor(() => expect(posted).toHaveLength(1));
     expect(posted[0]).toMatchObject({
+      name: "Preset upstream",
+      api_key: "sk-secret",
       base_url: "https://dashscope.aliyuncs.com/compatible-mode",
       provider_preset: "qwen",
       wire_protocol: "openai_chat_completions",
@@ -198,10 +201,36 @@ describe("upstream provider presets", () => {
     expect(body?.provider_preset).toBe("openrouter");
   });
 
+  it("does not duplicate a cached preset after a failed catalog refetch", async () => {
+    const legacy = { ...upstream, provider_preset: "openrouter" };
+    const fetch = presetFetch();
+    fetch.mockImplementation(async (url: string) =>
+      url === "/api/upstream-providers"
+        ? response(providerCatalog)
+        : response({ data: url === "/api/models" ? [model] : [legacy] }),
+    );
+    const { client } = mountUpstreams("/upstreams/upstream-1/edit");
+    const trigger = await screen.findByRole("combobox", { name: "厂商预设" });
+    await waitFor(() => expect(trigger.textContent).toContain("OpenRouter"));
+    setFetch(async (url: string) =>
+      url === "/api/upstream-providers"
+        ? response({ error: { code: "storage_unavailable" } }, 500)
+        : response({ data: url === "/api/models" ? [model] : [legacy] }),
+    );
+    await client.invalidateQueries({ queryKey: queryKeys.upstreamProviders });
+    await waitFor(() => expect(screen.queryByText(/目录不可用/)).toBeNull());
+    expect(trigger.textContent).toContain("OpenRouter");
+  });
+
   it("round-trips a saved compatibility object through the editor", async () => {
     let body: Record<string, unknown> | undefined;
-    const compatibility = { request_headers: { "X-Title": "token-ne" } };
-    const edited = { ...upstream, compatibility };
+    const compatibility = { request_headers: { "X-Custom": "kept" } };
+    const edited = {
+      ...upstream,
+      auth_style: "api_key",
+      wire_protocol: "openai_responses",
+      compatibility,
+    };
     const fetch = presetFetch();
     fetch.mockImplementation(async (url: string, init: RequestInit = {}) => {
       if (url === "/api/upstream-providers") return response(providerCatalog);
@@ -215,9 +244,15 @@ describe("upstream provider presets", () => {
     await screen.findByRole("heading", { name: "编辑上游" });
     const textarea = (await screen.findByLabelText("兼容覆盖（JSON）")) as HTMLTextAreaElement;
     expect(JSON.parse(textarea.value)).toEqual(compatibility);
+    await chooseProvider("DeepSeek");
+    expect(JSON.parse(textarea.value)).toEqual(compatibility);
     fireEvent.click(screen.getByRole("button", { name: "保存上游" }));
     await waitFor(() => expect(body).toBeDefined());
-    expect(body?.compatibility).toEqual(compatibility);
+    expect(body).toMatchObject({
+      auth_style: "api_key",
+      wire_protocol: "openai_responses",
+      compatibility,
+    });
   });
 
   it("protects a non-empty draft Base URL and treats whitespace as empty", async () => {
@@ -245,6 +280,7 @@ describe("upstream provider presets", () => {
     fireEvent.change(screen.getByLabelText("兼容覆盖（JSON）"), { target: { value: custom } });
     await chooseProvider("DeepSeek");
     expect((screen.getByLabelText("兼容覆盖（JSON）") as HTMLTextAreaElement).value).toBe(custom);
+    expect(screen.getByText("所需 core 能力：upstream_request_headers")).toBeTruthy();
     expect(screen.getByText(/已编辑字段不会被覆盖：兼容覆盖/)).toBeTruthy();
   });
 
@@ -259,6 +295,17 @@ describe("upstream provider presets", () => {
       "OpenAI Responses",
     );
     expect(screen.getByText(/已编辑字段不会被覆盖：线协议/)).toBeTruthy();
+  });
+
+  it("keeps Base URL focus when the replace action appears", async () => {
+    mountUpstreams();
+    fireEvent.click(await screen.findByRole("button", { name: "创建上游" }));
+    await chooseProvider("DeepSeek");
+    const input = screen.getByLabelText("Base URL") as HTMLInputElement;
+    input.focus();
+    fireEvent.change(input, { target: { value: "https://api.deepseek.com/custom" } });
+    expect(screen.getByRole("button", { name: "替换为预设" })).toBeTruthy();
+    expect(document.activeElement).toBe(input);
   });
 
   it("echoes an unknown saved preset and keeps it when saving unchanged", async () => {

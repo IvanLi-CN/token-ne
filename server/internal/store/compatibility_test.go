@@ -27,6 +27,7 @@ func TestValidateCompatibility(t *testing.T) {
 		{"bad endpoint kind", `{"endpoint_paths":{"other":"/x"}}`, "compatibility.endpoint_paths.other"},
 		{"bad endpoint path", `{"endpoint_paths":{"chat_completions":"https://evil"}}`, "compatibility.endpoint_paths.chat_completions"},
 		{"forbidden header", `{"request_headers":{"Authorization":"Bearer x"}}`, "compatibility.request_headers.Authorization"},
+		{"request id header", `{"request_headers":{"X-Request-Id":"x"}}`, "compatibility.request_headers.X-Request-Id"},
 		{"origin header", `{"request_headers":{"Origin":"https://admin.example"}}`, "compatibility.request_headers.Origin"},
 		{"header newline", `{"request_headers":{"X-Title":"a\nb"}}`, "compatibility.request_headers.X-Title"},
 		{"header DEL", `{"request_headers":{"X-Title":"a\u007fb"}}`, "compatibility.request_headers.X-Title"},
@@ -37,6 +38,10 @@ func TestValidateCompatibility(t *testing.T) {
 		{"mis-cased transform", `{"transform_options":{"Response_Format_Downgrade":true}}`, "compatibility.transform_options.Response_Format_Downgrade"},
 		{"mis-cased session", `{"session_header":{"name":"x-s","source":"affinity","Hash":true}}`, "compatibility.session_header.Hash"},
 		{"retired image path", `{"endpoint_paths":{"images_generations":"/v1/images/variations"}}`, "compatibility.endpoint_paths.images_generations"},
+		{"retired image path slash", `{"endpoint_paths":{"images_generations":"/v1/images/variations/"}}`, "compatibility.endpoint_paths.images_generations"},
+		{"encoded traversal", `{"endpoint_paths":{"chat_completions":"/v1/%2e%2e/variations"}}`, "compatibility.endpoint_paths.chat_completions"},
+		{"host-bearing path", `{"endpoint_paths":{"chat_completions":"//collector.example/x"}}`, "compatibility.endpoint_paths.chat_completions"},
+		{"backslash path", `{"endpoint_paths":{"chat_completions":"/\\collector.example/x"}}`, "compatibility.endpoint_paths.chat_completions"},
 		{"rename into child", `{"rewrite_ops":[{"op":"rename","from":"/a","to":"/a/b"}]}`, "compatibility.rewrite_ops[0]"},
 		{"reserved body", `{"body_defaults":{"model":"x"}}`, "compatibility.body_defaults.model"},
 		{"reserved rewrite", `{"rewrite_ops":[{"op":"delete","path":"/messages"}]}`, "compatibility.rewrite_ops[0]"},
@@ -112,6 +117,15 @@ func TestCompatibilityAuditChangeReportsValueEdits(t *testing.T) {
 	after := json.RawMessage(`{"request_headers":{"X-Title":"other"}}`)
 	audit := string(CompatibilityAuditChange(before, after))
 	if !strings.Contains(audit, `"changed":["request_headers"]`) || strings.Contains(audit, "token-ne") || strings.Contains(audit, "other") {
+		t.Fatalf("audit change = %s", audit)
+	}
+}
+
+func TestCompatibilityAuditChangeIgnoresJSONFormatting(t *testing.T) {
+	before := json.RawMessage(`{"request_headers": {"X-Title": "token-ne"}}`)
+	after := json.RawMessage(`{"request_headers":{"X-Title":"token-ne"}}`)
+	audit := string(CompatibilityAuditChange(before, after))
+	if !strings.Contains(audit, `"changed":[]`) {
 		t.Fatalf("audit change = %s", audit)
 	}
 }

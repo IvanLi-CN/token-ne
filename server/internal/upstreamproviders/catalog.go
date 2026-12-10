@@ -97,7 +97,7 @@ func Catalog() []Preset {
 		},
 		{
 			ID: "minimax", Label: "MiniMax", BaseURL: "https://api.minimaxi.com",
-			AuthStyle: "bearer", DocsURL: "https://platform.minimaxi.com/document",
+			AuthStyle: "bearer", DocsURL: "https://platform.minimaxi.com/document/guides/chat-completion",
 			Compatibility: &store.Compatibility{
 				RewriteOps: []store.RewriteOp{
 					opWhen("set", "/response_format", "base64", when("/response_format", "b64_json")),

@@ -7664,7 +7664,7 @@ components:
           type: object
           maxProperties: 64
           additionalProperties: { type: string, maxLength: 1024 }
-          description: 网关生成的静态请求头；认证、Cookie、Host、Content-Length、hop-by-hop 与 token-ne 控制头被拒绝。
+          description: 网关生成的静态请求头；认证、Cookie、Host、Content-Length、Content-Type、Origin、Referer、x-request-id、hop-by-hop、编码头与 token-ne 控制头被拒绝。
         body_defaults:
           type: object
           maxProperties: 64
@@ -7685,12 +7685,32 @@ components:
               value: {}
               when:
                 type: object
+                required: [path]
                 additionalProperties: false
                 properties:
                   path: { type: string }
                   exists: { type: boolean }
                   equals: {}
                   not_equals: {}
+            allOf:
+              - if:
+                  properties: { op: { enum: [set, set_if_absent] } }
+                  required: [op]
+                then:
+                  properties: { path: {}, value: {} }
+                  required: [path, value]
+              - if:
+                  properties: { op: { const: delete } }
+                  required: [op]
+                then:
+                  properties: { path: {} }
+                  required: [path]
+              - if:
+                  properties: { op: { enum: [rename, copy] } }
+                  required: [op]
+                then:
+                  properties: { from: {}, to: {} }
+                  required: [from, to]
         transform_options:
           type: object
           additionalProperties: false
