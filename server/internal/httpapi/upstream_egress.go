@@ -1,0 +1,184 @@
+package httpapi
+
+import (
+	"context"
+	"encoding/json"
+	"net"
+	"net/http"
+	"net/url"
+	"sync"
+	"time"
+
+	"github.com/IvanLi-CN/token-ne/server/internal/store"
+)
+
+const (
+	upstreamEgressSourceDatabase    = "database"
+	upstreamEgressSourceEnvironment = "environment"
+	upstreamEgressSourceDefault     = "default"
+)
+
+// upstreamEgressPolicy is the effective outbound policy for model upstreams.
+// The stored administrator value wins over the deployment default; a missing
+// row is not an error.
+type upstreamEgressPolicy struct {
+	AllowInsecure bool
+	Source        string
+}
+
+func (a *API) upstreamEgress(ctx context.Context) (upstreamEgressPolicy, error) {
+	allow, stored, err := a.repo.UpstreamEgress(ctx)
+	if err != nil {
+		return upstreamEgressPolicy{}, err
+	}
+	if stored {
+		return upstreamEgressPolicy{AllowInsecure: allow, Source: upstreamEgressSourceDatabase}, nil
+	}
+	if a.cfg.AllowPrivateUpstreams {
+		return upstreamEgressPolicy{AllowInsecure: true, Source: upstreamEgressSourceEnvironment}, nil
+	}
+	return upstreamEgressPolicy{AllowInsecure: false, Source: upstreamEgressSourceDefault}, nil
+}
+
+func upstreamEgressView(p upstreamEgressPolicy) map[string]any {
+	return map[string]any{
+		"allow_insecure_upstreams": p.AllowInsecure,
+		"effective_source":         map[string]string{"allow_insecure_upstreams": p.Source},
+	}
+}
+
+func (a *API) getUpstreamEgressSettings(w http.ResponseWriter, r *http.Request) {
+	policy, err := a.upstreamEgress(r.Context())
+	if err != nil {
+		storageError(w, r, err, "")
+		return
+	}
+	writeJSON(w, 200, upstreamEgressView(policy))
+}
+
+func (a *API) updateUpstreamEgressSettings(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		AllowInsecure *bool `json:"allow_insecure_upstreams"`
+	}
+	if !decode(w, r, &body, "allow_insecure_upstreams") {
+		return
+	}
+	if body.AllowInsecure == nil {
+		fail(w, r, 422, "validation_failed", "invalid upstream egress settings", detail("allow_insecure_upstreams", "is required"))
+		return
+	}
+	// A relaxed policy changes how every serving core judges its target, so the
+	// write waits until the whole fleet can honour the snapshot field.
+	if !a.requireCoreFeature(w, r, store.FeatureUpstreamInsecureEgress, "allow_insecure_upstreams") {
+		return
+	}
+	if !*body.AllowInsecure {
+		conflicts, err := a.upstreamEgressConflicts(r.Context())
+		if err != nil {
+			storageError(w, r, err, "")
+			return
+		}
+		if len(conflicts) > 0 {
+			fail(w, r, 409, "insecure_upstreams_present", "active upstreams still require relaxed egress", conflicts)
+			return
+		}
+	}
+	audit := auditFor(r, "settings.upstream_egress.update", "system_settings", "upstream_egress")
+	audit.Payload, _ = json.Marshal(map[string]any{"allow_insecure_upstreams": *body.AllowInsecure})
+	if err := a.repo.SetUpstreamEgress(r.Context(), *body.AllowInsecure, audit); err != nil {
+		storageError(w, r, err, "")
+		return
+	}
+	policy, err := a.upstreamEgress(r.Context())
+	if err != nil {
+		storageError(w, r, err, "")
+		return
+	}
+	writeJSON(w, 200, upstreamEgressView(policy))
+}
+
+// upstreamEgressConflicts lists every active upstream the strict policy would
+// refuse. http and non-public literal addresses are decidable without DNS;
+// hostnames are resolved concurrently and only a resolved non-public answer
+// counts. An unresolvable hostname is not a conflict: the request path will
+// reject its addresses at dial time.
+func (a *API) upstreamEgressConflicts(ctx context.Context) ([]Detail, error) {
+	rows, err := a.repo.Upstreams(ctx)
+	if err != nil {
+		return nil, err
+	}
+	reasons := make([]string, len(rows))
+	type pendingLookup struct {
+		index int
+		host  string
+	}
+	pending := make([]pendingLookup, 0, len(rows))
+	for i, u := range rows {
+		reason, host := strictBaseURLConflict(u.BaseURL)
+		if reason != "" {
+			reasons[i] = reason
+			continue
+		}
+		// A bound upstream resolves at the third-party proxy, so a local answer
+		// cannot decide whether the strict policy would block it.
+		if host != "" && u.EgressProxyID == nil {
+			pending = append(pending, pendingLookup{index: i, host: host})
+		}
+	}
+	if len(pending) > 0 {
+		var wg sync.WaitGroup
+		slots := make(chan struct{}, 8)
+		for _, item := range pending {
+			wg.Add(1)
+			go func(index int, host string) {
+				defer wg.Done()
+				slots <- struct{}{}
+				defer func() { <-slots }()
+				lookupCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+				defer cancel()
+				ips, lookupErr := net.DefaultResolver.LookupIPAddr(lookupCtx, host)
+				if lookupErr != nil {
+					return
+				}
+				for _, ip := range ips {
+					if !publicIP(ip.IP) {
+						reasons[index] = "resolves to a non-public address"
+						return
+					}
+				}
+			}(item.index, item.host)
+		}
+		wg.Wait()
+	}
+	details := make([]Detail, 0)
+	for i, u := range rows {
+		if reasons[i] == "" {
+			continue
+		}
+		details = append(details, Detail{Path: "upstreams." + u.ID + ".base_url", Reason: u.Name + ": " + reasons[i]})
+	}
+	return details, nil
+}
+
+// strictBaseURLConflict reports why an active upstream cannot use the strict
+// policy and, when DNS decides the answer, the hostname to resolve.
+func strictBaseURLConflict(raw string) (string, string) {
+	u, err := url.Parse(raw)
+	if err != nil || u.Hostname() == "" {
+		return "invalid URL", ""
+	}
+	if u.Scheme != "https" {
+		return "must use https", ""
+	}
+	host := u.Hostname()
+	if ip := net.ParseIP(host); ip != nil {
+		if !publicIP(ip) {
+			return "uses a non-public address", ""
+		}
+		return "", ""
+	}
+	if blockedStrictHost(host) {
+		return "uses a blocked hostname", ""
+	}
+	return "", host
+}

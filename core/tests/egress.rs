@@ -49,7 +49,7 @@ fn parse(value: &Value) -> Result<Config, ConfigError> {
         &serde_json::to_vec(value).unwrap(),
         INSTANCE,
         &ValidationOptions {
-            allow_private_upstreams: true,
+            allow_insecure_upstreams: true,
         },
     )
 }
@@ -64,7 +64,7 @@ fn state(config: &Value) -> Arc<CoreState> {
         INSTANCE.into(),
         StateOptions {
             validation: ValidationOptions {
-                allow_private_upstreams: true,
+                allow_insecure_upstreams: true,
             },
             ..StateOptions::default()
         },
@@ -377,7 +377,7 @@ async fn direct_attempt_pins_addresses_and_records_direct_egress() {
     let mut unbound = config.upstreams[0].clone();
     unbound.base_url = "http://upstream.invalid".into();
     let options = ValidationOptions {
-        allow_private_upstreams: true,
+        allow_insecure_upstreams: true,
     };
     let error = upstream::client_for(&unbound, None, &options)
         .await

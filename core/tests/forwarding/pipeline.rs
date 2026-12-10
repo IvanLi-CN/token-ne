@@ -32,7 +32,7 @@ fn configured(base_url: String) -> Arc<CoreState> {
 
 fn configured_with(base_url: String, mutate: impl FnOnce(&mut Value)) -> Arc<CoreState> {
     let validation = ValidationOptions {
-        allow_private_upstreams: true,
+        allow_insecure_upstreams: true,
     };
     let mut config: Value =
         serde_json::from_slice(include_bytes!("../../../docs/fixtures/config.v1.json")).unwrap();
@@ -71,7 +71,7 @@ fn configured_with(base_url: String, mutate: impl FnOnce(&mut Value)) -> Arc<Cor
         &serde_json::to_vec(&config).unwrap(),
         INSTANCE,
         &ValidationOptions {
-            allow_private_upstreams: true,
+            allow_insecure_upstreams: true,
         },
     )
     .unwrap();
@@ -989,14 +989,14 @@ async fn first_byte_timeout_uses_next_candidate_before_commit() {
         INSTANCE.into(),
         StateOptions {
             validation: ValidationOptions {
-                allow_private_upstreams: true,
+                allow_insecure_upstreams: true,
             },
             signature_mode: SignatureMode::Warn,
             ..StateOptions::default()
         },
     );
     let validation = ValidationOptions {
-        allow_private_upstreams: true,
+        allow_insecure_upstreams: true,
     };
     let validated =
         Config::parse(&serde_json::to_vec(&config).unwrap(), INSTANCE, &validation).unwrap();

@@ -54,7 +54,7 @@ func TestBoundUpstreamsRouteThroughTheirProfile(t *testing.T) {
 	t.Setenv(egressProxyHostEnv, "127.0.0.1")
 	api := newAPI(cfg, repo)
 
-	models, err := api.fetchUpstreamModels(context.Background(), up)
+	models, err := api.fetchUpstreamModels(context.Background(), up, true)
 	if err != nil {
 		t.Fatalf("catalog sync through the bound profile failed: %v", err)
 	}
@@ -74,7 +74,7 @@ func TestBoundUpstreamsRouteThroughTheirProfile(t *testing.T) {
 	disabled.Effective = false
 	repo.proxies[profileID] = disabled
 	recorder.reset()
-	if _, err = api.fetchUpstreamModels(context.Background(), up); err == nil {
+	if _, err = api.fetchUpstreamModels(context.Background(), up, true); err == nil {
 		t.Fatal("sync succeeded with an unavailable profile: it fell back to direct")
 	}
 	if seen = recorder.hosts(); len(seen) != 0 {
@@ -85,7 +85,7 @@ func TestBoundUpstreamsRouteThroughTheirProfile(t *testing.T) {
 	direct := up
 	direct.ID = uuid.NewString()
 	direct.EgressProxyID = nil
-	if _, err = api.fetchUpstreamModels(context.Background(), direct); err != nil {
+	if _, err = api.fetchUpstreamModels(context.Background(), direct, true); err != nil {
 		t.Fatalf("direct sync failed: %v", err)
 	}
 	if seen = recorder.hosts(); len(seen) != 0 {

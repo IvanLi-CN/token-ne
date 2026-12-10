@@ -85,6 +85,10 @@ export interface GeneralSettings {
   timezone: string;
   effective_source: Record<string, string>;
 }
+export interface UpstreamEgressSettings {
+  allow_insecure_upstreams: boolean;
+  effective_source: Record<string, string>;
+}
 export interface OIDCDiscovery {
   issuer: string;
   authorization_endpoint: string;
@@ -211,6 +215,13 @@ export const settingsApi = {
     apiRequest<GeneralSettings>("/settings/general", { signal }),
   updateGeneral: (timezone: string) =>
     apiRequest<GeneralSettings>("/settings/general", { method: "PUT", body: { timezone } }),
+  getUpstreamEgress: (signal?: AbortSignal) =>
+    apiRequest<UpstreamEgressSettings>("/settings/upstream-egress", { signal }),
+  updateUpstreamEgress: (allowInsecureUpstreams: boolean) =>
+    apiRequest<UpstreamEgressSettings>("/settings/upstream-egress", {
+      method: "PUT",
+      body: { allow_insecure_upstreams: allowInsecureUpstreams },
+    }),
   test: (body: { issuer_url: string; client_id?: string | null }) =>
     apiRequest<AuthTestResult>("/settings/auth/test", { method: "POST", body }),
   bindStart: () => apiRequest<OIDCBindStart>("/auth/oidc/bind/start", { method: "POST" }),

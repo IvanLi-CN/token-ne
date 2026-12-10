@@ -65,7 +65,7 @@ fn add_second_candidate(f: &mut Value, base_url: &str) {
 
 fn apply(f: &Value) -> Arc<CoreState> {
     let validation = ValidationOptions {
-        allow_private_upstreams: true,
+        allow_insecure_upstreams: true,
     };
     let parsed = Config::parse(&serde_json::to_vec(f).unwrap(), INSTANCE, &validation).unwrap();
     let state = CoreState::new(

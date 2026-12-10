@@ -97,6 +97,7 @@ type snapshotEnvelope struct {
 	ModelRoutes      []map[string]json.RawMessage `json:"model_routes"`
 	UpstreamPolicies []map[string]json.RawMessage `json:"upstream_policies"`
 	EgressProxies    []map[string]json.RawMessage `json:"egress_proxies"`
+	UpstreamEgress   json.RawMessage              `json:"upstream_egress"`
 }
 
 type snapshotProxy struct {
@@ -147,6 +148,9 @@ func ValidateSnapshot(body []byte) error {
 	if err := validateEgress(envelope); err != nil {
 		return err
 	}
+	if err := validateUpstreamEgress(envelope); err != nil {
+		return err
+	}
 	if err := validateSnapshotCompression(envelope); err != nil {
 		return err
 	}
@@ -163,6 +167,36 @@ func ValidateSnapshot(body []byte) error {
 		return err
 	}
 	return validateRouteRules(routes, models, upstreams)
+}
+
+// validateUpstreamEgress keeps the relaxed-egress policy a closed object and
+// requires the capability flag in the same body. A core that ignored the field
+// would keep its deployment default while the administrator believes the
+// override is in force.
+func validateUpstreamEgress(envelope snapshotEnvelope) error {
+	raw := envelope.UpstreamEgress
+	if len(raw) == 0 || string(raw) == "null" {
+		return nil
+	}
+	var object map[string]json.RawMessage
+	if json.Unmarshal(raw, &object) != nil {
+		return snapshotReject("upstream_egress", "must be an object")
+	}
+	if field, ok := firstUnknownField(object, map[string]bool{"allow_insecure": true}); ok {
+		return snapshotReject("upstream_egress."+field, "unknown field")
+	}
+	value, ok := object["allow_insecure"]
+	if !ok {
+		return snapshotReject("upstream_egress.allow_insecure", "is required")
+	}
+	var allow bool
+	if json.Unmarshal(value, &allow) != nil {
+		return snapshotReject("upstream_egress.allow_insecure", "must be a boolean")
+	}
+	if enabled, ok := featureTrue(envelope.Features, FeatureUpstreamInsecureEgress); !ok || !enabled {
+		return snapshotReject("features."+FeatureUpstreamInsecureEgress, "must be true when the snapshot carries an upstream egress policy")
+	}
+	return nil
 }
 
 // validateAffinityPreferences checks the incremental optional tier-handover

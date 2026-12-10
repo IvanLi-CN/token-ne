@@ -128,6 +128,18 @@ _Avoid_: Spool ready, WAL attach
 上游的 scheme、host 和可选路径前缀，不含隐式版本段；未声明 **Upstream wire protocol** 时，core 将下游请求路径原样追加到它后面。
 _Avoid_: API root with /v1, endpoint template
 
+**Strict upstream egress** (严格上游出站策略):
+只允许 `https` 与公网目标的上游连接策略；默认生效。
+_Avoid_: Dev mode, allowlist
+
+**Relaxed upstream egress** (放宽上游出站策略):
+允许 `http` 与 RFC1918、loopback、IPv6 ULA 目标，但仍拒绝 link-local、云元数据、CGNAT 等地址类别的上游连接策略；由管理员显式开启。
+_Avoid_: Private mode, insecure upstream
+
+**Upstream egress policy** (上游出站策略):
+部署当前采用 **Strict upstream egress** 或 **Relaxed upstream egress** 的系统设置；只作用于模型上游，不改变代理订阅抓取。
+_Avoid_: Network policy, SSRF switch
+
 **Upstream wire protocol** (上游线协议):
 上游期望的请求与响应线格式；未声明时沿用 **Downstream protocol** 与下游路径，`openai_chat_completions` 与 `openai_responses` 表示固定的 OpenAI 线格式。
 _Avoid_: Capability, format, adapter, API style

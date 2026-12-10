@@ -34,6 +34,23 @@
       "then": { "properties": { "features": { "required": ["egress_proxy"], "properties": { "egress_proxy": { "const": true } } } } }
     },
     {
+      "if": { "required": ["upstream_egress"] },
+      "then": {
+        "properties": {
+          "upstream_egress": {
+            "type": "object",
+            "required": ["allow_insecure"],
+            "additionalProperties": false,
+            "properties": { "allow_insecure": { "type": "boolean" } }
+          },
+          "features": {
+            "required": ["upstream_insecure_egress"],
+            "properties": { "upstream_insecure_egress": { "const": true } }
+          }
+        }
+      }
+    },
+    {
       "if": {
         "required": ["upstreams"],
         "properties": {

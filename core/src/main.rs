@@ -72,7 +72,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
             .ok()
             .map(String::into_bytes),
         validation: ValidationOptions {
-            allow_private_upstreams: std::env::var("CORE_ALLOW_PRIVATE_UPSTREAMS").as_deref()
+            allow_insecure_upstreams: std::env::var("CORE_ALLOW_PRIVATE_UPSTREAMS").as_deref()
                 == Ok("true"),
         },
     };

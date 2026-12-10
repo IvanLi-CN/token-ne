@@ -985,7 +985,7 @@ func TestUpstreamTransportFailsClosedForRetiredProfile(t *testing.T) {
 		t.Fatalf("retire: %d %s", w.Code, w.Body.String())
 	}
 	a := newAPI(e.cfg, e.repo)
-	if _, err := a.upstreamTransport(context.Background(), store.Upstream{ID: uuid.NewString(), EgressProxyID: &id}); !errors.Is(err, errEgressUnavailable) {
+	if _, err := a.upstreamTransport(context.Background(), store.Upstream{ID: uuid.NewString(), EgressProxyID: &id}, false); !errors.Is(err, errEgressUnavailable) {
 		t.Fatalf("retired binding transport = %v, want errEgressUnavailable", err)
 	}
 }

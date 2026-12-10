@@ -245,7 +245,7 @@ async fn live_endpoint_rejects_wrong_token() {
 
 fn configured(base_url: &str) -> Arc<CoreState> {
     let validation = ValidationOptions {
-        allow_private_upstreams: true,
+        allow_insecure_upstreams: true,
     };
     let mut config: Value =
         serde_json::from_slice(include_bytes!("../../docs/fixtures/config.v1.json")).unwrap();

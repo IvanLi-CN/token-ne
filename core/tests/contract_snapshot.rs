@@ -66,7 +66,7 @@ fn parse(bytes: &[u8]) -> Result<Config, token_ne_core::config::ConfigError> {
         bytes,
         INSTANCE,
         &ValidationOptions {
-            allow_private_upstreams: true,
+            allow_insecure_upstreams: true,
         },
     )
 }
@@ -132,7 +132,7 @@ async fn push_endpoint_reports_422_with_details_path() {
         INSTANCE.into(),
         StateOptions {
             validation: ValidationOptions {
-                allow_private_upstreams: true,
+                allow_insecure_upstreams: true,
             },
             ..StateOptions::default()
         },
@@ -209,7 +209,7 @@ async fn push_accepts_the_positive_snapshot_idempotently() {
         INSTANCE.into(),
         StateOptions {
             validation: ValidationOptions {
-                allow_private_upstreams: true,
+                allow_insecure_upstreams: true,
             },
             ..StateOptions::default()
         },

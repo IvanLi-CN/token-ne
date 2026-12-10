@@ -1,0 +1,162 @@
+package httpapi
+
+import (
+	"net"
+	"net/http"
+	"strings"
+	"testing"
+
+	"github.com/IvanLi-CN/token-ne/server/internal/config"
+	"github.com/IvanLi-CN/token-ne/server/internal/store"
+)
+
+func upstreamEgressTestAPI(t *testing.T, allowPrivate bool) (http.Handler, *fakeRepo, config.Config, *http.Cookie) {
+	t.Helper()
+	cfg := config.Config{
+		PublicOrigin: "https://admin.example", SessionSecret: strings.Repeat("s", 32),
+		MasterKey: make([]byte, 32), AllowPrivateUpstreams: allowPrivate,
+		LocalLoginEnabled: true, SessionTTLHours: 720,
+		OIDCScopes: []string{"openid", "profile", "email"}, StreamUsageInjection: true,
+	}
+	h, f, cookie := testAPIWithConfig(t, cfg)
+	return h, f, cfg, cookie
+}
+
+func TestUpstreamEgressSettingsSourceAndAudit(t *testing.T) {
+	h, f, cfg, cookie := upstreamEgressTestAPI(t, false)
+	w := request(h, cfg, cookie, "GET", "/api/settings/upstream-egress", "")
+	if w.Code != 200 {
+		t.Fatalf("get upstream egress: %d %s", w.Code, w.Body.String())
+	}
+	contract(t, "/api/settings/upstream-egress", "GET", w)
+	if !strings.Contains(w.Body.String(), `"allow_insecure_upstreams":false`) || !strings.Contains(w.Body.String(), `"default"`) {
+		t.Fatalf("initial upstream egress: %s", w.Body.String())
+	}
+	w = request(h, cfg, cookie, "PUT", "/api/settings/upstream-egress", `{"allow_insecure_upstreams":true}`)
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `"allow_insecure_upstreams":true`) || !strings.Contains(w.Body.String(), `"database"`) {
+		t.Fatalf("save upstream egress: %d %s", w.Code, w.Body.String())
+	}
+	contract(t, "/api/settings/upstream-egress", "PUT", w)
+	if f.upstreamEgress == nil || !*f.upstreamEgress {
+		t.Fatalf("stored upstream egress = %v", f.upstreamEgress)
+	}
+	recorded := false
+	for _, a := range f.audits {
+		if a.Action == "settings.upstream_egress.update" {
+			recorded = true
+		}
+	}
+	if !recorded {
+		t.Fatal("upstream egress update was not audited")
+	}
+	w = request(h, cfg, cookie, "PUT", "/api/settings/upstream-egress", `{"allow_insecure_upstreams":false}`)
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `"allow_insecure_upstreams":false`) {
+		t.Fatalf("disable upstream egress: %d %s", w.Code, w.Body.String())
+	}
+}
+
+func TestUpstreamEgressEnvironmentPrecedence(t *testing.T) {
+	h, _, cfg, cookie := upstreamEgressTestAPI(t, true)
+	w := request(h, cfg, cookie, "GET", "/api/settings/upstream-egress", "")
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `"allow_insecure_upstreams":true`) || !strings.Contains(w.Body.String(), `"environment"`) {
+		t.Fatalf("environment upstream egress: %d %s", w.Code, w.Body.String())
+	}
+	w = request(h, cfg, cookie, "PUT", "/api/settings/upstream-egress", `{"allow_insecure_upstreams":false}`)
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `"database"`) {
+		t.Fatalf("database override: %d %s", w.Code, w.Body.String())
+	}
+}
+
+func TestUpstreamEgressRequiresFleetCapability(t *testing.T) {
+	h, f, cfg, cookie := upstreamEgressTestAPI(t, false)
+	f.coreFeatures = map[string]bool{store.FeatureUpstreamInsecureEgress: false}
+	w := request(h, cfg, cookie, "PUT", "/api/settings/upstream-egress", `{"allow_insecure_upstreams":true}`)
+	if w.Code != 409 || !strings.Contains(w.Body.String(), `"core_feature_unavailable"`) || !strings.Contains(w.Body.String(), store.FeatureUpstreamInsecureEgress) {
+		t.Fatalf("capability gate: %d %s", w.Code, w.Body.String())
+	}
+	if f.upstreamEgress != nil {
+		t.Fatal("rejected write persisted the override")
+	}
+}
+
+func TestUpstreamEgressDisableRejectsActiveInsecureUpstreams(t *testing.T) {
+	h, f, cfg, cookie := upstreamEgressTestAPI(t, true)
+	allow := true
+	f.upstreamEgress = &allow
+	for _, tc := range []struct {
+		name string
+		url  string
+	}{
+		{name: "http", url: "http://192.168.1.20:8080"},
+		{name: "private", url: "https://10.0.0.5"},
+		{name: "loopback", url: "https://127.0.0.1"},
+		{name: "metadata", url: "https://169.254.169.254"},
+	} {
+		f.upstreams["u1"] = store.Upstream{ID: "u1", Name: "LAN", BaseURL: tc.url}
+		w := request(h, cfg, cookie, "PUT", "/api/settings/upstream-egress", `{"allow_insecure_upstreams":false}`)
+		if w.Code != 409 || !strings.Contains(w.Body.String(), `"insecure_upstreams_present"`) || !strings.Contains(w.Body.String(), "upstreams.u1.base_url") || !strings.Contains(w.Body.String(), "LAN") {
+			t.Fatalf("%s conflict: %d %s", tc.name, w.Code, w.Body.String())
+		}
+	}
+	f.upstreams["u1"] = store.Upstream{ID: "u1", Name: "Public", BaseURL: "https://api.example.com"}
+	w := request(h, cfg, cookie, "PUT", "/api/settings/upstream-egress", `{"allow_insecure_upstreams":false}`)
+	if w.Code != 200 {
+		t.Fatalf("strict-compatible upstream: %d %s", w.Code, w.Body.String())
+	}
+}
+
+func TestInsecureUpstreamValidation(t *testing.T) {
+	u := store.Upstream{Name: "u", Kind: "api_key", BaseURL: "http://192.168.1.10:8080", AuthStyle: "bearer", Connect: 10000, FirstByte: 90000, Idle: 300000, ImageMaxAttempts: 1, Models: []store.Capability{{UpstreamModelID: "model", ModelID: "model"}}}
+	if len(ValidateUpstream(u, false)) == 0 {
+		t.Fatal("http upstream accepted under the strict policy")
+	}
+	if len(ValidateUpstream(u, true)) != 0 {
+		t.Fatal("private http upstream rejected under the relaxed policy")
+	}
+	for _, allowed := range []string{
+		"http://127.0.0.1:11434",
+		"http://[fd00::1]:8080",
+		"http://host.docker.internal:8080",
+		"http://gateway.local:8080",
+		"https://192.168.1.10",
+	} {
+		u.BaseURL = allowed
+		if len(ValidateUpstream(u, true)) != 0 {
+			t.Errorf("relaxed policy rejected %s", allowed)
+		}
+	}
+	for _, blocked := range []string{
+		"http://169.254.169.254",
+		"http://[fe80::1]",
+		"http://100.100.100.200",
+		"http://metadata.google.internal",
+		"http://0.0.0.0",
+		"http://255.255.255.255",
+	} {
+		u.BaseURL = blocked
+		if len(ValidateUpstream(u, true)) == 0 {
+			t.Errorf("relaxed policy accepted %s", blocked)
+		}
+	}
+}
+
+func TestAllowedUpstreamAddress(t *testing.T) {
+	for _, tc := range []struct {
+		ip      string
+		relaxed bool
+		want    bool
+	}{
+		{"192.168.1.10", true, true},
+		{"127.0.0.1", true, true},
+		{"fd00::1", true, true},
+		{"169.254.169.254", true, false},
+		{"fe80::1", true, false},
+		{"100.100.100.200", true, false},
+		{"192.168.1.10", false, false},
+		{"8.8.8.8", false, true},
+	} {
+		if got := allowedUpstreamAddress(net.ParseIP(tc.ip), tc.relaxed); got != tc.want {
+			t.Errorf("allowedUpstreamAddress(%s, %v) = %v, want %v", tc.ip, tc.relaxed, got, tc.want)
+		}
+	}
+}

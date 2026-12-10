@@ -451,6 +451,19 @@ Idempotency-Key: <batch_id>
 
 完整字段和默认值以 [`schemas/config.schema.json`](./schemas/config.schema.json) 为准。`models` 是全局模型；`upstream_models` 是显式能力关系；第二期配置可以增加 `model_routes`、`upstream_policies` 和 `egress_proxies`；上游目录、报价批次、价格修订、第三方代理协议、代理服务器地址和代理凭据不进入 core 配置。`upstreams[].base_url` 的规范格式不含隐式版本段。历史配置末尾带 `/v1` 时，core 只规范化末尾版本段后再按 [`upstream-http.md`](./upstream-http.md) 追加下游路径。
 
+### 上游出站策略字段
+
+管理员保存过放宽策略时，快照携带可选对象 `upstream_egress`；缺失表示 core 沿用部署环境变量 `CORE_ALLOW_PRIVATE_UPSTREAMS`。对象存在时 `features.upstream_insecure_egress` 必须为 `true`，控制面只向声明该能力的 core 发布。
+
+```json
+{
+  "features": { "upstream_insecure_egress": true },
+  "upstream_egress": { "allow_insecure": true }
+}
+```
+
+`allow_insecure=true` 允许 `http` 与 RFC1918、loopback、IPv6 ULA 目标，仍拒绝 link-local、云元数据、CGNAT、unspecified、multicast 与广播地址。策略只作用于模型上游，不改变代理订阅抓取。
+
 ### 出站代理字段（第二期）
 
 启用出站代理时，配置快照只包含内部 SOCKS5 端点、出站代理 ID 和启用状态；core 只持有 `egress_proxies[].endpoint`，不持有第三方代理协议、服务器地址或凭据。控制面必须保证 `endpoint` 指向本项目 Xray 单例的 SOCKS5 入站。
@@ -492,9 +505,10 @@ Idempotency-Key: <batch_id>
 - `instance_id` 必须与路径、`X-Token-Ne-Instance-Id` 和请求体中的值逐字节一致。
 - `revision` 必须大于已应用 revision；相同且请求体字节与已应用版本完全一致返回 `200`（幂等重放），相同但内容不同返回 `409 stale_revision`，更低返回 `409 stale_revision`。比较不依赖可选签名；核心保留已应用 revision 的原始字节或 SHA-256。
 - `config_schema_version` 必须在核心声明的范围内。
-- `features.status_rewrite` 必须与 `status_rewrite.enabled` 一致，冲突时返回 `422`。其余能力标记中只有 `model_name_routing`、`upstream_model_policy`、`egress_proxy`、`images`、`http_compression`、`image_attempt_budget` 和 `conversation_affinity` 与配置字段或核心能力绑定对应关系，见下几条；`chat_completions`、`responses`、`embeddings`、`stream_usage_injection` 不与配置字段绑定对应关系。`http_compression` 为 false 时快照不得携带 `request_compression_level` 或任一 `upstreams[].request_compression_algorithm`。控制面不得向未声明能力的核心发送依赖该能力的配置。
+- `features.status_rewrite` 必须与 `status_rewrite.enabled` 一致，冲突时返回 `422`。其余能力标记中只有 `model_name_routing`、`upstream_model_policy`、`egress_proxy`、`images`、`http_compression`、`image_attempt_budget`、`conversation_affinity` 和 `upstream_insecure_egress` 与配置字段或核心能力绑定对应关系，见下几条；`chat_completions`、`responses`、`embeddings`、`stream_usage_injection` 不与配置字段绑定对应关系。`http_compression` 为 false 时快照不得携带 `request_compression_level` 或任一 `upstreams[].request_compression_algorithm`。控制面不得向未声明能力的核心发送依赖该能力的配置。
 - 第二期配置用 `features.model_name_routing` 标记 `model_routes`，用 `features.upstream_model_policy` 标记 `upstream_policies`。对应数组非空时 feature 必须为 `true`；feature 缺失或为 `false` 时数组必须缺失或为空。标记和配置不符返回 `422`。JSON Schema 之后的语义校验还必须检查 policy 的 `upstream_id` 唯一性、全部引用存在性，以及路由 `glob` 模式和 policy 两个列表的受限 Glob 语法；Glob 仅允许 `*` 与 `?` 作为通配符，区分大小写，拒绝方括号、花括号、反斜线和控制字符。路由与策略对象拒绝未知字段。
 - 第二期配置用 `features.egress_proxy` 标记 `egress_proxies` 和 `upstreams[].egress_proxy_id`。`egress_proxies` 非空或任一上游绑定非空代理时 feature 必须为 `true`；feature 缺失或为 `false` 时数组必须为空且绑定必须缺失或为 `null`。快照内部 feature 与字段不一致由核心返回 `422 validation_failed`，路径指向 `egress_proxies` 或 `upstreams[<index>].egress_proxy_id`。
+- `upstream_egress` 是增量可选对象，只允许 `allow_insecure` 布尔值并拒绝未知字段；存在时 `features.upstream_insecure_egress` 必须为 `true`。缺失时 core 使用部署环境变量；控制面不得向未声明该能力的核心发布该字段。
 - 控制面不得向未在 `/meta` 声明 `egress_proxy` 的核心发送含代理绑定的快照：绑定代理的上游必须连同其 `upstream_models` 关系从该实例的快照中省略，不能把 `egress_proxy_id` 置空后保留该上游。只要部署中存在绑定代理的上游，该核心就不能获得正权重并记录原因。控制面在发布前断言未声明 `egress_proxy` 的实例快照中 `egress_proxies` 为空且所有 `upstreams[].egress_proxy_id` 为空，违反时以 `409 unsupported_feature` 拒绝发布；旧核心不认识该字段，不能依赖它自行拒绝或回退直连。
 - `features.images=true` 表示该实例提供生图端点。实验性功能 `images.generate` 存在且关闭时，控制面只发布 `features.images=false`，不改变任何实例的权重；对未声明 `images` 的实例，控制面还必须从快照中省略已启用的图像模型及其 `upstream_models` 与 `model_routes` 引用，避免旧 core 通过 `/v1/models` 泄露或留下悬空引用。功能存在且开启时，只有实例在 `/meta` 声明 `images` 且配置 schema 兼容时才允许为 `true`；在部署存在至少一个已启用图像模型时，未声明 `images` 的实例必须发布 `false` 并保持权重 0。功能删除后，声明 `images` 且 schema 兼容的实例直接获得 `true`，不再读取功能状态；在部署存在至少一个已启用图像模型时，未声明 `images` 的实例仍必须保持权重 0；没有已启用图像模型的纯文本部署不因功能删除改变权重。功能状态是唯一权威，不存在环境变量覆盖。快照中的 `image_max_request_body_bytes`、`image_first_byte_timeout_ms`、`image_idle_timeout_ms`、`image_nonstream_inspect_bytes` 和 `image_sse_event_bytes` 是附加限额，旧核心会忽略未知字段。`IMAGE_GENERATION_ENABLED` 只用于在功能无数据库记录时初始化一次，之后只告警并忽略。
 - `features.conversation_affinity=true` 只允许用于在 `/meta` 声明 `conversation_affinity` 的实例；未声明能力的实例必须收到 `false`。`affinity_manual_epoch` 为非负整数，缺失按 `0`；它只在人工绑定、清除 fallback 与完整 reset 时推进，自动绑定不得改变它。`affinity_preferences` 是增量可选对象，包含 `last_resort_max_context_tokens` 与 `standard_max_context_tokens`，均为 10000–10000000 的整数，只在 `features.conversation_affinity=true` 时携带；缺失时核心保持功能引入前的行为（兜底总是让位、普通不升主力）。这些字段都是增量可选字段，不改变 `config_schema_version`；旧核心忽略它们。
@@ -504,7 +518,7 @@ Idempotency-Key: <batch_id>
 - `upstreams[].tier` 在 schema 3 必填，只允许 `primary`、`standard`、`last_resort`、`blocked`、`disabled`；快照的 `upstreams[].enabled` 必须等于该档位是否可路由（`primary`/`standard`/`last_resort` 为 `true`，`blocked`/`disabled` 为 `false`）。schema 2 快照不得携带 `tier`；控制面只在全部上游为 `standard`/`disabled` 时向 schema 2 核心发布等价快照，否则该核心保持权重 0。
 - `upstreams[].wire_protocol` 只允许 `openai_chat_completions` 或 `openai_responses`；非空时 `features.protocol_conversion` 必须为 `true`。未声明该能力的核心不得收到非空值。
 - `upstreams[].image_max_attempts` 只影响图像端点：图像请求用它替代 `retry.max_attempts` 作为同一候选的尝试上限，并沿用同一快照的 `retry.retry_statuses` 作为可重试状态判定。只有声明 `image_attempt_budget` 的实例才能收到大于 `1` 的值（`features.image_attempt_budget=true`）；能力缺失或为 `false` 时快照必须把该值置为 `1` 或不携带，快照内 feature 与字段不一致由核心返回 `422 validation_failed`，路径指向 `upstreams[<index>].image_max_attempts`。存在未声明该能力的服务中实例时，控制面拒绝写入大于 `1` 的值（管理 API 返回 `409 core_feature_unavailable`）；管理 API 的更新不保留旧值，省略或为 `null` 返回 `422 validation_failed`，创建时省略按 `1`。该字段是不改变 `config_schema_version` 的增量可选字段。
-- `upstreams[].base_url` 必须是 `https`（开发模式可显式放开），规范格式不含隐式版本段，不能包含用户名/密码，不能指向 loopback、link-local、私网或元数据地址；历史末尾 `/v1` 后缀由 core 兼容剥离。
+- `upstreams[].base_url` 默认必须是 `https`，规范格式不含隐式版本段，不能包含用户名/密码、查询或片段；`upstream_egress.allow_insecure=true` 时允许 `http` 与 RFC1918、loopback、IPv6 ULA，仍拒绝 link-local、云元数据、CGNAT、unspecified、multicast 与广播地址。历史末尾 `/v1` 后缀由 core 兼容剥离。
 - `upstreams[].auth_style` 只允许 `bearer`、`api_key`；未知值拒绝。
 - `models[].model_id` 非空且全局唯一；不接受任何上游命名或映射字段；`kind` 可选，只允许 `chat` 或 `image`，缺省按 `chat` 处理，只用于端点适配、`/v1/models` 过滤与能力判断；计费字段为非负数或 `null`；`shutdown_date` 为 `date` 或 `null`；`created_at` 为 Unix 秒整数或 `null`，用于 `/v1/models` 的 `created`。
 - `upstream_models[]` 的 `(upstream_id, upstream_model_id)` 与 `(upstream_id, model_id)` 必须各自唯一；引用必须存在；`upstream_model_id` 非空且不超过 256 字符。

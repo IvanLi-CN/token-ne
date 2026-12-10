@@ -132,6 +132,14 @@ func (s *Snapshots) Build(ctx context.Context, instance string, override bool) (
 	for _, f := range features {
 		c.Features[f] = featuresEnabled(f, injection, *p.Enabled)
 	}
+	allowInsecure, e := s.upstreamEgressOverride(ctx, tx)
+	if e != nil {
+		return Snapshot{}, e
+	}
+	if allowInsecure != nil {
+		c.UpstreamEgress = &upstreamEgress{AllowInsecure: *allowInsecure}
+		c.Features[FeatureUpstreamInsecureEgress] = true
+	}
 	// A non-declaring core keeps features.images=false so its snapshot stays
 	// publishable, while the admission gate holds it at weight zero whenever the
 	// image feature is active and it cannot serve the capability.

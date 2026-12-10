@@ -117,6 +117,8 @@ func newRouter(cfg config.Config, repo store.Repository, a *API, registry *metri
 	m.HandleFunc("POST /api/settings/auth/test", a.protect(a.testAuthSettings))
 	m.HandleFunc("GET /api/settings/general", a.protect(a.getGeneralSettings))
 	m.HandleFunc("PUT /api/settings/general", a.protect(a.updateGeneralSettings))
+	m.HandleFunc("GET /api/settings/upstream-egress", a.protect(a.getUpstreamEgressSettings))
+	m.HandleFunc("PUT /api/settings/upstream-egress", a.protect(a.updateUpstreamEgressSettings))
 	registerFeatures(m, a)
 	registerAffinity(m, a)
 	m.HandleFunc("GET /api/models", a.protect(a.listModels))

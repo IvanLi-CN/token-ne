@@ -1891,7 +1891,7 @@ networks:
 | `CORE_STATE_HOST_DIR` | 宿主机上的核心状态根目录，生产环境用绝对路径 | 是 |
 | `CORE_STATE_INIT_IMAGE` | 为动态实例创建和删除状态子目录的一次性容器镜像，默认 `busybox:1.37`；控制面不拉取，必须已在宿主机预拉取 | 否 |
 | `CORE_IMAGE_REPOSITORY` | 核心镜像仓库，默认 `ghcr.io/ivanli-cn/token-ne-core`；动态实例镜像为 `<repo>:<version>` 或 `<repo>@<digest>` | 否 |
-| `ALLOW_PRIVATE_UPSTREAMS` | API 侧是否允许上游指向私网；Compose 从 `CORE_ALLOW_PRIVATE_UPSTREAMS` 派生 | 否，默认 `false` |
+| `ALLOW_PRIVATE_UPSTREAMS` | 上游出站策略的部署默认值；系统设置保存后以数据库值为准。Compose 从 `CORE_ALLOW_PRIVATE_UPSTREAMS` 派生 | 否，默认 `false` |
 | `CORE_NETWORKS` | Go 创建核心容器时加入的网络；默认 `token_ne_edge,token_ne_core_control,token_ne_egress`，不需要出站代理时去掉 `token_ne_egress` | 否 |
 | `CORE_AUTO_PRUNE` | 是否自动销毁淘汰它的部署已 `completed`、宽限期（自实例停止与 `completed` 中较晚者起算）已过、排水已完成且 spool 清零的核心实例，默认 `true` | 否 |
 | `CORE_AUTO_PRUNE_GRACE_SECONDS` | 退役实例进入自动销毁前的宽限期，默认 300 秒 | 否 |
@@ -2015,7 +2015,7 @@ networks:
 - **Docker socket**：通过 socket proxy 收敛；仍然高权限，控制面被攻破等价于宿主机风险。后续拆独立 `core-controller`。
 - **密钥**：上游密钥、出站代理凭据与 OIDC client secret 使用 AES-256-GCM；下游 Key 只存 SHA-256；auth flow 的 PKCE verifier 加密、state 只存哈希；配置签名可选（默认只告警），用于发现损坏而非身份认证；日志脱敏；错误消息截断并清洗密钥模式。
 - **核心状态目录**：宿主机 `CORE_STATE_HOST_DIR` 权限 `0700`；只包含加密配置缓存和用量元数据 spool，不含原始请求/响应正文、请求头、上游密钥明文或代理凭据。
-- **SSRF**：上游 URL 默认只允许 HTTPS 和公网地址；未绑定出站代理时，core 在每次请求解析 DNS 后拒绝 loopback、link-local、私网和元数据地址，开发模式显式放开。绑定出站代理时 core 不解析上游主机名（`socks5h` 交给 Xray，由第三方代理侧解析），因此控制面只在保存和发布时对上游主机名执行一次同样的拒绝，已发布的代理上游不做逐请求复核，这是显式接受的残余风险。出站代理不绕过该限制；代理服务器地址可以位于受控私网，但只能由管理员显式配置，不能来自下游请求。OIDC issuer 是管理员配置的控制面依赖，允许内网 HTTPS，`http` 仅允许 loopback，私有 CA 通过 `OIDC_CA_FILE` 注入。
+- **SSRF**：上游 URL 默认只允许 HTTPS 和公网地址；管理员可在系统设置中保存放宽策略，允许 `http` 与 RFC1918、loopback、IPv6 ULA 目标，但仍拒绝 link-local、云元数据、CGNAT、unspecified、multicast 与广播地址。策略随签名快照下发，只有声明 `upstream_insecure_egress` 的 core 才接收。未绑定出站代理时，core 在每次请求解析 DNS 后按生效策略复核；绑定出站代理时 core 不解析上游主机名（`socks5h` 交给 Xray，由第三方代理侧解析），因此控制面只在保存和发布时对上游主机名执行一次同样的拒绝，已发布的代理上游不做逐请求复核，这是显式接受的残余风险。出站代理不绕过该限制；代理服务器地址可以位于受控私网，但只能由管理员显式配置，不能来自下游请求。OIDC issuer 是管理员配置的控制面依赖，允许内网 HTTPS，`http` 仅允许 loopback，私有 CA 通过 `OIDC_C…
 - **请求体**：默认不持久化；错误消息最多 1 KiB；不记录 Authorization。
 - **审计**：关键写操作记录 actor、动作、目标、变更摘要（脱敏）和来源 IP。
 

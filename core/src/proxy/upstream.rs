@@ -1,8 +1,8 @@
 //! 单次尝试、重试、SSE 和提交策略由后续 forwarding 模块使用这些基础函数。
 use super::{compat, egress};
 use crate::config::{
-    AuthStyle, ConfigError, EgressProxy, Upstream, ValidationOptions, public_ip,
-    validate_upstream_url,
+    AuthStyle, ConfigError, EgressProxy, Upstream, ValidationOptions, blocked_insecure_ip,
+    public_ip, validate_upstream_url,
 };
 use axum::http::{HeaderMap, HeaderName, HeaderValue, header};
 use std::{net::SocketAddr, time::Duration};
@@ -77,9 +77,14 @@ pub async fn client_for(
         .await
         .map_err(|_| ConfigError("upstreams.dns".into()))?
         .collect();
-    if addresses.is_empty()
-        || (!options.allow_private_upstreams && addresses.iter().any(|a| !public_ip(a.ip())))
-    {
+    let blocked = |ip: std::net::IpAddr| {
+        if options.allow_insecure_upstreams {
+            blocked_insecure_ip(ip)
+        } else {
+            !public_ip(ip)
+        }
+    };
+    if addresses.is_empty() || addresses.iter().any(|a| blocked(a.ip())) {
         return Err(ConfigError("upstreams.address".into()));
     }
     reqwest::Client::builder()

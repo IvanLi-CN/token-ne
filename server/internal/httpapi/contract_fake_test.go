@@ -38,6 +38,7 @@ type fakeRepo struct {
 	breakdownGroup    string
 	queryErr          error
 	injection         *bool
+	upstreamEgress    *bool
 	compression       *store.RequestCompressionDefaults
 	affinity          *store.AffinityPreferences
 	businessTimezone  string
@@ -67,6 +68,20 @@ func (f *fakeRepo) StreamUsageInjection(context.Context) (bool, error) {
 		return false, store.ErrNotFound
 	}
 	return *f.injection, nil
+}
+
+func (f *fakeRepo) UpstreamEgress(context.Context) (bool, bool, error) {
+	if f.upstreamEgress == nil {
+		return false, false, nil
+	}
+	return *f.upstreamEgress, true, nil
+}
+
+func (f *fakeRepo) SetUpstreamEgress(_ context.Context, allow bool, a store.Audit) error {
+	f.upstreamEgress = &allow
+	a.Created = time.Now().UTC()
+	f.audits = append(f.audits, a)
+	return nil
 }
 
 // coreFeatures is the fake fleet declaration used by the wire-protocol gate.

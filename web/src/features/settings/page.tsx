@@ -10,6 +10,7 @@ import { GeneralSettingsCard } from "./general-settings";
 import { AuthBindingSection, AuthStatusGrid, OidcProviderSection } from "./provider-section";
 import { handleSaveError, handleSaveSuccess, type SaveFlowContext } from "./save-flow";
 import { SaveFooter } from "./save-footer";
+import { UpstreamEgressCard } from "./upstream-egress";
 
 export default function SettingsPage() {
   const client = useQueryClient();
@@ -159,6 +160,7 @@ export default function SettingsPage() {
         </p>
       )}
       <GeneralSettingsCard />
+      <UpstreamEgressCard />
       <section className="surface-card" aria-labelledby="auth-settings">
         <div className="panel-heading">
           <div>

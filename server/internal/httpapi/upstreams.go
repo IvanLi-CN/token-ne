@@ -177,9 +177,9 @@ func (a *API) requireUpstreamCapabilities(w http.ResponseWriter, r *http.Request
 	return true
 }
 
-func (a *API) validateUpstreamBaseURL(w http.ResponseWriter, r *http.Request, u *store.Upstream) bool {
+func (a *API) validateUpstreamBaseURL(w http.ResponseWriter, r *http.Request, u *store.Upstream, allowInsecure bool) bool {
 	u.BaseURL = normalizeUpstreamBaseURL(u.BaseURL)
-	if a.cfg.AllowPrivateUpstreams {
+	if allowInsecure {
 		return true
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
@@ -310,14 +310,19 @@ func (a *API) saveUpstream(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if d := ValidateUpstream(u, a.cfg.AllowPrivateUpstreams); len(d) > 0 {
+	policy, policyErr := a.upstreamEgress(r.Context())
+	if policyErr != nil {
+		storageError(w, r, policyErr, "")
+		return
+	}
+	if d := ValidateUpstream(u, policy.AllowInsecure); len(d) > 0 {
 		fail(w, r, 422, "validation_failed", "invalid upstream", d)
 		return
 	}
 	if !a.requireUpstreamCapabilities(w, r, u) {
 		return
 	}
-	if !a.validateUpstreamBaseURL(w, r, &u) {
+	if !a.validateUpstreamBaseURL(w, r, &u, policy.AllowInsecure) {
 		return
 	}
 	var oldUpstream store.Upstream
@@ -576,7 +581,7 @@ func safeDial(allow bool) func(context.Context, string, string) (net.Conn, error
 			return nil, errors.New("upstream DNS resolution failed")
 		}
 		for _, ip := range ips {
-			if !allow && !publicIP(ip.IP) {
+			if !allowedUpstreamAddress(ip.IP, allow) {
 				return nil, errors.New("upstream address is blocked")
 			}
 		}
@@ -589,6 +594,16 @@ func safeDial(allow bool) func(context.Context, string, string) (net.Conn, error
 		return nil, errors.New("upstream connection failed")
 	}
 }
+
+// allowedUpstreamAddress is the per-dial check. The relaxed policy admits
+// private, loopback and ULA targets but keeps link-local metadata and the
+// other hard-blocked classes out.
+func allowedUpstreamAddress(ip net.IP, allowInsecure bool) bool {
+	if allowInsecure {
+		return !blockedInsecureIP(ip)
+	}
+	return publicIP(ip)
+}
 func (a *API) testUpstream(w http.ResponseWriter, r *http.Request) {
 	if !validUUID(w, r, "upstream_id") {
 		return
@@ -598,7 +613,12 @@ func (a *API) testUpstream(w http.ResponseWriter, r *http.Request) {
 		storageError(w, r, e, "")
 		return
 	}
-	if d := ValidateUpstream(u, a.cfg.AllowPrivateUpstreams); len(d) > 0 {
+	policy, e := a.upstreamEgress(r.Context())
+	if e != nil {
+		storageError(w, r, e, "")
+		return
+	}
+	if d := ValidateUpstream(u, policy.AllowInsecure); len(d) > 0 {
 		fail(w, r, 422, "validation_failed", "invalid upstream", d)
 		return
 	}
@@ -622,7 +642,7 @@ func (a *API) testUpstream(w http.ResponseWriter, r *http.Request) {
 		req.Header.Set("x-api-key", key)
 	}
 	// The test must exercise the same egress the request path would use.
-	tr, trErr := a.upstreamTransport(r.Context(), u)
+	tr, trErr := a.upstreamTransport(r.Context(), u, policy.AllowInsecure)
 	if trErr != nil {
 		fail(w, r, 503, "no_upstream_available", "bound egress proxy is unavailable", nil)
 		return

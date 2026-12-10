@@ -5,4 +5,4 @@ mod validate;
 
 pub use cache::ConfigCache;
 pub use types::*;
-pub use validate::{ConfigError, public_ip, validate_upstream_url};
+pub use validate::{ConfigError, blocked_insecure_ip, public_ip, validate_upstream_url};

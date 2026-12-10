@@ -98,6 +98,8 @@ pub struct StateOptions {
 }
 pub struct AppliedConfig {
     pub config: Config,
+    /// 本快照实际生效的出站策略；快照字段存在时覆盖部署默认值。
+    pub validation: ValidationOptions,
     pub bytes: Arc<[u8]>,
     pub hash: String,
     pub etag: String,
@@ -248,6 +250,7 @@ impl CoreState {
             return Err(ConfigError("override_active".into()));
         }
         let config = Config::parse(bytes, &self.instance_id, &self.options.validation)?;
+        let validation = config.validation_options(self.options.validation);
         let signature_state = self.check_signature(bytes, source, signature)?;
         let hash = format!("sha256:{}", hex::encode(Sha256::digest(bytes)));
         let mut current = self.current.write().expect("config lock poisoned");
@@ -272,6 +275,7 @@ impl CoreState {
         let applied = Arc::new(AppliedConfig {
             etag: format!("\"{}\"", config.revision),
             config,
+            validation,
             bytes: Arc::from(bytes),
             hash,
             source,

@@ -80,7 +80,7 @@ fn state(config: &Value) -> Arc<CoreState> {
         INSTANCE.into(),
         StateOptions {
             validation: ValidationOptions {
-                allow_private_upstreams: true,
+                allow_insecure_upstreams: true,
             },
             ..StateOptions::default()
         },
@@ -601,7 +601,8 @@ fn telemetry_declares_phase_two_features() {
             "upstream_body_defaults",
             "upstream_rewrite_ops",
             "upstream_session_header",
-            "route_trace"
+            "route_trace",
+            "upstream_insecure_egress"
         ]
     );
 }

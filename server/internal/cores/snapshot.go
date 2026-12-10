@@ -99,6 +99,21 @@ func (s *Snapshots) streamUsageInjection(ctx context.Context, tx pgx.Tx) (*bool,
 	return &enabled, nil
 }
 
+// upstreamEgressOverride returns the administrator's stored relaxed-egress
+// choice. A missing row means the deployment default stays authoritative and
+// the snapshot omits the field entirely.
+func (s *Snapshots) upstreamEgressOverride(ctx context.Context, tx pgx.Tx) (*bool, error) {
+	var allow bool
+	e := tx.QueryRow(ctx, `select (value)::boolean from system_state where key='allow_insecure_upstreams'`).Scan(&allow)
+	if errors.Is(e, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if e != nil {
+		return nil, e
+	}
+	return &allow, nil
+}
+
 // normalizeSnapshotUpstreamBaseURL keeps snapshots compatible with cores whose
 // stored upstream URL predates the base-path contract.
 func normalizeSnapshotUpstreamBaseURL(raw string) string {
@@ -141,10 +156,18 @@ type configBody struct {
 	ModelRoutes             []routeRule      `json:"model_routes,omitempty"`
 	UpstreamPolicies        []upstreamPolicy `json:"upstream_policies,omitempty"`
 	EgressProxies           []egressProxy    `json:"egress_proxies,omitempty"`
+	UpstreamEgress          *upstreamEgress  `json:"upstream_egress,omitempty"`
 	// compatibilityGated records that this instance could not receive an
 	// upstream because it lacks a declared compatibility capability. The body
 	// omits that upstream, so admission must keep the instance out of the pool.
 	compatibilityGated bool
+}
+
+// upstreamEgress is the snapshot projection of the relaxed-egress policy. Its
+// presence is itself the override: an absent field keeps the core's deployment
+// default, so an environment-only deployment never changes shape.
+type upstreamEgress struct {
+	AllowInsecure bool `json:"allow_insecure"`
 }
 
 // egressProxy is the snapshot projection of one proxy profile: the internal

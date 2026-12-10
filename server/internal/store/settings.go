@@ -14,6 +14,7 @@ import (
 
 const (
 	streamUsageInjectionKey               = "stream_usage_injection"
+	upstreamEgressAllowInsecureKey        = "allow_insecure_upstreams"
 	requestCompressionAlgorithmKey        = "default_request_compression_algorithm"
 	requestCompressionLevelKey            = "default_request_compression_level"
 	affinityLastResortMaxContextTokensKey = "affinity_last_resort_max_context_tokens"
@@ -330,6 +331,30 @@ func (s *Store) SetStreamUsageInjection(ctx context.Context, enabled bool, a Aud
 	return s.mutate(ctx, a, func(tx pgx.Tx) error {
 		_, e := tx.Exec(ctx, `insert into system_state(key,value) values($1,to_jsonb($2::boolean))
  on conflict(key) do update set value=excluded.value, updated_at=now()`, streamUsageInjectionKey, enabled)
+		return e
+	})
+}
+
+// UpstreamEgress reports the stored relaxed-egress override and whether the
+// administrator ever saved one. A missing row is the deployment default, not
+// an error.
+func (s *Store) UpstreamEgress(ctx context.Context) (bool, bool, error) {
+	var allow bool
+	e := s.Pool.QueryRow(ctx, `select (value)::boolean from system_state where key=$1`, upstreamEgressAllowInsecureKey).Scan(&allow)
+	if errors.Is(e, pgx.ErrNoRows) {
+		return false, false, nil
+	}
+	if e != nil {
+		return false, false, normalize(e)
+	}
+	return allow, true, nil
+}
+
+// SetUpstreamEgress persists the relaxed-egress override and its audit.
+func (s *Store) SetUpstreamEgress(ctx context.Context, allow bool, a Audit) error {
+	return s.mutate(ctx, a, func(tx pgx.Tx) error {
+		_, e := tx.Exec(ctx, `insert into system_state(key,value) values($1,to_jsonb($2::boolean))
+ on conflict(key) do update set value=excluded.value, updated_at=now()`, upstreamEgressAllowInsecureKey, allow)
 		return e
 	})
 }

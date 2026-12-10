@@ -4,6 +4,7 @@ import { fixtureId } from "./fixture-kit";
 import {
   applyAuthSettings,
   applyGeneralSettings,
+  applyUpstreamEgress,
   createSystemAPIKey,
   revokeSystemAPIKey,
   setFeature,
@@ -74,6 +75,37 @@ export const authRoutes: Route[] = [
     method: "GET",
     pattern: /^\/settings\/general$/,
     handler: (state) => json(state.generalSettings),
+  },
+  {
+    method: "GET",
+    pattern: /^\/settings\/upstream-egress$/,
+    handler: (state) => json(state.upstreamEgress),
+  },
+  {
+    method: "PUT",
+    pattern: /^\/settings\/upstream-egress$/,
+    handler: (state, call) => {
+      const body = call.body;
+      if (!body || typeof body !== "object" || Array.isArray(body)) {
+        return failure(400, "malformed_request", "request must be a JSON object");
+      }
+      const raw = "allow_insecure_upstreams" in body ? body.allow_insecure_upstreams : undefined;
+      if (typeof raw !== "boolean") {
+        return failure(422, "validation_failed", "invalid upstream egress settings", [
+          { path: "allow_insecure_upstreams", reason: "is required" },
+        ]);
+      }
+      const result = applyUpstreamEgress(state, raw);
+      if (result.reason === "conflict") {
+        return failure(
+          409,
+          "insecure_upstreams_present",
+          "active upstreams still require relaxed egress",
+          [{ path: "upstreams.demo.base_url", reason: "must use https" }],
+        );
+      }
+      return { response: json(state.upstreamEgress), label: "保存上游连接策略" };
+    },
   },
   {
     method: "PUT",

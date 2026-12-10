@@ -79,7 +79,7 @@ func ValidateModel(m store.Model) []Detail {
 	}
 	return nil
 }
-func ValidateUpstream(u store.Upstream, allowPrivate bool) []Detail {
+func ValidateUpstream(u store.Upstream, allowInsecure bool) []Detail {
 	if !validName(u.Name, 128) {
 		return detail("name", "must contain 1 to 128 characters")
 	}
@@ -97,14 +97,30 @@ func ValidateUpstream(u store.Upstream, allowPrivate bool) []Detail {
 		return detail("wire_protocol", "must be openai_chat_completions or openai_responses")
 	}
 	v, e := url.Parse(u.BaseURL)
-	if e != nil || v.Hostname() == "" || v.User != nil || v.RawQuery != "" || v.Fragment != "" || (!allowPrivate && v.Scheme != "https") || (allowPrivate && v.Scheme != "http" && v.Scheme != "https") {
-		return detail("base_url", "must be an HTTPS URL without credentials, query or fragment")
+	schemeOK := e == nil && v.Hostname() != "" && v.Scheme == "https"
+	if allowInsecure {
+		schemeOK = e == nil && v.Hostname() != "" && (v.Scheme == "http" || v.Scheme == "https")
 	}
-	if !allowPrivate {
-		if ip := net.ParseIP(v.Hostname()); ip != nil && !publicIP(ip) {
+	if !schemeOK || v.User != nil || v.RawQuery != "" || v.Fragment != "" {
+		reason := "must be an HTTPS URL without credentials, query or fragment"
+		if allowInsecure {
+			reason = "must be an HTTP or HTTPS URL without credentials, query or fragment"
+		}
+		return detail("base_url", reason)
+	}
+	host := v.Hostname()
+	if allowInsecure {
+		if blockedRelaxedHost(host) {
+			return detail("base_url", "cloud metadata hostnames are not allowed")
+		}
+		if ip := net.ParseIP(host); ip != nil && blockedInsecureIP(ip) {
+			return detail("base_url", "link-local, metadata and non-unicast addresses are not allowed")
+		}
+	} else {
+		if ip := net.ParseIP(host); ip != nil && !publicIP(ip) {
 			return detail("base_url", "private addresses are not allowed")
 		}
-		if strings.EqualFold(v.Hostname(), "localhost") {
+		if blockedStrictHost(host) {
 			return detail("base_url", "private addresses are not allowed")
 		}
 	}
@@ -218,4 +234,30 @@ func publicIP(ip net.IP) bool {
 		}
 	}
 	return true
+}
+
+// blockedInsecureIP is the address class the relaxed policy still refuses:
+// link-local (including the cloud metadata endpoint), CGNAT (including
+// 100.100.100.200), unspecified, multicast and broadcast. Private, loopback and
+// IPv6 ULA targets are the point of the relaxed policy.
+func blockedInsecureIP(ip net.IP) bool {
+	if ip == nil || ip.IsUnspecified() || ip.IsMulticast() || ip.IsLinkLocalUnicast() || ip.Equal(net.IPv4bcast) {
+		return true
+	}
+	_, cgnat, _ := net.ParseCIDR("100.64.0.0/10")
+	return cgnat.Contains(ip)
+}
+
+// blockedStrictHost rejects LAN and metadata aliases that would bypass the
+// strict address policy without a DNS lookup.
+func blockedStrictHost(host string) bool {
+	h := strings.ToLower(strings.TrimSuffix(host, "."))
+	return h == "localhost" || strings.HasSuffix(h, ".localhost") || strings.HasSuffix(h, ".local") || h == "metadata.google.internal"
+}
+
+// blockedRelaxedHost keeps cloud metadata aliases unreachable even when the
+// administrator relaxes the policy. localhost and .local are ordinary LAN
+// targets and stay available.
+func blockedRelaxedHost(host string) bool {
+	return strings.ToLower(strings.TrimSuffix(host, ".")) == "metadata.google.internal"
 }
