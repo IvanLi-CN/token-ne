@@ -8,6 +8,18 @@ afterEach(() => {
 });
 
 describe("demo route trace routes", () => {
+  it("returns only names for the requested directory IDs", async () => {
+    const state = createDemoState("live-conversation");
+    const { id, name } = state.upstreams[0];
+    const restore = installMockTransport(state);
+    try {
+      const response = await fetch(`/api/upstreams/names?id=${id}&id=missing`);
+      expect(await response.json()).toEqual({ data: [{ id, name }] });
+    } finally {
+      restore();
+    }
+  });
+
   it("serves conversation traces and upstream terminal/touched counts", async () => {
     const state = createDemoState("live-conversation");
     const restore = installMockTransport(state);

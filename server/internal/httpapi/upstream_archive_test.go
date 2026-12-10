@@ -107,6 +107,9 @@ func TestUpstreamArchiveHTTPContract(t *testing.T) {
 	if w = bearer("/api/upstreams"); w.Code != 200 || !strings.Contains(w.Body.String(), "active-upstream") {
 		t.Fatalf("system key active list: %d %s", w.Code, w.Body.String())
 	}
+	if w = bearer("/api/upstreams/names?id=" + activeID); w.Code != 401 {
+		t.Fatalf("name lookup requires an administrator session: %d %s", w.Code, w.Body.String())
+	}
 
 	if w = request(h, cfg, cookie, "DELETE", "/api/upstreams/"+activeID, ""); w.Code != 204 {
 		t.Fatalf("delete archives: %d %s", w.Code, w.Body.String())
@@ -173,5 +176,33 @@ func TestUpstreamArchiveHTTPContract(t *testing.T) {
 	}
 	if w = request(h, cfg, cookie, "POST", "/api/upstreams/"+archivedID+"/archive", `{"reason":"`+strings.Repeat("x", 1025)+`"}`); w.Code != 422 {
 		t.Fatalf("oversize reason: %d %s", w.Code, w.Body.String())
+	}
+}
+
+func TestUpstreamNamesHTTPContract(t *testing.T) {
+	h, repo, cfg, cookie := testAPI(t)
+	active, disabled, archived, missing := uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString()
+	repo.upstreams[active] = archivedTestUpstream(t, active, "active", false)
+	u := archivedTestUpstream(t, disabled, "disabled", false)
+	u.Enabled = false
+	repo.upstreams[disabled] = u
+	repo.upstreams[archived] = archivedTestUpstream(t, archived, "archived", true)
+
+	const path = "/api/upstreams/names"
+	target := path + "?id=" + disabled + "&id=" + disabled + "&id=" + archived + "&id=" + missing
+	w := request(h, cfg, cookie, "GET", target, "")
+	if want := `{"data":[{"id":"` + disabled + `","name":"disabled"}]}`; w.Code != 200 || strings.TrimSpace(w.Body.String()) != want {
+		t.Fatalf("name projection: %d %s", w.Code, w.Body.String())
+	}
+	contract(t, path, "GET", w)
+	w = request(h, cfg, cookie, "GET", path+"?id="+missing, "")
+	if w.Code != 200 || strings.TrimSpace(w.Body.String()) != `{"data":[]}` {
+		t.Fatalf("unknown upstream: %d %s", w.Code, w.Body.String())
+	}
+	for _, target := range []string{path, path + "?id=bad", path + "?id=" + active + strings.Repeat("&id="+active, 100)} {
+		w := request(h, cfg, cookie, "GET", target, "")
+		if w.Code != 422 {
+			t.Fatalf("invalid ID selection: %d %s", w.Code, w.Body.String())
+		}
 	}
 }

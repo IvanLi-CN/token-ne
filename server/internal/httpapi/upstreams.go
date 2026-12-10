@@ -88,6 +88,35 @@ func (a *API) listUpstreams(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, 200, map[string]any{"data": views})
 }
+
+func (a *API) listUpstreamNames(w http.ResponseWriter, r *http.Request) {
+	const maxIDs = 100
+	values := r.URL.Query()["id"]
+	if len(values) == 0 || len(values) > maxIDs {
+		fail(w, r, 422, "validation_failed", "invalid upstream ID count", detail("id", "must contain 1 to 100 IDs"))
+		return
+	}
+	ids := make([]string, 0, len(values))
+	seen := make(map[string]struct{}, len(values))
+	for _, value := range values {
+		id, err := uuid.Parse(value)
+		if err != nil || id.String() != value {
+			fail(w, r, 422, "validation_failed", "invalid upstream ID", detail("id", "must be a canonical UUID"))
+			return
+		}
+		if _, ok := seen[value]; !ok {
+			ids = append(ids, value)
+			seen[value] = struct{}{}
+		}
+	}
+	names, err := a.repo.UpstreamNames(r.Context(), ids)
+	if err != nil {
+		storageError(w, r, err, "")
+		return
+	}
+	writeJSON(w, 200, map[string]any{"data": names})
+}
+
 func (a *API) getUpstream(w http.ResponseWriter, r *http.Request) {
 	if !validUUID(w, r, "upstream_id") {
 		return

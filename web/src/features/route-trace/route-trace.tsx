@@ -3,6 +3,7 @@ import { Button, StatusBadge } from "../../components/primitives";
 import { displayMs, displayTime } from "../overview/usage";
 import { type AttemptFact, outcomeLabel, outcomeTone, type RequestDetail } from "../requests/api";
 import type { RouteTraceRequest } from "./api";
+import { attemptUpstreamName, useTraceUpstreamNames } from "./upstream-names";
 
 const decisionReasonLabels: Record<string, string> = {
   affinity_exact_binding: "精确绑定命中",
@@ -169,9 +170,13 @@ export function traceFromDetail(row: RequestDetail): RouteTraceRequest {
   };
 }
 
-function upstreamLabel(trace: RouteTraceRequest, upstreamId: string) {
-  const attempt = trace.attempts.find((item) => item.upstream_id === upstreamId);
-  return attempt?.upstream_name ?? upstreamId.slice(0, 8);
+type TraceNameProps = {
+  trace: RouteTraceRequest;
+  names: ReadonlyMap<string, string> | undefined;
+};
+
+function upstreamLabel(trace: RouteTraceRequest, names: TraceNameProps["names"], id: string) {
+  return attemptUpstreamName(trace, id) || names?.get(id) || id.slice(0, 8);
 }
 
 function candidateOrder(trace: RouteTraceRequest, attempt: AttemptFact) {
@@ -269,7 +274,7 @@ function upstreamRelation(trace: RouteTraceRequest, focusUpstreamId: string) {
   return here > 0 ? "转出" : "";
 }
 
-function TraceDecision({ trace }: { trace: RouteTraceRequest }) {
+function TraceDecision({ trace, names }: TraceNameProps) {
   const snapshot = trace.route_trace;
   if (!snapshot) {
     return <p className="route-trace-missing">决策依据未记录 · 仅显示尝试结果</p>;
@@ -294,7 +299,7 @@ function TraceDecision({ trace }: { trace: RouteTraceRequest }) {
         <dt>选中候选</dt>
         <dd>
           <span>#{decision?.selected_candidate_order ?? selected?.order ?? "—"}</span>
-          {selected ? <span>{upstreamLabel(trace, selected.upstream_id)}</span> : null}
+          {selected ? <span>{upstreamLabel(trace, names, selected.upstream_id)}</span> : null}
           <code>{decision?.selected_upstream_id ?? selected?.upstream_id ?? "—"}</code>
         </dd>
       </div>
@@ -327,7 +332,7 @@ function TraceDecision({ trace }: { trace: RouteTraceRequest }) {
                 <span>
                   目标：
                   {affinity.target_upstream_id
-                    ? upstreamLabel(trace, affinity.target_upstream_id)
+                    ? upstreamLabel(trace, names, affinity.target_upstream_id)
                     : "无"}
                 </span>
               </summary>
@@ -367,7 +372,7 @@ function TraceDecision({ trace }: { trace: RouteTraceRequest }) {
   );
 }
 
-function TraceCandidates({ trace }: { trace: RouteTraceRequest }) {
+function TraceCandidates({ trace, names }: TraceNameProps) {
   const snapshot = trace.route_trace;
   if (!snapshot) return null;
   return (
@@ -384,7 +389,7 @@ function TraceCandidates({ trace }: { trace: RouteTraceRequest }) {
             data-selected={candidate.selected ? "true" : undefined}
             title={`${candidate.upstream_id} · ${candidate.state} · ${candidate.reason_code ?? ""}`}
           >
-            <b>#{order}</b> {upstreamLabel(trace, candidate.upstream_id)}
+            <b>#{order}</b> {upstreamLabel(trace, names, candidate.upstream_id)}
             {candidate.upstream_model ? <code>{candidate.upstream_model}</code> : null}
             {candidate.tier ? <span>{labelOf(tierLabels, candidate.tier)}</span> : null}
             <span>{labelOf(candidateStateLabels, candidate.state)}</span>
@@ -406,7 +411,7 @@ function TraceCandidates({ trace }: { trace: RouteTraceRequest }) {
           data-excluded="true"
           title={excluded.upstream_id}
         >
-          {upstreamLabel(trace, excluded.upstream_id)}
+          {upstreamLabel(trace, names, excluded.upstream_id)}
           <span>{labelOf(excludedReasonLabels, excluded.reason)}</span>
         </span>
       ))}
@@ -489,7 +494,7 @@ function TraceAttempts({
   );
 }
 
-function CompactDecision({ trace }: { trace: RouteTraceRequest }) {
+function CompactDecision({ trace, names }: TraceNameProps) {
   const snapshot = trace.route_trace;
   if (!snapshot) return <span>决策依据未记录</span>;
   const decision = snapshot.resolution?.decision;
@@ -498,7 +503,9 @@ function CompactDecision({ trace }: { trace: RouteTraceRequest }) {
       <span>选择依据：{decision ? labelOf(decisionReasonLabels, decision.code) : "未记录"}</span>
       <span>
         目标：
-        {decision?.selected_upstream_id ? upstreamLabel(trace, decision.selected_upstream_id) : "—"}
+        {decision?.selected_upstream_id
+          ? upstreamLabel(trace, names, decision.selected_upstream_id)
+          : "—"}
       </span>
       <span>
         绑定方式：
@@ -508,7 +515,7 @@ function CompactDecision({ trace }: { trace: RouteTraceRequest }) {
   );
 }
 
-function CompactDetails({ trace }: { trace: RouteTraceRequest }) {
+function CompactDetails({ trace, names }: TraceNameProps) {
   const snapshot = trace.route_trace;
   const decision = snapshot?.resolution?.decision;
   const resolution = snapshot?.resolution;
@@ -516,7 +523,7 @@ function CompactDetails({ trace }: { trace: RouteTraceRequest }) {
   return (
     <details className="route-trace-compact-details">
       <summary className="route-trace-compact-reason">
-        <CompactDecision trace={trace} />
+        <CompactDecision trace={trace} names={names} />
       </summary>
       <div className="route-trace-compact-body">
         <div className="route-trace-compact-highlights">
@@ -536,17 +543,17 @@ function CompactDetails({ trace }: { trace: RouteTraceRequest }) {
             <span className="route-trace-compact-chip">代际：{affinity.generation}</span>
           ) : null}
         </div>
-        <CompactCandidates trace={trace} />
+        <CompactCandidates trace={trace} names={names} />
         <details className="route-trace-technical">
           <summary>技术详情</summary>
-          <TraceDecision trace={trace} />
+          <TraceDecision trace={trace} names={names} />
         </details>
       </div>
     </details>
   );
 }
 
-function CompactCandidates({ trace }: { trace: RouteTraceRequest }) {
+function CompactCandidates({ trace, names }: TraceNameProps) {
   const snapshot = trace.route_trace;
   if (!snapshot) return null;
   return (
@@ -558,13 +565,17 @@ function CompactCandidates({ trace }: { trace: RouteTraceRequest }) {
           title={candidate.reason_code}
         >
           <span>#{candidate.order ?? index + 1}</span>
-          <span title={candidate.upstream_id}>{upstreamLabel(trace, candidate.upstream_id)}</span>
+          <span title={candidate.upstream_id}>
+            {upstreamLabel(trace, names, candidate.upstream_id)}
+          </span>
           <span>{labelOf(candidateReasonLabels, candidate.reason_code)}</span>
         </span>
       ))}
       {(snapshot.excluded ?? []).map((excluded) => (
         <span key={`${excluded.upstream_id}-${excluded.reason}`} title={excluded.reason}>
-          <span title={excluded.upstream_id}>{upstreamLabel(trace, excluded.upstream_id)}</span>
+          <span title={excluded.upstream_id}>
+            {upstreamLabel(trace, names, excluded.upstream_id)}
+          </span>
           <span>{labelOf(excludedReasonLabels, excluded.reason)}</span>
         </span>
       ))}
@@ -591,6 +602,7 @@ export function RouteTraceList({
   compact?: boolean;
   focusUpstreamId?: string;
 }) {
+  const names = useTraceUpstreamNames(traces);
   if (traces.length === 0) {
     return <p className="muted">没有记录到路由轨迹。</p>;
   }
@@ -653,8 +665,12 @@ export function RouteTraceList({
                 </Button>
               ) : null}
             </header>
-            {compact ? <CompactDetails trace={trace} /> : <TraceDecision trace={trace} />}
-            {compact ? null : <TraceCandidates trace={trace} />}
+            {compact ? (
+              <CompactDetails trace={trace} names={names} />
+            ) : (
+              <TraceDecision trace={trace} names={names} />
+            )}
+            {compact ? null : <TraceCandidates trace={trace} names={names} />}
             <TraceAttempts trace={trace} compact={compact} terminalContent={terminalContent} />
           </li>
         ))}

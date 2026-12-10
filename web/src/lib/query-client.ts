@@ -22,6 +22,7 @@ export const queryKeys = {
   models: ["models"] as const,
   upstreamProviders: ["upstream-providers"] as const,
   upstreams: ["upstreams"] as const,
+  upstreamName: (id: string) => ["upstreams", "name", id] as const,
   upstreamsTrash: ["upstreams", "trash"] as const,
   upstreamsIncludingArchived: ["upstreams", "including-archived"] as const,
   egressProxies: ["egress-proxies"] as const,

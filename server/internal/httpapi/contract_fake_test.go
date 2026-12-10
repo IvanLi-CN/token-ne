@@ -349,6 +349,15 @@ func (f *fakeRepo) UpstreamsByState(_ context.Context, state string) ([]store.Up
 	}
 	return out, nil
 }
+func (f *fakeRepo) UpstreamNames(_ context.Context, ids []string) ([]store.UpstreamName, error) {
+	out := make([]store.UpstreamName, 0, len(ids))
+	for _, id := range ids {
+		if u, ok := f.upstreams[id]; ok && u.ArchivedAt == nil {
+			out = append(out, store.UpstreamName{ID: id, Name: u.Name})
+		}
+	}
+	return out, nil
+}
 func (f *fakeRepo) ArchivedUpstreams(_ context.Context) ([]store.UpstreamTrash, error) {
 	out := []store.UpstreamTrash{}
 	for _, u := range f.upstreams {

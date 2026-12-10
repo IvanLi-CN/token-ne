@@ -32,6 +32,7 @@
 
 - 系统 MUST 为每个进入转发的网关请求记录一份决策时快照：请求模型、解析后模型、命中的规则（规则 ID、作用域、position、exact/glob）、亲和选择（source、epoch、generation、目标上游、绑定来源、最近成功上游、hard、blocked）、首个候选的结构化选择依据（`code`、`selected_candidate_order`、`selected_upstream_id`、`tier`、`binding_source`、`binding_generation`、`recent_success`）、按顺序排列的候选（上游 ID、上游模型、档位、顺序、状态、`reason_code`）与被排除的绑定及原因。无亲和时按最近成功、档位、会话级确定性哈希与上游 ID 排序。
 - 决策依据 MUST 使用封闭代码与字段表达；MUST NOT 用自然语言段落替代。UI MUST 显示 `resolution.decision.code`、选中候选、规则、亲和字段、`recent_success`、档位，以及每个候选的 `reason_code`。
+- 候选、排除项和决策目标的上游名称 MUST 优先使用同请求的尝试数据，其次使用当前上游目录，最后回落到上游 ID 的前 8 位。目录名称仅用于展示，MUST NOT 写回决策快照。已有目录时 MUST NOT 发起补查；没有目录时 MAY 按缺失 ID 批量读取名称，且 MUST NOT 跟随轨迹轮询重复查询未过期的名称或查无结果。
 - 快照 MUST 来自决策时的 core 配置与亲和状态，MUST NOT 由控制面按之后的配置重算。
 - 快照 MUST 有界：候选、排除项与最近成功上游各最多 8 条，字符串最多 64 个字符（请求/解析模型最多 256，上游模型最多 128），超出时截断并置 `truncated`。
 - 未命中任何规则时 MUST 记录 `model_id` 回落；没有亲和键或亲和关闭时 `affinity` MUST 为 `null`，MUST NOT 伪造 `fresh`。
@@ -242,7 +243,7 @@
 
 ## Visual Evidence
 
-- None
+- ![会话路由轨迹显示未尝试候选的上游名称](./assets/route-trace-candidate-names.png)
 
 ## References
 
