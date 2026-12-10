@@ -168,7 +168,7 @@
 - 预设应用与替换动作 MUST 只在管理面发生；不得改变用量事件 schema、计费归属或请求详情字段。
 - core MUST 在请求日志中保留现有上游 ID 与请求 ID；不得把派生会话头原文写入日志。
 - Inputs: 审计事件、上游变更；Outputs: 可追溯的变更记录。
-- Acceptance: 审计详情能看到 `provider_preset=openrouter`、`provider_catalog_version=1` 与 `compatibility` 变更键，但看不到 `X-Title` 值或 `thinking` 内容。
+- Acceptance: 审计详情能看到 `provider_preset=openrouter`、`provider_catalog_version=2` 与 `compatibility` 变更键，但看不到 `X-Title` 值或 `thinking` 内容。
 
 ### REQ-UPP-015 — 初始目录与验收
 
@@ -187,6 +187,7 @@
 | `fireworks` | Fireworks | `https://api.fireworks.ai/inference` | — | — | `wire_protocol=openai_chat_completions` |
 | `opencode-zen` | OpenCode Zen | `https://opencode.ai/inference` | — | — | 按量付费 |
 | `opencode-go` | OpenCode Go | `https://opencode.ai/inference/go/openai` | `session_header: x-opencode-session`（affinity，hash） | — | 下游零改动 |
+| `commandcode` | Command Code | `https://api.commandcode.ai/provider` | — | — | Provider API；Claude 模型仅 `/v1/messages`，不在本期 |
 | `zhipu` | 智谱 GLM | `https://open.bigmodel.cn/api/paas/v4` | `endpoint_paths.chat_completions=/chat/completions`；`thinking`、`reasoning_effort` | `tool_choice` → auto；`json_schema` → `json_object`；`user_id`/`request_id` 约束 | `wire_protocol=openai_chat_completions` |
 | `perplexity` | Perplexity | `https://api.perplexity.ai` | `endpoint_paths.chat_completions=/chat/completions` | — | `wire_protocol=openai_chat_completions` |
 

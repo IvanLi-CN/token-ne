@@ -6,3 +6,4 @@
 - 后续：实现完成后在本文件记录 rollout、兼容性与替换关系，不复制 ADR 的完整取舍理由。
 
 - 2026-12-09：完成控制面、core 与 Web 实现；迁移 `00052_upstream_provider_presets.sql`；新增五项 core capability 与按 core 声明的快照过滤。
+- 2026-12-10：目录新增 Command Code Provider API（`commandcode`），目录版本升到 2。

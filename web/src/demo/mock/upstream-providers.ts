@@ -166,6 +166,13 @@ export const demoProviderCatalog: ProviderPreset[] = [
     docs_url: "https://opencode.ai/docs/console/go",
   },
   {
+    id: "commandcode",
+    label: "Command Code",
+    base_url: "https://api.commandcode.ai/provider",
+    auth_style: "bearer",
+    docs_url: "https://commandcode.ai/docs/provider",
+  },
+  {
     id: "zhipu",
     label: "智谱 GLM",
     base_url: "https://open.bigmodel.cn/api/paas/v4",
