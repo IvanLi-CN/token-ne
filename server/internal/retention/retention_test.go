@@ -12,26 +12,30 @@ import (
 )
 
 type fakeStore struct {
-	task       store.ScheduledTask
-	claimOK    bool
-	claimErr   error
-	dueTasks   []store.ScheduledTask
-	dueErr     error
-	startErr   error
-	usage      []int64
-	audit      []int64
-	usageErr   error
-	auditErr   error
-	renewErr   error
-	usageCalls int
-	auditCalls int
-	renewCalls int
-	started    []string
-	runID      string
-	runStatus  string
-	runSummary any
-	runErr     *string
-	finishArgs struct {
+	task          store.ScheduledTask
+	claimOK       bool
+	claimErr      error
+	dueTasks      []store.ScheduledTask
+	dueErr        error
+	startErr      error
+	usage         []int64
+	audit         []int64
+	usageErr      error
+	auditErr      error
+	renewErr      error
+	usageCalls    int
+	auditCalls    int
+	renewCalls    int
+	rollupRows    int64
+	rollupErr     error
+	rollupFloor   time.Time
+	rollupFloorOK bool
+	started       []string
+	runID         string
+	runStatus     string
+	runSummary    any
+	runErr        *string
+	finishArgs    struct {
 		key            string
 		success        bool
 		lastError      *string
@@ -93,6 +97,14 @@ func (f *fakeStore) RenewScheduledTaskLease(context.Context, string, time.Durati
 	return f.renewErr
 }
 
+func (f *fakeStore) RollupUsage(context.Context, time.Time, time.Time) (int64, error) {
+	return f.rollupRows, f.rollupErr
+}
+
+func (f *fakeStore) RollupFloor(context.Context) (time.Time, bool, error) {
+	return f.rollupFloor, f.rollupFloorOK, nil
+}
+
 func (f *fakeStore) PruneUsage(context.Context, time.Time, int) (int64, error) {
 	if f.usageErr != nil {
 		return 0, f.usageErr
@@ -150,8 +162,8 @@ func TestScheduledRunPrunesAndSchedulesNext(t *testing.T) {
 	if fake.usageCalls != 3 || fake.auditCalls != 3 {
 		t.Fatalf("prune calls usage=%d audit=%d, want 3 each", fake.usageCalls, fake.auditCalls)
 	}
-	if fake.renewCalls != 3 {
-		t.Fatalf("renew calls = %d, want 3", fake.renewCalls)
+	if fake.renewCalls != 4 {
+		t.Fatalf("renew calls = %d, want 4", fake.renewCalls)
 	}
 	var summary map[string]any
 	if err := json.Unmarshal(run.Summary, &summary); err != nil {
@@ -266,5 +278,22 @@ func TestSchedulerRunsDueTask(t *testing.T) {
 	}
 	if fake.runStatus != "succeeded" || !fake.finishArgs.success {
 		t.Fatalf("run=%q finish=%v", fake.runStatus, fake.finishArgs.success)
+	}
+}
+
+func TestRollupFailureSkipsPrune(t *testing.T) {
+	task := scheduledTask()
+	fake := &fakeStore{task: task, rollupErr: errors.New("rollup unavailable"), rollupFloor: time.Now().Add(-time.Hour), rollupFloorOK: true}
+	service := &Service{Store: fake, RetentionDays: 30}
+
+	run, err := service.runOnce(context.Background(), "scheduled", store.Audit{}, task)
+	if err == nil || !strings.Contains(err.Error(), "rollup usage before prune") {
+		t.Fatalf("run error = %v", err)
+	}
+	if fake.usageCalls != 0 || fake.auditCalls != 0 {
+		t.Fatalf("prune ran after rollup failure: usage=%d audit=%d", fake.usageCalls, fake.auditCalls)
+	}
+	if run.Status != "failed" || fake.finishArgs.success {
+		t.Fatalf("run=%q finish success=%v", run.Status, fake.finishArgs.success)
 	}
 }

@@ -272,6 +272,25 @@ export const usageRoutes: Route[] = [
   },
   {
     method: "GET",
+    pattern: /^\/usage\/rollups$/,
+    handler: (state, call) => {
+      const { from, to } = rangeParams(call.url);
+      const requested = call.url.searchParams.get("group_by");
+      const group =
+        requested === "model" ||
+        requested === "upstream" ||
+        requested === "downstream_key" ||
+        requested === "source"
+          ? requested
+          : "reasoning_effort";
+      const limit = asNumber(call.url.searchParams.get("limit")) ?? 50;
+      return json({
+        data: breakdown(state.requests, from, to, group, "gateway").slice(0, limit),
+      });
+    },
+  },
+  {
+    method: "GET",
     pattern: /^\/requests$/,
     handler: (state, call) => {
       const { from, to } = rangeParams(call.url);

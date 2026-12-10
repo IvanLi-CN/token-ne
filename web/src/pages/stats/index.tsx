@@ -15,6 +15,7 @@ import { usageApi } from "../../features/overview/usage";
 import { latestWindow } from "../../features/stats/derive";
 import { ModelRanking } from "../../features/stats/model-ranking";
 import { QualityPanel } from "../../features/stats/quality";
+import { ReasoningEffortTable } from "../../features/stats/reasoning-effort";
 import { SourceTable } from "../../features/stats/source-table";
 import { EmptyRange, SummaryMetrics } from "../../features/stats/summary";
 import { TokenComposition } from "../../features/stats/token-composition";
@@ -62,6 +63,12 @@ export default function StatsPage({ embedded = false }: { embedded?: boolean }) 
     queryKey: queryKeys.stats({ ...filter, part: "model" }),
     queryFn: ({ signal }) => usageApi.breakdown(window, "model", signal, source || null),
     enabled: hasData,
+    ...polling,
+  });
+  const efforts = useQuery({
+    queryKey: queryKeys.stats({ ...filter, part: "reasoning_effort" }),
+    queryFn: ({ signal }) => usageApi.rollups(window, "reasoning_effort", signal, 20),
+    enabled: hasData && (!source || source === "gateway"),
     ...polling,
   });
   const sources = useQuery({
@@ -148,6 +155,24 @@ export default function StatsPage({ embedded = false }: { embedded?: boolean }) 
               />
             </div>
           </section>
+          {!source || source === "gateway" ? (
+            <section className="surface-card" aria-labelledby="stats-reasoning">
+              <div className="panel-heading">
+                <div>
+                  <h2 id="stats-reasoning">思考等级（网关）</h2>
+                  <p className="muted">来自长期小时汇总；只含网关来源，导入历史不计入。</p>
+                </div>
+              </div>
+              <div className="px-6 pb-6">
+                <ReasoningEffortTable
+                  rows={efforts.data ?? []}
+                  loading={efforts.isPending}
+                  error={efforts.isError ? efforts.error.message : undefined}
+                  onRetry={() => void efforts.refetch()}
+                />
+              </div>
+            </section>
+          ) : null}
           <section className="surface-card" aria-labelledby="stats-quality">
             <div className="panel-heading">
               <div>

@@ -43,6 +43,8 @@ type Store interface {
 	FinishScheduledTaskRun(context.Context, string, string, any, *string) error
 	FinishScheduledTask(context.Context, string, bool, *string, *time.Time, *time.Time, bool, store.Audit) error
 	RenewScheduledTaskLease(context.Context, string, time.Duration, time.Time) error
+	RollupUsage(context.Context, time.Time, time.Time) (int64, error)
+	RollupFloor(context.Context) (time.Time, bool, error)
 	PruneUsage(context.Context, time.Time, int) (int64, error)
 	PruneAudit(context.Context, time.Time, int) (int64, error)
 	PruneRouteRejections(context.Context, time.Time, int) (int64, error)
@@ -54,6 +56,9 @@ type Service struct {
 	Store       Store
 	Timezone    string
 	TimezoneSet bool
+	// RetentionDays mirrors USAGE_RETENTION_DAYS. A fresh deployment first
+	// rolls up the retained window before the first prune.
+	RetentionDays int
 }
 
 // RunScheduler claims due retention tasks and prunes until ctx ends.
@@ -123,10 +128,24 @@ func (s *Service) runOnce(ctx context.Context, trigger string, audit store.Audit
 	}
 
 	now := time.Now().UTC()
+	var rollupRows int64
+	var rollupErr error
+	if task.LastStartedAt != nil {
+		if err := s.renewLease(ctx, TaskKey, Lease, *task.LastStartedAt); err != nil {
+			rollupErr = fmt.Errorf("lease was lost before rollup: %w", err)
+		} else {
+			rollupRows, rollupErr = s.rollupBeforePrune(ctx, now)
+		}
+	} else {
+		rollupRows, rollupErr = s.rollupBeforePrune(ctx, now)
+	}
 	var usageEvents, auditEvents, rejections int64
 	batches := 0
 	var firstErr error
-	for batches < MaxBatches {
+	if rollupErr != nil {
+		firstErr = fmt.Errorf("rollup usage before prune: %w", rollupErr)
+	}
+	for batches < MaxBatches && firstErr == nil {
 		if err := ctx.Err(); err != nil {
 			firstErr = fmt.Errorf("retention prune was interrupted: %w", err)
 			break
@@ -167,6 +186,7 @@ func (s *Service) runOnce(ctx context.Context, trigger string, audit store.Audit
 		"usage_events":     usageEvents,
 		"audit_events":     auditEvents,
 		"route_rejections": rejections,
+		"rollup_rows":      rollupRows,
 		"batches":          batches,
 	}
 	var lastError *string
@@ -181,6 +201,45 @@ func (s *Service) runOnce(ctx context.Context, trigger string, audit store.Audit
 	run.Summary, _ = json.Marshal(summary)
 	run.Error = lastError
 	return run, firstErr
+}
+
+const rollupChunk = 24 * time.Hour
+
+// rollupBeforePrune aggregates complete gateway hours before any raw event is
+// deleted. The first run on an existing deployment backfills the whole
+// retained window; later runs only refresh the last two hours for late events.
+func (s *Service) rollupBeforePrune(ctx context.Context, now time.Time) (int64, error) {
+	to := now.UTC().Truncate(time.Hour)
+	days := s.RetentionDays
+	if days <= 0 {
+		days = 30
+	}
+	cutoff := now.UTC().AddDate(0, 0, -days).Truncate(time.Hour)
+	from := to.Add(-2 * time.Hour)
+	floor, ok, err := s.Store.RollupFloor(ctx)
+	if err != nil {
+		return 0, fmt.Errorf("read rollup floor: %w", err)
+	}
+	if !ok || floor.After(cutoff) {
+		from = cutoff
+	}
+	if !from.Before(to) {
+		return 0, nil
+	}
+	var rows int64
+	for start := from; start.Before(to); {
+		end := start.Add(rollupChunk)
+		if end.After(to) {
+			end = to
+		}
+		n, err := s.Store.RollupUsage(ctx, start, end)
+		if err != nil {
+			return rows, fmt.Errorf("aggregate %s..%s: %w", start, end, err)
+		}
+		rows += n
+		start = end
+	}
+	return rows, nil
 }
 
 func (s *Service) finishRun(ctx context.Context, runID, status string, summary any, errMessage *string) error {

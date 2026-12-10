@@ -282,6 +282,14 @@ func (r *subscriptionRepo) PruneUsage(context.Context, time.Time, int) (int64, e
 	return 0, nil
 }
 
+func (r *subscriptionRepo) RollupUsage(context.Context, time.Time, time.Time) (int64, error) {
+	return 0, nil
+}
+
+func (r *subscriptionRepo) RollupFloor(context.Context) (time.Time, bool, error) {
+	return time.Time{}, false, nil
+}
+
 func (r *subscriptionRepo) PruneAudit(context.Context, time.Time, int) (int64, error) {
 	r.pruneAudits++
 	return 0, nil
