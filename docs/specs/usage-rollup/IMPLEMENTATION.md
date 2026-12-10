@@ -4,9 +4,9 @@
 
 ## 已实现
 
-- `00052_usage_rollup_hourly.sql`：小时汇总表、维度唯一索引与小时索引。
-- `00053_usage_rollup_latency.sql`：固定对数桶的延迟/首字节直方图与 TTFT 总和。
-- `00054_usage_rollup_progress.sql`：持久化回填游标与待重算小时。
+- `00053_usage_rollup_hourly.sql`：小时汇总表、维度唯一索引与小时索引。
+- `00054_usage_rollup_latency.sql`：固定对数桶的延迟/首字节直方图与 TTFT 总和。
+- `00055_usage_rollup_progress.sql`：持久化回填游标与待重算小时。
 - `store.RollupUsage`：按 UTC 小时聚合网关事件，整桶 upsert，包含全部 token 维度、费用、`reasoning_effort` 与延迟直方图。
 - `store.RollupProgress` / `SetRollupResume` / `ClearRollupResume`：保留期任务用持久游标续跑并判断覆盖。
 - `retention.prune`：清理前先汇总；回填游标保证失败后从断点继续，汇总失败时跳过本次清理。
