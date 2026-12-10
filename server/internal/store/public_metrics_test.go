@@ -43,8 +43,8 @@ func TestPublicTokenUsageFixedTrendsAndRetention(t *testing.T) {
 		at                  time.Time
 		tokens              int64
 	}{{ids[0], "current", "gateway", currentDay, 25}, {ids[1], "prior", "gateway", priorDay, 10}, {ids[2], "old", "imported-old", oldDay, 7}, {ids[3], "rollup:1700000000", "imported-rollup", rollup, 900}} {
-		if _, err := repo.Pool.Exec(ctx, `insert into usage_events(event_id,request_id,occurred_at,source,total_tokens,request_count)
- values($1,$2,$3,$4,$5,1)`, row.id, row.request, row.at, row.source, row.tokens); err != nil {
+		if _, err := repo.Pool.Exec(ctx, `insert into usage_events(event_id,request_id,occurred_at,source,outcome,total_tokens,request_count)
+values($1,$2,$3,$4,'success',$5,1)`, row.id, row.request, row.at, row.source, row.tokens); err != nil {
 			t.Fatalf("insert %d: %v", i, err)
 		}
 	}
