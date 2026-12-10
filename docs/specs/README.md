@@ -57,4 +57,4 @@
 |route-trace|active|主链路已实现；全量验证与真实 PostgreSQL 迁移验证待补|`route-trace/SPEC.md`|-|逐尝试事实、决策快照、转发前拒绝与请求/会话/上游轨迹；终态记账不变|
 |navigation-ia|active|Web 已实现；本地测试与构建通过，视觉证据待补|`navigation-ia/SPEC.md`|-|一级导航收敛为 7 项、实时视图提升、总览/记录/分析合并、上游实时/列表/模型展示形式、系统 → 访问密钥|
 |upstream-tier-board|active|已实现；CI 通过，视觉证据已确认|`upstream-tier-board/SPEC.md`|-|档位下移到绑定（上游 × 系统模型），上游档位为缺省；上游界面新增“模型”档位看板与窄写入接口|
-|usage-rollup|active|后端小时汇总、延迟直方图、断点续跑、迟到小时重算、可配置汇总保留、汇总读面、思考等级统计区，以及统计页与总览页长期切换已实现；真实 PostgreSQL 验证通过|`usage-rollup/SPEC.md`|-|网关小时汇总、思考等级维度、幂等重算、清理前保护与长期查询|
+|usage-rollup|active|后端小时汇总、延迟直方图、断点续跑、迟到小时重算、可配置汇总保留、汇总读面、思考等级统计区，以及统计页与总览页长期切换已实现；PostgreSQL 19 全量验证通过|`usage-rollup/SPEC.md`|-|网关小时汇总、思考等级维度、幂等重算、清理前保护与长期查询|
