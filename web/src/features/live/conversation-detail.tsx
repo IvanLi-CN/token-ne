@@ -422,6 +422,7 @@ function ConversationRouteSection({ affinityKey }: { affinityKey: ConversationAf
     ],
     queryFn: ({ signal }) =>
       listConversationRequests(affinityKey, null, signal, CONVERSATION_TRACE_LIMIT),
+    refetchInterval: 5_000,
     enabled: routeTraceEnabled,
   });
   const merged = useMemo(

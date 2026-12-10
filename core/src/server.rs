@@ -858,7 +858,7 @@ async fn inference(State(state): State<ServerState>, req: Request) -> Response {
         return api_error(StatusCode::FORBIDDEN, "model_not_allowed");
     }
     let endpoint = routing::Endpoint::of(parts.uri.path());
-    let mut candidates = routing::candidates_for(
+    let candidates = routing::candidates_for(
         config,
         &resolution.model.model_id,
         resolution.upstream_id,
@@ -927,13 +927,7 @@ async fn inference(State(state): State<ServerState>, req: Request) -> Response {
             StatusCode::SERVICE_UNAVAILABLE,
         );
     }
-    let cooled = cooled_candidates(&state, &candidates, &resolution_model);
-    candidates.retain(|candidate| {
-        !state
-            .core
-            .ratelimit
-            .cooling(&candidate.upstream.id, &resolution_model)
-    });
+    let (cooled, mut candidates) = split_cooled_candidates(&state, candidates, &resolution_model);
     if candidates.is_empty() && had_candidates {
         record_rejection(
             &state,
@@ -1092,21 +1086,25 @@ fn record_rejection(
     });
 }
 
-fn cooled_candidates<'a>(
+fn split_cooled_candidates<'a>(
     state: &ServerState,
-    candidates: &[routing::Candidate<'a>],
+    candidates: Vec<routing::Candidate<'a>>,
     model_id: &str,
-) -> Vec<routing::Candidate<'a>> {
-    candidates
-        .iter()
-        .copied()
-        .filter(|candidate| {
-            state
-                .core
-                .ratelimit
-                .cooling(&candidate.upstream.id, model_id)
-        })
-        .collect()
+) -> (Vec<routing::Candidate<'a>>, Vec<routing::Candidate<'a>>) {
+    let mut cooled = Vec::new();
+    let mut retained = Vec::with_capacity(candidates.len());
+    for candidate in candidates {
+        if state
+            .core
+            .ratelimit
+            .cooling(&candidate.upstream.id, model_id)
+        {
+            cooled.push(candidate);
+        } else {
+            retained.push(candidate);
+        }
+    }
+    (cooled, retained)
 }
 
 fn model_not_found(state: &ServerState, config: &crate::config::Config) -> Response {
@@ -1226,7 +1224,7 @@ async fn image(State(state): State<ServerState>, req: Request) -> Response {
         return api_error(StatusCode::FORBIDDEN, "model_not_allowed");
     }
     let endpoint = routing::Endpoint::of(parts.uri.path());
-    let mut candidates = routing::candidates_for(
+    let candidates = routing::candidates_for(
         config,
         &resolution.model.model_id,
         resolution.upstream_id,
@@ -1253,13 +1251,8 @@ async fn image(State(state): State<ServerState>, req: Request) -> Response {
             StatusCode::SERVICE_UNAVAILABLE,
         );
     }
-    let cooled = cooled_candidates(&state, &candidates, &resolution.model.model_id);
-    candidates.retain(|candidate| {
-        !state
-            .core
-            .ratelimit
-            .cooling(&candidate.upstream.id, &resolution.model.model_id)
-    });
+    let (cooled, candidates) =
+        split_cooled_candidates(&state, candidates, &resolution.model.model_id);
     if candidates.is_empty() && had_candidates {
         reject(body.model(), "rate_limited", StatusCode::TOO_MANY_REQUESTS);
         return rate_limited(

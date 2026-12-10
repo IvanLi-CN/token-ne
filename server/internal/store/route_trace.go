@@ -140,13 +140,17 @@ func (s *Store) RecordedRoutes(ctx context.Context, eventIDs []string) (map[stri
 	if len(ids) == 0 {
 		return out, nil
 	}
-	rows, err := s.Pool.Query(ctx, `select ar.terminal_event_id,ar.request_id,r.candidates,
+	rows, err := s.Pool.Query(ctx, `with base as (
+ select terminal_event_id,request_id from request_attempts where terminal_event_id=any($1::uuid[])
+ union
+ select terminal_event_id,request_id from request_routes where terminal_event_id=any($1::uuid[])
+)
+select b.terminal_event_id,b.request_id,r.candidates,
  (select ra.error_class from request_attempts ra
-  where ra.terminal_event_id=ar.terminal_event_id and ra.retry
+  where ra.terminal_event_id=b.terminal_event_id and ra.retry
   order by ra.attempt_index limit 1)
-	from (select distinct terminal_event_id,request_id from request_attempts
- where terminal_event_id=any($1::uuid[])) ar
-	left join request_routes r on r.terminal_event_id=ar.terminal_event_id`, ids)
+	from base b
+	left join request_routes r on r.terminal_event_id=b.terminal_event_id`, ids)
 	if err != nil {
 		return nil, err
 	}

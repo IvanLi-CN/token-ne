@@ -56,7 +56,7 @@ func buildRejectionRows(rejections []usage.Rejection) []rejectionRow {
 	rows := make([]rejectionRow, 0, len(rejections))
 	seen := make(map[rejectionKey]int, len(rejections))
 	for _, r := range rejections {
-		key := rejectionKey{occurredAt: r.OccurredAt, requestID: r.RequestID, reason: r.Reason}
+		key := rejectionKey{occurredAt: r.OccurredAt.UTC(), requestID: r.RequestID, reason: r.Reason}
 		if index, ok := seen[key]; ok {
 			// A single INSERT cannot update the same conflict target twice.
 			// Merge duplicates before the upsert; the idempotency contract
