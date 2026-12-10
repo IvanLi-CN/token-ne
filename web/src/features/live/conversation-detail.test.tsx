@@ -7,9 +7,11 @@ import { createDemoLiveTransport } from "../../demo/mock/live";
 import { installMockTransport } from "../../demo/mock/transport";
 import { createDemoRuntime } from "../../demo/runtime";
 import { createQueryClient } from "../../lib/query-client";
+import type { RouteTraceRequest } from "../route-trace/api";
 import type { LiveConversation, LiveFrame, LiveRecord, LiveTopicSpec } from "./contract";
 import ConversationDetailPage, {
   conversationRoute,
+  mergeConversationTraces,
   normalizePromptCacheKey,
 } from "./conversation-detail";
 import type { LiveStreamOptions, OpenLiveStream } from "./transport";
@@ -223,6 +225,27 @@ describe("conversation route key", () => {
     expect(normalizePromptCacheKey(`${"x".repeat(300)}`)).toHaveLength(256);
     expect(normalizePromptCacheKey("  spaced  ")).toBe("spaced");
     expect(normalizePromptCacheKey("   ")).toBeNull();
+  });
+});
+
+describe("conversation trace merge", () => {
+  it("merges unseen history rows once while keeping the traced row unique", () => {
+    const traced: RouteTraceRequest = {
+      request_id: "traced-1",
+      event_id: "event-traced-1",
+      occurred_at: new Date(RECORD_EPOCH).toISOString(),
+      outcome: "success",
+      trace_source: "recorded",
+      attempts: [],
+      route_trace: null,
+    };
+    const duplicate = record(1, { request_id: "traced-1" });
+    const withoutAttempts = record(3, { attempt_count: 0 });
+    const merged = mergeConversationTraces([traced], [duplicate, withoutAttempts]);
+    expect(merged.filter((row) => row.request_id === "traced-1")).toHaveLength(1);
+    const missing = merged.find((row) => row.request_id === withoutAttempts.request_id);
+    expect(missing?.trace_source).toBe("missing");
+    expect(missing?.attempts).toEqual([]);
   });
 });
 

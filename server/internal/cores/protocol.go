@@ -206,6 +206,9 @@ func SnapshotFeatures(body []byte) ([]string, error) {
 	if enabled, ok := featureTrue(probe.Features, FeatureConversationAffinity); ok && enabled {
 		required = append(required, FeatureConversationAffinity)
 	}
+	if enabled, ok := featureTrue(probe.Features, FeatureRouteTrace); ok && enabled {
+		required = append(required, FeatureRouteTrace)
+	}
 	return required, nil
 }
 

@@ -74,7 +74,9 @@
             "duration_ms": 5000,
             "http_status": 200,
             "retry": false,
-            "terminal": true
+            "terminal": true,
+            "error_class": null,
+            "error_code": null
           }
         ],
         "route_trace": {
@@ -83,7 +85,17 @@
           "resolution": {
             "scope": "global",
             "position": 3,
-            "match": "glob"
+            "match": "glob",
+            "decision": {
+              "code": "stable_order",
+              "selected_candidate_order": 1,
+              "selected_upstream_id": "0193f0c2-7b1a-7c3e-9f00-000000000004",
+              "selected_upstream_model": "gpt-5-2026-xx",
+              "tier": "primary",
+              "binding_source": null,
+              "binding_generation": null,
+              "recent_success": false
+            }
           },
           "affinity": null,
           "candidates": [
@@ -93,7 +105,8 @@
               "tier": "primary",
               "order": 1,
               "state": "available",
-              "selected": true
+              "selected": true,
+              "reason_code": "stable_order"
             }
           ],
           "excluded": [],

@@ -181,10 +181,10 @@ impl Observation {
             // retry_schedule settles a failed attempt before the next send. A
             // later terminal failure (for example the deadline expiring while
             // waiting) describes the request, not that settled attempt, so it
-            // must not replace its real error. An attempt with no error yet
-            // (including a successful terminal response) still accepts the
-            // terminal classification.
-            if last.error_class.is_none() {
+            // must not replace its real error. A terminal attempt that has not
+            // been followed by another send still accepts the refined class
+            // (for example upstream_http_error -> upstream_protocol_error).
+            if !last.retry {
                 last.error_class = self
                     .facts
                     .error_class
@@ -215,6 +215,22 @@ impl Observation {
         );
     }
 
+    /// Record a downstream disconnect without bypassing attempt facts. The
+    /// response-body and converted-body drop guards use this instead of writing
+    /// the request fields directly.
+    pub fn client_disconnected(&mut self) {
+        self.facts.outcome = Outcome::ClientDisconnected;
+        self.facts.error_class = Some(ErrorClass::ClientDisconnected);
+        self.facts.error_code = Some(ErrorClass::ClientDisconnected.as_str().to_owned());
+        if let Some(last) = self.facts.attempt_log.last_mut()
+            && !last.retry
+            && last.error_class.is_none()
+        {
+            last.error_class = Some(ErrorClass::ClientDisconnected.as_str().to_owned());
+            last.error_code = Some(ErrorClass::ClientDisconnected.as_str().to_owned());
+        }
+    }
+
     /// Attach or clear the upstream's structured error object without
     /// changing the gateway classification. Used when the class was already
     /// set (for example a non-2xx response) or when a retry decision will call
@@ -239,8 +255,7 @@ impl Drop for Observation {
     fn drop(&mut self) {
         self.facts.duration = self.started.elapsed();
         if self.facts.status.is_none() && self.facts.outcome == Outcome::Success {
-            self.facts.outcome = Outcome::ClientDisconnected;
-            self.facts.error_class = Some(ErrorClass::ClientDisconnected);
+            self.client_disconnected();
             self.attempt_finished();
         }
         // A 2xx SSE stream that we asked to carry usage but reached its end

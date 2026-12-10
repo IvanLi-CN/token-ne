@@ -5,7 +5,7 @@
 ## Lifecycle / Compatibility
 
 - 新主题，Lifecycle 为 `active`。
-- usage event 只增加可选 `attempts[]` 与 `route_trace`；旧 core、导入历史与功能关闭期间保持无事实，不回填、不伪造。
+- usage event 增加可选 `attempts[]` 与 `route_trace`，usage batch 增加可选顶层 `rejections[]`；旧 core、导入历史与功能关闭期间保持无事实，不回填、不伪造。
 - 新增独立表 `request_routes`、`request_attempts`、`route_rejections`；终态 `usage_events` 的记账口径不变。
 - 功能开关 `routing.route_trace` 为标准功能，默认启用；关闭停止新事实并隐藏轨迹读面，保留历史，重新启用后恢复。
 

@@ -43,8 +43,31 @@ func insertRejections(ctx context.Context, tx pgx.Tx, instance string, rejection
 	if len(rejections) == 0 {
 		return nil
 	}
+	rows := buildRejectionRows(rejections)
+	data, err := json.Marshal(rows)
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec(ctx, rejectionsInsert, data, instance)
+	return err
+}
+
+func buildRejectionRows(rejections []usage.Rejection) []rejectionRow {
 	rows := make([]rejectionRow, 0, len(rejections))
+	seen := make(map[rejectionKey]int, len(rejections))
 	for _, r := range rejections {
+		key := rejectionKey{occurredAt: r.OccurredAt.UTC(), requestID: r.RequestID, reason: r.Reason}
+		if index, ok := seen[key]; ok {
+			// A single INSERT cannot update the same conflict target twice.
+			// Merge duplicates before the upsert; the idempotency contract
+			// keeps the larger count and the logical OR of sampled.
+			if r.Count > rows[index].Count {
+				rows[index].Count = r.Count
+			}
+			rows[index].Sampled = rows[index].Sampled || r.Sampled
+			continue
+		}
+		seen[key] = len(rows)
 		rows = append(rows, rejectionRow{
 			OccurredAt: r.OccurredAt, RequestID: r.RequestID,
 			DownstreamKeyID: r.DownstreamKeyID, RequestedModel: r.RequestedModel,
@@ -52,10 +75,11 @@ func insertRejections(ctx context.Context, tx pgx.Tx, instance string, rejection
 			HTTPStatus: r.HTTPStatus, Count: r.Count, Sampled: r.Sampled,
 		})
 	}
-	data, err := json.Marshal(rows)
-	if err != nil {
-		return err
-	}
-	_, err = tx.Exec(ctx, rejectionsInsert, data, instance)
-	return err
+	return rows
+}
+
+type rejectionKey struct {
+	occurredAt time.Time
+	requestID  string
+	reason     string
 }

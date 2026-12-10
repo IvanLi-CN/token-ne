@@ -19,7 +19,7 @@ create table request_routes (
 
 -- 每尝试一行，服务“经过此上游”的查询
 create table request_attempts (
-  id uuid primary key,
+  id uuid primary key default gen_random_uuid(),
   terminal_event_id uuid not null references usage_events(event_id) on delete cascade,
   request_id text not null,
   request_occurred_at timestamptz not null,
@@ -58,6 +58,8 @@ create table route_rejections (
 ```
 
 - `request_occurred_at` 是终态事件时间，反规范化到尝试行，供上游口径分页与计数。
+- `request_routes` 不单列 `requested_model`/`resolved_model`；两者存放在 `resolution` JSON 中，读面在缺失时回退到 `usage_events`。
+- `route_rejections.requested_model` 与 `endpoint` 在请求尚未解析或路径不可用时为 `null`；这是合法的“尚未知”，不是伪造。
 - `request_routes`/`request_attempts` 通过 `on delete cascade` 跟随 `usage_events` 的 30 天保留期；`route_rejections` 独立清理。
 - `route_rejections` 以 `(core_instance, request_id, occurred_at, reason)` 幂等；重复批次合并时 `count` 取较大值、`sampled` 取逻辑或，不得丢弃更大的聚合计数。
 - 迁移只增加表/列，不回填历史行；导入历史不产生尝试或轨迹行。
@@ -81,5 +83,5 @@ create table route_rejections (
 ## 幂等与分区
 
 - 摄入按 `terminal_event_id`（轨迹）与 `(terminal_event_id, attempt_index)`（尝试）幂等；重复批次不产生重复行。
-- 当前迁移未分区。超过 50 万请求/天或新表 50 GB 时，才以独立迁移改为按月分区并 drop 旧分区；分区键为 `occurred_at`，主键/唯一键需包含分区键。
+- 当前迁移未分区。超过 50 万请求/天或新表 50 GB 时，才以独立迁移改为按月分区并 drop 旧分区；`request_attempts` 必须按终态事件的 `request_occurred_at`（而不是 attempt 自身的 `occurred_at`）分区，保证同一请求链不跨分区；主键/唯一键需包含分区键。
 - 低于阈值时允许有界删除；需要监控表/索引大小、死元组、autovacuum 延迟与 WAL 生成量。

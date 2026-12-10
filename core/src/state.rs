@@ -28,8 +28,9 @@ fn same_rejection_bucket(
 ) -> bool {
     rejection_minute(&a.occurred_at) == rejection_minute(&b.occurred_at)
         && a.downstream_key_id == b.downstream_key_id
-        && a.requested_model == b.requested_model
         && a.reason == b.reason
+        && a.endpoint == b.endpoint
+        && a.http_status == b.http_status
 }
 
 /// Keeps the newest 100 facts. Once the per-minute budget is exhausted, a
@@ -47,6 +48,12 @@ fn enqueue_rejection(
     {
         existing.count = existing.count.saturating_add(rejection.count.max(1));
         existing.sampled = true;
+        // The bucket intentionally does not include the requested model: a
+        // storm across many model names must stay bounded. Null means the
+        // bucket mixed models, not that the model was unknown.
+        if existing.requested_model != rejection.requested_model {
+            existing.requested_model = None;
+        }
         return;
     }
     if queue.len() >= 100 {
@@ -489,6 +496,35 @@ mod tests {
         assert_eq!(queue.len(), 3);
         assert!(queue.iter().all(|row| row.sampled));
         assert!(!same_rejection_bucket(&queue[0], &queue[1]));
+    }
+
+    #[test]
+    fn mixed_models_share_a_bucket_and_clear_the_model() {
+        let mut queue = Vec::new();
+        let mut first = rejection("2026-12-09T12:00:01Z", "model_not_found");
+        first.requested_model = Some("model-a".into());
+        let mut second = first.clone();
+        second.requested_model = Some("model-b".into());
+        enqueue_rejection(&mut queue, first, true);
+        enqueue_rejection(&mut queue, second, true);
+        assert_eq!(queue.len(), 1);
+        assert_eq!(queue[0].count, 2);
+        assert_eq!(queue[0].requested_model, None);
+        assert!(queue[0].sampled);
+    }
+
+    #[test]
+    fn different_endpoint_or_status_stays_separate() {
+        let mut queue = Vec::new();
+        let mut first = rejection("2026-12-09T12:00:01Z", "feature_disabled");
+        first.endpoint = Some("/v1/chat/completions".into());
+        first.http_status = 400;
+        let mut second = first.clone();
+        second.endpoint = Some("/v1/images/generations".into());
+        second.http_status = 403;
+        enqueue_rejection(&mut queue, first, true);
+        enqueue_rejection(&mut queue, second, true);
+        assert_eq!(queue.len(), 2);
     }
 }
 impl Drop for InflightGuard {

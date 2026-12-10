@@ -44,6 +44,7 @@
         {
           "attempt_index": 1,
           "upstream_id": "0193f0c2-7b1a-7c3e-9f00-000000000004",
+          "upstream_model": "gpt-5-2026-xx",
           "egress_mode": "direct",
           "started_at": "2026-12-08T11:59:58Z",
           "retry": false,
@@ -57,11 +58,11 @@
       "terminal_upstream_id": "0193f0c2-7b1a-7c3e-9f00-000000000004"
     }
   ],
-  "counts": { "terminal": 12, "touched": 18 }
+  "counts": { "terminal": 1, "touched": 1 }
 }
 ```
 
-- 上游口径的行增加 `relation`：`terminal`（终态在此，之前无其他上游尝试）、`failover_in`（终态在此，之前尝试过其他上游）、`failover_away`（在本上游尝试过，终态在别处）。
+- 上游口径的行增加 `relation`：`terminal`（终态在此，之前无其他上游尝试）、`failover_in`（终态在此，之前尝试过其他上游）、`failover_away`（在本上游尝试过，终态在别处）。本端点只返回有记录尝试的请求；没有 attempts 的旧事件/导入历史不进入上游轨迹列表，在请求详情中显示 `trace_source=missing`，因此不伪造 `relation`。
 - `attempts_here`/`attempts_total` 是整数；`terminal_upstream_id` 可空。会话口径不返回 `relation`/计数。
 - `counts` 只在上游口径下计算，统计当前返回页内去重后的请求数；会话口径为 `{terminal:0,touched:0}`。
 - 同一请求在结果中只出现一次。`GET /api/requests` 仍只按终态 `upstream_id` 过滤，不增加 `attempt_scope`；上游“经过此上游”视图使用本端点。
@@ -96,8 +97,9 @@
 ```
 
 - `reason` 为已知拒绝原因：`model_not_found`、`model_not_allowed`、`no_compatible_upstream`、`no_upstream_available`、`rate_limited`、`invalid_request`、`payload_too_large`、`request_timeout`、`feature_disabled`。未知 reason 的批次在 ingest 时被拒绝。
+- `requested_model` 与 `endpoint` 在请求尚未解析或路径不可用时为 `null`；这是合法的“尚未知”。
 - `detail` 是可选的短文本（最多 256 字符）；当前 core 不产生细化值，旧事件可为 `null`。
-- 预算内单条行 `count=1`、`sampled=false`；超出预算的同一 `(minute, downstream_key, requested_model, reason)` 聚合为一行，`count>1` 且 `sampled=true`。
+- 预算内单条行 `count=1`、`sampled=false`；超出预算的同一 `(minute, downstream_key, endpoint, http_status, reason)` 聚合为一行，`count>1` 且 `sampled=true`；聚合桶不包含 `requested_model`，混合模型时该字段为 `null`。
 - 拒绝事实没有 Token、费用、上游 ID 或尝试序号；不得出现在 `GET /api/requests` 或任何用量聚合中。
 
 ## 功能关闭

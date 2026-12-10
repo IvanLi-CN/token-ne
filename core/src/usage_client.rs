@@ -200,18 +200,44 @@ impl UsageClient {
             .json(&body)
             .send()
             .await?;
-        match response.status().as_u16() {
+        let status = response.status().as_u16();
+        match status {
             202 => {
                 self.spool.record_send("accepted");
                 Ok(true)
             }
             422 => {
-                let detail = response.text().await.unwrap_or_default();
+                let detail: serde_json::Value = response.json().await.unwrap_or_default();
+                let detail_text = detail.to_string();
+                if let Some(index) =
+                    rejected_rejection_index(&detail).filter(|i| *i < rejections.len())
+                {
+                    // The server rejected the whole batch. Drop only the row it
+                    // identified as invalid; the remaining rows are retried on
+                    // the next pass. Never acknowledge rows the server did not
+                    // accept.
+                    self.spool.record_send("rejected");
+                    tracing::warn!(detail = %detail_text, index, "rejection row rejected; dropped");
+                    if let Ok(mut queue) = self.rejections.lock()
+                        && queue.get(index) == rejections.get(index)
+                    {
+                        queue.remove(index);
+                    }
+                    return Ok(false);
+                }
                 self.spool.record_send("rejected");
-                tracing::warn!(detail = %detail, "rejection batch rejected");
-                Ok(true)
+                tracing::warn!(detail = %detail_text, "rejection batch rejected without an isolatable row; retained");
+                Ok(false)
             }
-            _ => Ok(false),
+            400 | 401 | 404 => {
+                self.spool.record_send("rejected");
+                tracing::warn!(status, "rejection batch permanently rejected; retained");
+                Ok(false)
+            }
+            _ => {
+                self.spool.record_send("retry");
+                Ok(false)
+            }
         }
     }
     async fn post_batch(
@@ -303,13 +329,33 @@ fn rejected_event_index(detail: &serde_json::Value) -> Option<usize> {
     })
 }
 
+/// Extracts the rejected rejection index from a 422 body. Mirrors
+/// `rejected_event_index` for the `rejections[]` array.
+fn rejected_rejection_index(detail: &serde_json::Value) -> Option<usize> {
+    let details = detail
+        .get("error")
+        .and_then(|error| error.get("details"))
+        .and_then(serde_json::Value::as_array)
+        .or_else(|| detail.get("details").and_then(serde_json::Value::as_array))?;
+    details.iter().find_map(|detail| {
+        detail
+            .get("path")?
+            .as_str()?
+            .strip_prefix("rejections[")?
+            .split(']')
+            .next()?
+            .parse::<usize>()
+            .ok()
+    })
+}
+
 fn endpoint_url(base: &str) -> String {
     base.trim_end_matches('/').to_string()
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{acknowledge_sent, endpoint_url, rejected_event_index};
+    use super::{acknowledge_sent, endpoint_url, rejected_event_index, rejected_rejection_index};
     use crate::proxy::usage::Rejection;
     use serde_json::json;
 
@@ -375,5 +421,15 @@ mod tests {
         assert_eq!(rejected_event_index(&body), Some(4));
         assert_eq!(rejected_event_index(&json!({"error":{"details":[]}})), None);
         assert_eq!(rejected_event_index(&json!({"error":"boom"})), None);
+    }
+
+    #[test]
+    fn rejection_batch_isolates_a_rejected_row() {
+        let body = json!({"error":{"details":[{"path":"rejections[2].reason"}]}});
+        assert_eq!(rejected_rejection_index(&body), Some(2));
+        assert_eq!(
+            rejected_rejection_index(&json!({"error":{"details":[]}})),
+            None
+        );
     }
 }

@@ -334,6 +334,28 @@ func TestDecodeAttemptsAndRouteTrace(t *testing.T) {
 	if _, p := decode(func(e map[string]any) { e["attempt_count"] = 2 }); p == nil || p.Path != "events[0].attempts" {
 		t.Fatalf("count path: %#v", p)
 	}
+	if _, p := decode(func(e map[string]any) {
+		e["attempts"].([]any)[0].(map[string]any)["upstream_model"] = "bad\x00model"
+	}); p == nil || p.Path != "events[0].attempts[0].upstream_model" {
+		t.Fatalf("attempt NUL path: %#v", p)
+	}
+	if _, p := decode(func(e map[string]any) {
+		e["route_trace"].(map[string]any)["candidates"].([]any)[0].(map[string]any)["order"] = 0
+	}); p == nil || p.Path != "events[0].route.candidates[0].order" {
+		t.Fatalf("candidate order path: %#v", p)
+	}
+	if _, p := decode(func(e map[string]any) {
+		e["route_trace"].(map[string]any)["requested_model"] = "bad\x00model"
+	}); p == nil || p.Path != "events[0].route.requested_model" {
+		t.Fatalf("route model NUL path: %#v", p)
+	}
+	if _, p := decode(func(e map[string]any) {
+		e["route_trace"].(map[string]any)["resolution"] = map[string]any{
+			"decision": map[string]any{"code": "bad\x00code"},
+		}
+	}); p == nil || p.Path != "events[0].route.resolution" {
+		t.Fatalf("route resolution NUL path: %#v", p)
+	}
 }
 
 func TestDecodeRejectionOnlyBatch(t *testing.T) {
@@ -364,6 +386,11 @@ func TestDecodeRejectionOnlyBatch(t *testing.T) {
 		payload["rejections"].([]any)[0].(map[string]any)["http_status"] = 99
 	}); p == nil || p.Path != "rejections[0].http_status" {
 		t.Fatalf("rejection status path: %#v", p)
+	}
+	if _, p := decode(func(payload map[string]any) {
+		payload["rejections"].([]any)[0].(map[string]any)["count"] = 0
+	}); p == nil || p.Path != "rejections[0].count" {
+		t.Fatalf("rejection zero count path: %#v", p)
 	}
 	if _, p := decode(func(payload map[string]any) {
 		payload["rejections"].([]any)[0].(map[string]any)["requested_model"] = "bad\x00model"

@@ -39,6 +39,9 @@ pub(crate) struct ForwardRequest<'a> {
     pub key_id: &'a str,
     pub ratelimit: &'a RateLimiter,
     pub candidates: Vec<Candidate<'a>>,
+    /// Candidates removed by the per-upstream cooling gate before the first
+    /// send. Recorded as exclusions so the snapshot explains the skip.
+    pub cooled: Vec<Candidate<'a>>,
     /// Upstream scope from name resolution; `None` means a global rule.
     pub scope: Option<&'a str>,
     /// The name-resolution rule, recorded in the decision snapshot.

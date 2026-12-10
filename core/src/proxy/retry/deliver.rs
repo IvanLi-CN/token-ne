@@ -84,9 +84,14 @@ impl<'a> Session<'a> {
             return None;
         }
         if let Some(last) = observation.facts.attempt_log.last_mut() {
-            last.duration_ms = observation
+            let duration = observation
                 .attempt_started
                 .map(|t| t.elapsed().as_millis() as u64);
+            last.duration_ms = duration;
+            // Freeze the attempt latency before the retry backoff. Otherwise a
+            // deadline during the wait makes attempt_finished measure through
+            // the backoff and disagree with the recorded attempt.
+            observation.facts.attempt_duration = duration.map(std::time::Duration::from_millis);
             if last.ttfb_ms.is_none() {
                 last.ttfb_ms = observation.facts.attempt_ttfb.map(|d| d.as_millis() as u64);
             }

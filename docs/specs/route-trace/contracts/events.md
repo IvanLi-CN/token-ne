@@ -4,7 +4,7 @@
 
 ## Usage event 增量
 
-usage event v1 增加两个可选字段。旧 core 不发送时，控制面按 `null`/空数组处理，不得伪造。
+usage event v1 增加可选 `attempts[]` 与 `route_trace`，usage batch 增加可选顶层 `rejections[]`。旧 core 不发送时，控制面按 `null`/空数组处理，不得伪造；旧接收方忽略未知字段。
 
 ```json
 {
@@ -21,8 +21,8 @@ usage event v1 增加两个可选字段。旧 core 不发送时，控制面按 `
       "http_status": 503,
       "error_class": "upstream_http_error",
       "error_code": "upstream_unavailable",
-      "retry": true,
-      "terminal": false
+      "retry": false,
+      "terminal": true
     }
   ],
   "route_trace": {
@@ -94,7 +94,7 @@ usage event v1 增加两个可选字段。旧 core 不发送时，控制面按 `
 - `route_trace.candidates` 是决策时候选顺序，不等同于尝试序列（尝试见 `attempts`）；`excluded` 是被资格过滤掉、从未进入尝试顺序的绑定。两者各最多 8 条；字符串最多 64 字符，`upstream_model` 最多 128。
 - `resolution.decision` 记录首个候选的结构化选择依据；`selected_candidate_order` 指向 `candidates.order`。控制面 MUST 以 `code`、选中候选、规则、亲和字段、`recent_success` 与档位展示依据，MUST NOT 用自然语言段落替代这些字段。
 - `candidates[].reason_code` 记录该候选相对首个候选的结构化比较代码；选中候选携带 `resolution.decision.code`，其余候选携带比较代码。
-- `route_trace` 与 `attempts` 合并序列化后最多 8 KiB；core MUST 在发送前按合并体积裁剪 `candidates`、`excluded`、`resolution` 与 `affinity`，置 `truncated=true`；必要时 MAY 丢弃 `route_trace`，但 MUST NOT 因轨迹字段拒绝终态记账行。
+- `route_trace` 与 `attempts` 合并序列化后最多 8 KiB。`attempts` 的 1–10 条上限与各字段上限共同保证其单独不超过 8 KiB；合并超限时 core MUST 先裁剪 `candidates`、`excluded`、`resolution` 与 `affinity` 并置 `truncated=true`，必要时 MAY 丢弃 `route_trace`，但 MUST NOT 因轨迹字段拒绝终态记账行。
 
 ## 枚举
 
@@ -103,8 +103,8 @@ usage event v1 增加两个可选字段。旧 core 不发送时，控制面按 `
 - `route_trace.candidate.state`: `available` | `protocol_demoted`；记录快照只包含进入候选池的绑定，禁用、代理不可用与策略拒绝的绑定在 `excluded.reason` 中表达。`live.routing` 的重算候选仍可使用 `disabled` 与 `proxy_unavailable`。
 - `resolution.decision.code`: `affinity_exact_binding` | `affinity_manual_binding` | `affinity_manual_fallback` | `affinity_fault_failover` | `affinity_last_resort_deferred` | `affinity_last_resort_excluded` | `affinity_tier_preference` | `affinity_recent_success` | `affinity_tier` | `affinity_hash` | `affinity_blocked` | `stable_order`
 - `candidate.reason_code`: 选中候选为 `resolution.decision.code`；其余候选为 `no_affinity_binding` | `not_recent_success` | `lower_tier` | `hash_order` | `last_resort_deferred` | `stable_order_later` | `protocol_demoted`
-- `excluded.reason`: `scope_excluded` | `policy_denied` | `binding_disabled` | `upstream_disabled` | `proxy_unavailable` | `protocol_mismatch`
-- `attempt.error_class`: 与现有 usage event 的 `error_class` 同一封闭词表（`connect_error`、`dns_error`、`tls_error`、`first_byte_timeout`、`idle_timeout`、`upstream_http_error`、`upstream_stream_error`、`upstream_soft_error`、`local_validation_error`、`client_disconnected`、`aborted`、`unknown`）。
+- `excluded.reason`: `scope_excluded` | `policy_denied` | `binding_disabled` | `upstream_disabled` | `proxy_unavailable` | `protocol_mismatch` | `rate_limited`
+- `attempt.error_class`: 与现有 usage event 的 `error_class` 同一封闭词表（`connect_error`、`dns_error`、`tls_error`、`first_byte_timeout`、`idle_timeout`、`upstream_http_error`、`upstream_stream_error`、`upstream_soft_error`、`local_validation_error`、`client_disconnected`、`aborted`、`unknown`）。`upstream_rate_limited` 是改写后的下游错误码，不是 `error_class`。
 - `affinity.source`: 与现有 `affinity_source` 同一词表；没有亲和键或功能关闭时为 `null`。
 
 ## 能力与功能
@@ -136,7 +136,7 @@ usage event v1 增加两个可选字段。旧 core 不发送时，控制面按 `
 }
 ```
 
-- 每个 batch 最多 100 条拒绝；超出 `rejection_budget_per_minute` / `rejection_burst` 后，同一 `(minute, downstream_key, requested_model, reason)` 聚合为一行并置 `sampled=true`，`count` 累加；队列满时才丢弃。
+- 每个 batch 最多 100 条拒绝；超出 `rejection_budget_per_minute` / `rejection_burst` 后，同一 `(minute, downstream_key, endpoint, http_status, reason)` 聚合为一行并置 `sampled=true`，`count` 累加；聚合桶不包含 `requested_model`，混合模型时该字段为 `null`。队列满时才丢弃。
 - `reason` 使用稳定词表：`model_not_found`、`model_not_allowed`、`no_upstream_available`、`no_compatible_upstream`、`invalid_request`、`payload_too_large`、`feature_disabled`、`request_timeout`、`rate_limited`；`detail` 只放安全短文本，最多 256 字符且不得含 NUL。
 - 控制面按 `(core_instance, request_id, occurred_at, reason)` 幂等；旧 core 不发送该数组，控制面不得伪造。
 - 拒绝事实不进入用量、费用、请求 KPI 或上游归属。
@@ -154,7 +154,7 @@ usage event v1 增加两个可选字段。旧 core 不发送时，控制面按 `
 }
 ```
 
-- `trace_source`: `recorded` | `recomputed` | `missing` | `closed`；功能关闭时 MUST 为 `closed`，优先于其他值；功能启用时，`recorded` 表示有记录快照，`recomputed` 表示无快照且已重算（仅旧事件、旧 core），`missing` 表示无快照且未重算；`missing` 与 `closed` 都要求 `candidates` MUST 为空数组，分别显示“未记录”与“已关闭”，MUST NOT 伪造候选。`closed` 是请求级功能状态，不是字段级来源；字段级来源仍是 `recorded`/`recomputed`/`missing`。
+- `trace_source`: `recorded` | `recomputed` | `missing` | `closed`；功能关闭时 MUST 为 `closed`，优先于其他值；功能启用时，`recorded` 表示有记录快照，`recomputed` 表示无快照且已重算（旧事件、旧 core，或当前 core 因 8 KiB 上限丢弃快照），`missing` 表示无快照且未重算；`missing` 与 `closed` 都要求 `candidates` MUST 为空数组，分别显示“未记录”与“已关闭”，MUST NOT 伪造候选。`closed` 是请求级功能状态，不是字段级来源；字段级来源仍是 `recorded`/`recomputed`/`missing`。
 - `first_retry_error` 是第一次触发重试的失败分类；没有重试时为 `null`。它修复现有“成功重试时 `retry_reason` 为空”的行为。
 - 完整 `attempts`/`route_trace` 不在列表帧中返回，按 `request_id` 从请求详情读取。
 - `live.upstream-detail` 的对话/模型行增加可选 `touched_requests`：该行涉及、至少一次尝试命中该上游的请求数；现有 `requests` 仍是终态命中数。
