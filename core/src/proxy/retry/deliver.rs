@@ -64,15 +64,23 @@ impl<'a> Session<'a> {
             failure.retry
         };
         if !retryable {
+            self.note_candidate_fault(failure, observation);
             return None;
         }
-        let at = retry_at(
+        let at = match retry_at(
             &self.config.retry,
             observation.facts.attempts,
             retry_after,
             self.deadline,
-        )?;
+        ) {
+            Some(at) => at,
+            None => {
+                self.note_candidate_fault(failure, observation);
+                return None;
+            }
+        };
         if !self.cursor.plan_retry(failure) {
+            self.note_candidate_fault(failure, observation);
             return None;
         }
         if let Some(last) = observation.facts.attempt_log.last_mut() {
@@ -93,9 +101,28 @@ impl<'a> Session<'a> {
             .pending_upstream()
             .is_some_and(|next| observation.facts.upstream_id.as_deref() != Some(next));
         if switched {
+            self.note_candidate_fault(failure, observation);
             mark_affinity_retry(observation, status);
         }
         Some(at)
+    }
+
+    /// Record a failed upstream attempt for this conversation. The next request
+    /// orders the failed candidate after healthy candidates.
+    fn note_candidate_fault(&self, failure: &Failure, observation: &Observation) {
+        if !failure.class.is_upstream_fault()
+            || matches!(failure.upstream, Some(400 | 404 | 409 | 422))
+        {
+            return;
+        }
+        let (Some(runtime), Some(key), Some(upstream)) = (
+            self.affinity_runtime,
+            self.affinity_key.as_ref(),
+            observation.facts.upstream_id.as_deref(),
+        ) else {
+            return;
+        };
+        runtime.mark_fault(key, upstream);
     }
 
     pub(super) async fn after_failure(

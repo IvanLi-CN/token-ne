@@ -3,6 +3,7 @@
 use super::ForwardRequest;
 use super::plan::AttemptCursor;
 use crate::{
+    affinity::{AffinityKey, AffinityRuntime},
     config::{Config, Model, ValidationOptions},
     proxy::{
         body::ProxyBody,
@@ -25,6 +26,8 @@ pub(super) struct Session<'a> {
     pub(super) endpoint: routing::Endpoint,
     pub(super) opt_out: bool,
     pub(super) image: bool,
+    pub(super) affinity_runtime: Option<&'a AffinityRuntime>,
+    pub(super) affinity_key: Option<AffinityKey>,
     pub(super) cursor: AttemptCursor<'a>,
 }
 
@@ -214,6 +217,8 @@ impl<'a> Session<'a> {
             prompt_cache_key,
             reasoning_effort,
             affinity,
+            affinity_key,
+            affinity_runtime,
             affinity_eligible,
             live,
             image,
@@ -330,6 +335,8 @@ impl<'a> Session<'a> {
             endpoint,
             opt_out,
             image,
+            affinity_runtime,
+            affinity_key,
             cursor,
         };
         (session, observation)

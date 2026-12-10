@@ -51,6 +51,12 @@ pub(crate) struct ForwardRequest<'a> {
     /// Affinity decision captured before the first attempt. Absent when the
     /// feature is off or the request carries no conversation key.
     pub affinity: Option<crate::affinity::Selection>,
+    /// The resolved affinity key for this request, reused by the retry loop to
+    /// mark a failed binding without rebuilding the key on every attempt.
+    pub affinity_key: Option<crate::affinity::AffinityKey>,
+    /// Core-local affinity cache; used to record a binding fault after an
+    /// upstream failure so the next request can hand over.
+    pub affinity_runtime: Option<&'a crate::affinity::AffinityRuntime>,
     /// Affinity applies only to chat and responses; other endpoints keep the
     /// original stable candidate order and do not record a disabled source.
     pub affinity_eligible: bool,

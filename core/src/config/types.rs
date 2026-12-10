@@ -379,6 +379,24 @@ impl ErrorClass {
         }
     }
 
+    /// Whether this class describes an upstream fault rather than a local or
+    /// client-side stop. Candidate fault marks are recorded only for these
+    /// classes: a client disconnect or a local validation error must not demote
+    /// a candidate.
+    pub fn is_upstream_fault(&self) -> bool {
+        matches!(
+            self,
+            ErrorClass::ConnectError
+                | ErrorClass::DnsError
+                | ErrorClass::TlsError
+                | ErrorClass::FirstByteTimeout
+                | ErrorClass::IdleTimeout
+                | ErrorClass::UpstreamHttpError
+                | ErrorClass::UpstreamStreamError
+                | ErrorClass::UpstreamSoftError
+        )
+    }
+
     /// Whether a failure of this class can carry a real upstream HTTP status.
     /// `status_rewritten_from` describes an upstream status that was actually
     /// received, so a transport, local or aborted failure must leave it unset
