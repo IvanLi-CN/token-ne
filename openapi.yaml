@@ -17,6 +17,8 @@ servers:
     description: 本地或外部 TLS 代理后的入口
 
 tags:
+  - name: public-metrics
+    description: Anonymous aggregated Token ne project status metrics
   - name: system
     description: 控制面运行时版本
   - name: auth
@@ -48,6 +50,56 @@ tags:
       OpenAI 兼容下游接口。浏览器 BYOK 客户端可直接跨域调用：/v1 与 /v1/* 在认证前应答 OPTIONS 预检（204，允许 GET/POST/OPTIONS，回显 Access-Control-Request-Headers，Max-Age 600），所有响应附 Access-Control-Allow-Origin: * 与 Access-Control-Expose-Headers；下游只接受 Bearer Key，不使用 Cookie 或 credentials，管理 API 与内部接口不开放跨域。
 
 paths:
+  /api/public/metrics/v1/token-ne:
+    get:
+      tags: [public-metrics]
+      summary: Token ne public aggregate metrics
+      operationId: getPublicTokenMetrics
+      security: []
+      responses:
+        "200":
+          description: Bounded aggregate metrics for public display
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+            Vary:
+              description: Always includes Origin, because the body's CORS headers depend on it.
+              schema:
+                type: string
+            Access-Control-Allow-Origin:
+              description: Present only when the request carries the allowed blog origin.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PublicTokenMetrics"
+        "403":
+          description: Origin is not allowed
+        "503":
+          description: Aggregate metrics temporarily unavailable
+    options:
+      tags: [public-metrics]
+      summary: Public metrics CORS preflight
+      operationId: optionsPublicTokenMetrics
+      security: []
+      responses:
+        "204":
+          description: Read-only GET preflight for the public consumer origin
+          headers:
+            Access-Control-Allow-Methods:
+              schema:
+                type: string
+            Access-Control-Allow-Headers:
+              schema:
+                type: string
+            Access-Control-Max-Age:
+              schema:
+                type: string
+        "403":
+          description: Origin, requested method or requested headers are not allowed
+
   /api/auth/login:
     post:
       tags: [auth]
@@ -8905,6 +8957,113 @@ components:
         undone_by:
           type: [string, "null"]
           format: uuid
+    PublicTokenMetrics:
+      type: object
+      description: Fixed allowlist of anonymous aggregate metrics; values follow persisted gateway usage accounting.
+      required: [kind, tokensPerMinute, parallelCalls, todayTokens, tokenActivity90d]
+      additionalProperties: false
+      properties:
+        kind:
+          type: string
+          const: token-ne
+        tokensPerMinute:
+          $ref: "#/components/schemas/PublicRecentTokenMetric"
+        parallelCalls:
+          $ref: "#/components/schemas/PublicRecentTokenMetric"
+          description: Live in-flight gauge; the first eleven trend points are null and the final point carries the current count.
+        todayTokens:
+          $ref: "#/components/schemas/PublicTodayTokenMetric"
+        tokenActivity90d:
+          $ref: "#/components/schemas/PublicTokenActivity90d"
+    PublicRecentTokenMetric:
+      type: object
+      description: Twelve timestamp-ordered points sampled every five minutes; the final point is the current value.
+      required: [value, trend]
+      additionalProperties: false
+      properties:
+        value:
+          type: integer
+          minimum: 0
+        trend:
+          type: object
+          required: [range, points]
+          additionalProperties: false
+          properties:
+            range:
+              type: string
+              const: 60m
+            points:
+              type: array
+              minItems: 12
+              maxItems: 12
+              items:
+                type: object
+                required: [timestamp, value]
+                additionalProperties: false
+                properties:
+                  timestamp:
+                    type: string
+                    format: date-time
+                  value:
+                    type: [integer, "null"]
+                    minimum: 0
+    PublicTodayTokenMetric:
+      type: object
+      description: Twenty-five cumulative hourly points in Etc/GMT-8, from local midnight to next midnight; future values are null.
+      required: [value, trend]
+      additionalProperties: false
+      properties:
+        value:
+          type: integer
+          minimum: 0
+        trend:
+          type: object
+          required: [range, points]
+          additionalProperties: false
+          properties:
+            range:
+              type: string
+              const: local-business-day
+            points:
+              type: array
+              minItems: 25
+              maxItems: 25
+              items:
+                type: object
+                required: [timestamp, value]
+                additionalProperties: false
+                properties:
+                  timestamp:
+                    type: string
+                    format: date-time
+                    description: Local-business-day hour point as UTC timestamp; the final point is next local midnight.
+                  value:
+                    type: [integer, "null"]
+                    minimum: 0
+    PublicTokenActivity90d:
+      type: object
+      description: Coverage of complete local calendar days inside configured usage retention.
+      required: [status, points]
+      additionalProperties: false
+      properties:
+        status:
+          type: string
+          enum: [available, partial, unavailable]
+        points:
+          type: array
+          minItems: 90
+          maxItems: 90
+          items:
+            type: object
+            required: [date, value]
+            additionalProperties: false
+            properties:
+              date:
+                type: string
+                format: date
+              value:
+                type: [integer, "null"]
+                minimum: 0
     UsageTotals:
       type: object
       required: [requests, total_tokens, cost_usd, cost_known_requests, cost_unknown_requests, success_requests, failure_requests, input_tokens, text_input_tokens, image_input_tokens, cached_input_tokens, cached_image_input_tokens, cached_input_tokens_paired, input_tokens_paired, cache_write_tokens, audio_input_tokens, output_tokens, text_output_tokens, image_output_tokens, reasoning_tokens, audio_output_tokens]

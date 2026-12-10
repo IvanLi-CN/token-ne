@@ -247,7 +247,7 @@ func main() {
 			ProbeSink: func(kind, id string, ok bool, at time.Time, detail *string) {
 				liveHub.RecordProbe(kind, id, ok, at, detail)
 			},
-		}, runtime.PushAffinityInvalidation, cores.Registrar(coreHTTP), httpapi.LiveRegistrar(liveHub)),
+		}, runtime.PushAffinityInvalidation, cores.Registrar(coreHTTP), httpapi.LiveRegistrar(liveHub), httpapi.PublicTokenMetricsRegistrar(repo, publicCorePeer{client: peer})),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
 		WriteTimeout:      30 * time.Second,
@@ -339,6 +339,18 @@ func (l *lazyEngine) StartupReconcile(ctx context.Context, targets []xray.Target
 		l.client, l.engine = nil, nil
 	}
 	return summary
+}
+
+// publicCorePeer adapts the core client's live snapshot to the bounded public
+// observation; httpapi must not import cores, which already imports httpapi.
+type publicCorePeer struct{ client *cores.Client }
+
+func (p publicCorePeer) Active(ctx context.Context, address, instance string) (httpapi.PublicCoreInflight, error) {
+	active, err := p.client.Active(ctx, address, instance)
+	if err != nil {
+		return httpapi.PublicCoreInflight{}, err
+	}
+	return httpapi.PublicCoreInflight{CapturedAt: active.CapturedAt, Inflight: len(active.Active) + active.Overflow}, nil
 }
 
 func splitNetworks(value string) []string {
