@@ -2,12 +2,10 @@ package httpapi
 
 import (
 	"encoding/json"
-	"fmt"
 	"strings"
 	"testing"
 
 	"github.com/IvanLi-CN/token-ne/server/internal/store"
-	"github.com/IvanLi-CN/token-ne/server/internal/upstreamproviders"
 )
 
 func TestUpstreamProviderCatalog(t *testing.T) {
@@ -85,8 +83,7 @@ func TestUpstreamProviderPresetRoundTrip(t *testing.T) {
 	}
 	// The audit records the compatibility keys, never the header values.
 	last := f.audits[len(f.audits)-1]
-	wantVersion := fmt.Sprintf(`"provider_catalog_version":%d`, upstreamproviders.CatalogVersion)
-	if strings.Contains(string(last.Payload), "token-ne") || !strings.Contains(string(last.Payload), "request_headers") || !strings.Contains(string(last.Payload), wantVersion) {
+	if strings.Contains(string(last.Payload), "token-ne") || !strings.Contains(string(last.Payload), "request_headers") || !strings.Contains(string(last.Payload), `"provider_catalog_version":2`) {
 		t.Fatalf("audit payload leaked values or omitted keys: %s", last.Payload)
 	}
 }

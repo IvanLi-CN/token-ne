@@ -170,9 +170,9 @@
 - Inputs: 审计事件、上游变更；Outputs: 可追溯的变更记录。
 - Acceptance: 审计详情能看到 `provider_preset=openrouter`、`provider_catalog_version=2` 与 `compatibility` 变更键，但看不到 `X-Title` 值或 `thinking` 内容。
 
-### REQ-UPP-015 — 初始目录与验收
+### REQ-UPP-015 — 目录与验收
 
-- 首个目录版本 MUST 至少包含下列预设；除非备注，`auth_style=bearer`、`wire_protocol=null`。厂商新增协议支持时只更新目录版本，不修改 core。
+- 目录 MUST 至少包含下列预设；新增或变更预设时 MUST 递增目录版本。除非备注，`auth_style=bearer`、`wire_protocol=null`。厂商新增协议支持时只更新目录版本，不修改 core。
 
 | id | 厂商 | Base URL | 兼容补充 | 重写 / 降级 | 备注 |
 | --- | --- | --- | --- | --- | --- |
