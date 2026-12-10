@@ -34,6 +34,10 @@ const FeatureImageAttemptBudget = "image_attempt_budget"
 // default, so the control plane refuses the override until every serving core
 // declares it.
 const FeatureUpstreamInsecureEgress = "upstream_insecure_egress"
+// FeatureUpstreamMultiBinding is the core capability that lets one upstream
+// model serve several system models. A core without it rejects a snapshot that
+// repeats an (upstream_id, upstream_model_id) pair across bindings.
+const FeatureUpstreamMultiBinding = "upstream_multi_binding"
 
 type Admin struct {
 	ID             string `json:"id"`

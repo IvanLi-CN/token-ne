@@ -59,6 +59,14 @@
     animation: none;
   }
 }
+.binding-group {
+  border-top: 1px solid var(--border-quiet);
+  padding-top: 8px;
+}
+.binding-group:first-child {
+  border-top: 0;
+  padding-top: 0;
+}
 .binding-upstream {
   display: flex;
   flex-wrap: wrap;
@@ -71,6 +79,14 @@
   overflow-wrap: anywhere;
   font-size: 13px;
 }
+.binding-group-rows {
+  display: flex;
+  flex-direction: column;
+}
+.binding-add-model {
+  margin-left: auto;
+  flex: none;
+}
 .binding-system {
   min-width: 0;
 }
@@ -78,6 +94,9 @@
   display: flex;
   align-items: center;
   gap: 4px;
+}
+.binding-actions .switch {
+  margin-top: 0;
 }
 @media (max-width: 640px) {
   .binding-row {

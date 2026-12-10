@@ -196,7 +196,7 @@ func TestUpstreamCatalogHTTP(t *testing.T) {
 		t.Fatalf("catalog = %+v", snapshot)
 	}
 	for _, item := range snapshot.Data {
-		if !item.CurrentInLatestSync || item.Stale || item.BoundModelID != nil || item.ProviderCreated == nil || *item.ProviderCreated != 1700000000 {
+		if !item.CurrentInLatestSync || item.Stale || len(item.BoundModelIDs) != 0 || item.ProviderCreated == nil || *item.ProviderCreated != 1700000000 {
 			t.Fatalf("catalog item = %+v", item)
 		}
 	}
@@ -247,6 +247,45 @@ func TestUpstreamCatalogHTTP(t *testing.T) {
 		if !item.CurrentInLatestSync || item.Stale {
 			t.Fatalf("failed sync changed stale state: %+v", item)
 		}
+	}
+}
+
+func TestUpstreamMultiBindingRequiresServingCore(t *testing.T) {
+	env := newCatalogHTTPEnv(t)
+	suffix := uuid.NewString()[:8]
+	modelA := "p4-mb-a-" + suffix
+	modelB := "p4-mb-b-" + suffix
+	env.models = append(env.models, modelA, modelB)
+	env.cleanup(t)
+	for _, id := range []string{modelA, modelB} {
+		body := `{"model_id":"` + id + `","enabled":true,"billing":{"input_usd_per_mtok":1,"cached_input_usd_per_mtok":null,"output_usd_per_mtok":2}}`
+		if w := request(env.router, env.cfg, env.cookie, "POST", "/api/models", body); w.Code != 201 {
+			t.Fatalf("model %s: %d %s", id, w.Code, w.Body.String())
+		}
+	}
+	upstreamID := env.addUpstream(t, "p4-mb-"+suffix, "https://example.com/v1")
+	versionID := uuid.NewString()
+	if _, err := env.store.Pool.Exec(env.ctx, `insert into core_versions(id,version,image_ref,protocol_version,config_schema_min,config_schema_max) values($1,$2,'image',2,1,2)`, versionID, "p4-mb-"+suffix); err != nil {
+		t.Fatal(err)
+	}
+	coreID := uuid.NewString()
+	if _, err := env.store.Pool.Exec(env.ctx, `insert into core_instances(id,version_id,container_name,address,weight,state,control_status) values($1,$2,'p4-mb-core','p4-mb-core:8080',100,'running','{"features":[]}'::jsonb)`, coreID, versionID); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		cleanupCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		_, _ = env.store.Pool.Exec(cleanupCtx, "delete from core_instances where id=$1", coreID)
+		_, _ = env.store.Pool.Exec(cleanupCtx, "delete from core_versions where id=$1", versionID)
+	})
+	body := `{"name":"p4-mb-` + suffix + `","kind":"api_key","base_url":"https://example.com/v1","auth_style":"bearer","api_key":null,"enabled":true,"image_max_attempts":1,"models":[{"upstream_model_id":"shared","model_id":"` + modelA + `","enabled":true},{"upstream_model_id":"shared","model_id":"` + modelB + `","enabled":true}],"capabilities_revision":1}`
+	w := request(env.router, env.cfg, env.cookie, "PUT", "/api/upstreams/"+upstreamID, body)
+	if w.Code != 409 {
+		t.Fatalf("multi-binding without a serving core: %d %s", w.Code, w.Body.String())
+	}
+	failure := catalogFailure(t, w)
+	if failure.Code != "core_feature_unavailable" || len(failure.Details) != 1 || failure.Details[0].Path != "models" {
+		t.Fatalf("multi-binding gate error = %+v", failure)
 	}
 }
 
@@ -354,7 +393,7 @@ func TestUpstreamCatalogImportHTTP(t *testing.T) {
 		t.Fatalf("binding conflict: %d %s", w.Code, w.Body.String())
 	}
 	failure = catalogFailure(t, w)
-	if len(failure.Details) != 1 || failure.Details[0].Path != "upstream_model_id" {
+	if len(failure.Details) != 1 || failure.Details[0].Path != "model_id" {
 		t.Fatalf("binding conflict error = %+v", failure)
 	}
 

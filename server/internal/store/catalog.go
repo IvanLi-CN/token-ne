@@ -72,8 +72,8 @@ type CatalogSyncBatchItem struct {
 	Reason     *string `json:"reason"`
 }
 
-// CatalogItem is one row of the latest successful snapshot plus its binding.
-// BoundModelID is the single global model bound to this catalog item, if any.
+// CatalogItem is one row of the latest successful snapshot plus its bindings.
+// BoundModelIDs lists every live system model linked to this catalog item.
 type CatalogItem struct {
 	UpstreamID          string    `json:"upstream_id"`
 	UpstreamModelID     string    `json:"upstream_model_id"`
@@ -84,7 +84,7 @@ type CatalogItem struct {
 	LastSeenAt          time.Time `json:"last_seen_at"`
 	CurrentInLatestSync bool      `json:"current_in_latest_sync"`
 	Stale               bool      `json:"stale"`
-	BoundModelID        *string   `json:"bound_model_id"`
+	BoundModelIDs       []string  `json:"bound_model_ids"`
 }
 
 // CatalogSnapshot keeps the latest attempt and the last successful directory
@@ -389,9 +389,13 @@ limit 1`, upstreamID))
 
 	rows, e := s.Pool.Query(ctx, `
 select c.upstream_id::text,c.upstream_model_id,c.object,c.owned_by,c.provider_created,
-       c.first_seen_at,c.last_seen_at,c.current_in_latest_sync,c.stale_since is not null,um.model_id
+       c.first_seen_at,c.last_seen_at,c.current_in_latest_sync,c.stale_since is not null,
+       coalesce((
+         select array_agg(um.model_id order by um.model_id)
+         from upstream_models um
+         where um.upstream_id=c.upstream_id and um.catalog_model_id=c.upstream_model_id and um.archived_at is null
+       ), '{}'::text[])
 from upstream_model_catalog c
-left join upstream_models um on um.upstream_id=c.upstream_id and um.catalog_model_id=c.upstream_model_id and um.archived_at is null
 where c.upstream_id=$1
 order by c.upstream_model_id`, upstreamID)
 	if e != nil {
@@ -401,7 +405,7 @@ order by c.upstream_model_id`, upstreamID)
 	for rows.Next() {
 		var item CatalogItem
 		if e = rows.Scan(&item.UpstreamID, &item.UpstreamModelID, &item.Object, &item.OwnedBy, &item.ProviderCreated,
-			&item.FirstSeenAt, &item.LastSeenAt, &item.CurrentInLatestSync, &item.Stale, &item.BoundModelID); e != nil {
+			&item.FirstSeenAt, &item.LastSeenAt, &item.CurrentInLatestSync, &item.Stale, &item.BoundModelIDs); e != nil {
 			return CatalogSnapshot{}, e
 		}
 		out.Data = append(out.Data, item)
@@ -442,17 +446,6 @@ select exists(select 1 from upstream_model_catalog where upstream_id=$1 and upst
 	}
 	if !catalogExists {
 		return out, ErrNotFound
-	}
-
-	var boundTo *string
-	e = tx.QueryRow(ctx, `
-select model_id from upstream_models where upstream_id=$1 and catalog_model_id=$2 and archived_at is null`,
-		upstreamID, in.UpstreamModelID).Scan(&boundTo)
-	if e != nil && !errors.Is(e, pgx.ErrNoRows) {
-		return out, normalize(e)
-	}
-	if boundTo != nil && *boundTo != in.ModelID {
-		return out, ErrCatalogBindingConflict
 	}
 
 	out.ModelID = in.ModelID
@@ -502,18 +495,10 @@ select catalog_model_id,upstream_model_id,archived_at is not null from upstream_
 				out.CapabilitiesRevision = revision
 				return s.finishCatalogImport(ctx, tx, upstreamID, in, a, out)
 			}
-			if e = releaseArchivedCatalogClaim(ctx, tx, upstreamID, in.ModelID, in.UpstreamModelID); e != nil {
-				return out, e
-			}
 			// A tombstone renamed by another model taking its old upstream name
 			// must not become live with the synthetic archived: prefix. Reviving
 			// it restores the catalog ID as the provider-facing name.
 			released := archived && strings.HasPrefix(capabilityName, "archived:")
-			if released {
-				if e = releaseArchivedBindingName(ctx, tx, upstreamID, in.ModelID, in.UpstreamModelID); e != nil {
-					return out, e
-				}
-			}
 			if _, e = tx.Exec(ctx, `
 update upstream_models
 set catalog_model_id=$3,

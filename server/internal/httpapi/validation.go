@@ -152,16 +152,14 @@ func ValidateUpstream(u store.Upstream, allowInsecure bool) []Detail {
 	if u.RequestCompressionAlgorithm != nil && !store.ValidRequestCompressionAlgorithm(*u.RequestCompressionAlgorithm) {
 		return detail("request_compression_algorithm", "must be follow, identity, gzip, deflate or zstd")
 	}
-	// One upstream model ID serves one system model inside an upstream, and one
-	// system model is likewise served by one upstream model.
-	seenUpstream := map[string]bool{}
+	// One system model appears at most once per upstream; one upstream model may
+	// serve several system models.
 	seenModel := map[string]bool{}
 	for i, c := range u.Models {
 		p := "models[" + strconv.Itoa(i) + "]"
-		if !validName(c.UpstreamModelID, 256) || seenUpstream[c.UpstreamModelID] {
-			return detail(p+".upstream_model_id", "must be a unique upstream model ID")
+		if !validName(c.UpstreamModelID, 256) {
+			return detail(p+".upstream_model_id", "must contain 1 to 256 characters")
 		}
-		seenUpstream[c.UpstreamModelID] = true
 		if !validName(c.ModelID, 256) || seenModel[c.ModelID] {
 			return detail(p+".model_id", "must be a unique model ID")
 		}

@@ -175,7 +175,23 @@ func (a *API) requireUpstreamCapabilities(w http.ResponseWriter, r *http.Request
 	if u.ImageMaxAttempts > 1 && !a.requireCoreFeature(w, r, store.FeatureImageAttemptBudget, "image_max_attempts") {
 		return false
 	}
+	// A repeated upstream model is valid only on a core that can serve it to
+	// several system models; an older reader would reject the whole snapshot.
+	if repeatedUpstreamModel(u.Models) && !a.requireCoreFeature(w, r, store.FeatureUpstreamMultiBinding, "models") {
+		return false
+	}
 	return true
+}
+
+func repeatedUpstreamModel(models []store.Capability) bool {
+	seen := make(map[string]struct{}, len(models))
+	for _, capability := range models {
+		if _, exists := seen[capability.UpstreamModelID]; exists {
+			return true
+		}
+		seen[capability.UpstreamModelID] = struct{}{}
+	}
+	return false
 }
 
 func (a *API) validateUpstreamBaseURL(w http.ResponseWriter, r *http.Request, u *store.Upstream, allowInsecure bool) bool {

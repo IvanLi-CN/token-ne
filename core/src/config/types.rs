@@ -119,6 +119,9 @@ pub struct Features {
     /// 放宽出站策略能力；快照携带 `upstream_egress` 时必须为 true。
     #[serde(default)]
     pub upstream_insecure_egress: bool,
+    /// 一个上游模型服务多个系统模型的能力标记；重复绑定只在声明该能力的核心上发布。
+    #[serde(default)]
+    pub upstream_multi_binding: bool,
 }
 #[derive(Clone, Serialize, Deserialize)]
 pub struct DownstreamKey {

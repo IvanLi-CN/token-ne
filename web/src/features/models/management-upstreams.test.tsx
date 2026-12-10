@@ -203,13 +203,13 @@ describe("upstreams management", () => {
     const region = await screen.findByRole("region", { name: "上游模型绑定" });
     await openUpstreamPicker(region);
     fireEvent.click(await screen.findByRole("option", { name: /example/ }));
-    const remove = within(region).getByRole("button", { name: "移除 example" });
+    const remove = within(region).getByRole("button", { name: /移除 example/ });
     // The trigger's keydown must not swallow the chip button's activation.
     const event = createEvent.keyDown(remove, { key: "Enter" });
     fireEvent(remove, event);
     expect(event.defaultPrevented).toBe(false);
     fireEvent.click(remove);
-    expect(within(region).queryByRole("button", { name: "移除 example" })).toBeNull();
+    expect(within(region).queryByRole("button", { name: /移除 example/ })).toBeNull();
     expect(within(region).getByRole("button", { name: "添加全部" })).toBeTruthy();
   });
   it("shows loading feedback and a global success toast", async () => {
@@ -333,8 +333,8 @@ describe("upstreams management", () => {
     });
     const region = await screen.findByRole("region", { name: "上游模型绑定" });
     expect(await within(region).findByLabelText("已绑定 0，上游缺少 1，上游总数 2")).toBeTruthy();
-    const item = within(region).getAllByRole("listitem")[0];
-    expect(within(item).getByText("上游缺少")).toBeTruthy();
+    const bindingList = within(region).getByRole("list", { name: "已绑定的上游模型" });
+    expect(within(bindingList).getByText("上游缺少")).toBeTruthy();
   });
 
   it("uses a large placeholder for an empty bound list", async () => {
@@ -385,7 +385,7 @@ describe("upstreams management", () => {
     fireEvent.change(search, { target: { value: "only-upstream" } });
     fireEvent.click(within(list).getByRole("button", { name: "添加 1 个" }));
     const item = within(list).getAllByRole("listitem")[0];
-    expect(within(item).getByText("only-upstream")).toBeTruthy();
+    expect(within(list).getByText("only-upstream")).toBeTruthy();
     expect((within(item).getByRole("switch") as HTMLElement).getAttribute("aria-checked")).toBe(
       "true",
     );
@@ -409,7 +409,7 @@ describe("upstreams management", () => {
     fireEvent.mouseDown(preset as HTMLElement);
     await waitFor(() => expect(within(item).queryByText("不可用")).toBeNull());
 
-    fireEvent.click(within(item).getByRole("button", { name: "移除 only-upstream" }));
+    fireEvent.click(within(item).getByRole("button", { name: /移除 only-upstream/ }));
     expect(screen.getByText("还没有绑定上游模型")).toBeTruthy();
   });
   it("autocompletes upstream model IDs before anything is fetched", async () => {
@@ -426,7 +426,7 @@ describe("upstreams management", () => {
     fireEvent.change(search, { target: { value: "only-upstream" } });
     fireEvent.click(within(region).getByRole("button", { name: "添加 1 个" }));
     const item = within(region).getAllByRole("listitem")[0];
-    expect(within(item).getByText("only-upstream")).toBeTruthy();
+    expect(within(region).getByText("only-upstream")).toBeTruthy();
     expect(within(item).getByText("不可用")).toBeTruthy();
   });
   it("autocompletes the binding by the same-name system model first", async () => {
@@ -626,8 +626,8 @@ describe("upstreams management", () => {
     const { client } = mountUpstreams();
     await screen.findByText("Primary");
     fireEvent.click(screen.getByRole("button", { name: "编辑" }));
-    await screen.findByRole("switch", { name: "example 启用" });
-    fireEvent.click(screen.getAllByRole("switch", { name: "example 启用" })[0]);
+    await screen.findByRole("switch", { name: /example.*启用/ });
+    fireEvent.click(screen.getAllByRole("switch", { name: /example.*启用/ })[0]);
     fireEvent.change(screen.getByLabelText("替换 API Key"), {
       target: { value: "secret-upstream" },
     });
@@ -699,7 +699,7 @@ describe("upstreams management", () => {
     );
     const { router } = mountUpstreams();
     fireEvent.click(await screen.findByRole("button", { name: "编辑" }));
-    await screen.findByRole("switch", { name: "example 启用" });
+    await screen.findByRole("switch", { name: /example.*启用/ });
     fireEvent.change(screen.getByLabelText("名称"), { target: { value: "Changed" } });
     fireEvent.change(screen.getByLabelText("替换 API Key"), { target: { value: "do-not-retain" } });
     fireEvent.click(screen.getByRole("button", { name: "保存上游" }));

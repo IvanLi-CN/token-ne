@@ -44,8 +44,13 @@ impl<'a> Session<'a> {
             return;
         }
         if let Some(upstream) = observation.facts.upstream_id.as_deref() {
+            let upstream_model = observation
+                .facts
+                .upstream_model
+                .as_deref()
+                .unwrap_or(&self.model.model_id);
             self.ratelimit
-                .mark_429(upstream, &self.model.model_id, hint.and_then(retry_after));
+                .mark_429(upstream, upstream_model, hint.and_then(retry_after));
         }
     }
 
@@ -232,7 +237,12 @@ impl<'a> Session<'a> {
                 if status.is_success()
                     && let Some(upstream) = observation.facts.upstream_id.as_deref()
                 {
-                    self.ratelimit.clear(upstream, &self.model.model_id);
+                    let upstream_model = observation
+                        .facts
+                        .upstream_model
+                        .as_deref()
+                        .unwrap_or(&self.model.model_id);
+                    self.ratelimit.clear(upstream, upstream_model);
                 }
                 observation.facts.status = Some(status.as_u16());
                 observation.live_update(|record| record.phase = Phase::Responding);

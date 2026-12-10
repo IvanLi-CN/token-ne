@@ -225,7 +225,8 @@
         "conversation_affinity": { "type": "boolean" },
         "image_attempt_budget": { "type": "boolean" },
         "http_compression": { "type": "boolean" },
-        "protocol_conversion": { "type": "boolean" }
+        "protocol_conversion": { "type": "boolean" },
+        "upstream_multi_binding": { "type": "boolean" }
       },
       "additionalProperties": true
     },

@@ -236,6 +236,8 @@ func TestSnapshotFeatureRequirements(t *testing.T) {
 		{"routes", `{"model_routes":[{"id":"x"}]}`, []string{FeatureModelNameRouting}},
 		{"policies", `{"upstream_policies":[{"upstream_id":"x"}]}`, []string{FeatureUpstreamModelPolicy}},
 		{"both", `{"model_routes":[{}],"upstream_policies":[{}]}`, []string{FeatureModelNameRouting, FeatureUpstreamModelPolicy}},
+		{"distinct bindings", `{"upstream_models":[{"upstream_id":"u","upstream_model_id":"m","model_id":"a"},{"upstream_id":"u","upstream_model_id":"m2","model_id":"b"}]}`, nil},
+		{"repeated binding", `{"upstream_models":[{"upstream_id":"u","upstream_model_id":"m","model_id":"a"},{"upstream_id":"u","upstream_model_id":"m","model_id":"b"}]}`, []string{FeatureUpstreamMultiBinding}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got, err := SnapshotFeatures([]byte(tc.body))

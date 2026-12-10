@@ -5,8 +5,8 @@
 ## Current Status
 
 - Implementation: 全局模型、上游模型绑定、全局计费、目录同步、显式导入/绑定、承接策略、名称路由、价格修订、报价审核与三张管理界面均已实现。管理 API 始终使用当前契约。
-- Multi-binding: `REQ-MUM-016` 的规范已定义；实现与迁移未开始，当前代码仍要求同一上游内上游模型与系统模型双侧唯一。
-- Binding shape: 绑定是 `(upstream_id, upstream_model_id, model_id, enabled)`；`upstream_model_id` 原样发往上游，`upstream_model_name`/`priority`/`weight` 已从表、配置快照与核心契约中移除（`server/migrations/00014_upstream_model_bindings.sql`）；路由规则的 `priority` 也已换成作用域内 `position`（`server/migrations/00015_scoped_route_positions.sql`）。上游界面为每项同时提供上游模型与系统模型两个可搜索格，保存时才创建尚不存在的系统模型。
+- Multi-binding: `REQ-MUM-016` 已实现：同一上游内一条系统模型至多一条绑定，一条上游模型可以服务多个系统模型；重复上游模型的快照要求核心能力 `upstream_multi_binding`。
+- Binding shape: 绑定是 `(upstream_id, upstream_model_id, model_id, enabled)`，主键为 `(upstream_id, model_id)`；`upstream_model_id` 原样发往上游，`upstream_model_name`/`priority`/`weight` 已从表、配置快照与核心契约中移除（`server/migrations/00014_upstream_model_bindings.sql`）；路由规则的 `priority` 也已换成作用域内 `position`（`server/migrations/00015_scoped_route_positions.sql`）。上游界面按上游模型分组，组内为每条系统模型绑定提供独立选择、开关和删除，保存时才创建尚不存在的系统模型。
 - Lifecycle: active
 - Feature switch: `prices.sync` 由 `GET /api/features` 管理，默认关闭，控制价格源目录与报价流程；项目不再有开发阶段开关。
 - Catalog note: `PUT /api/upstreams/{upstream_id}` 始终强制 `capabilities_revision`，上游响应始终带 `capabilities_revision`，模型响应始终带 `billing_state`。
@@ -30,7 +30,7 @@
 | `REQ-MUM-013` | `server/internal/store/price_catalog.go`（`PriceSourceCatalog`、`InstallPriceSourceModels`、`ClearPriceSourceSyncMarks`）、`server/migrations/00010_price_source_sync_marks.sql`、`server/internal/httpapi/price_catalog.go`（`list`、`install`、`unsync`）、`web/src/features/price-sync/catalog.tsx` | `TestPriceSourceCatalogAndInstallIntegration`、`TestPriceSyncEndpoints` |
 | `REQ-MUM-014` | `server/internal/store/price_catalog.go`（同步标记与模型存在性分离）、`web/src/features/models/page.tsx`（接受开关）、`web/src/features/price-sync/catalog.tsx`（显示 = `synced && installed`） | `TestPriceSourceCatalogAndInstallIntegration`、`web/src/features/models/management.test.tsx` |
 | `REQ-MUM-015` | `web/src/features/upstreams/page.tsx`（`ModelFetchState`、表单 ref、输入失效）、`web/src/features/upstreams/binding-editor.tsx`（多选下拉、三段状态 chip（已绑定/上游缺少/上游总数，容器查询切换图标+文字+值或图标+值）、计数 Add 按钮、加载/块级错误、compact `EmptyState` 大图占位、单行 `.binding-row` 布局）、`web/src/components/primitives.tsx`（`EmptyState` compact 变体）、`web/src/components/multi-select.tsx`（Radix Popover、chip 选中项、顶部自动聚焦搜索）、`web/src/features/upstreams/page.tsx`（全局 toast、提交前冲突拦截、`models[i].*` 行级错误、失败时不覆盖服务端错误、补建模型的缓存刷新） | `web/src/features/models/management.test.tsx`、`web/src/demo/mock/transport.test.ts`（`upstreams-new` 场景的 model-fetch / fetch-empty / fetch-error 预设；`list-empty` 与 `fetch-empty` 分开断言）；`web/src/features/models/management.test.tsx` 还覆盖 `initialFetchState` 预览和 idle 空态 |
-| `REQ-MUM-016` | 待实现：`server/migrations`（主键改为 `(upstream_id, model_id)`）、`server/internal/httpapi/validation.go`、`server/internal/store/{catalog,binding_lifecycle}.go`、`core/src/config/validate.rs`、`core/src/telemetry.rs`、`server/internal/cores/{protocol,snapshot_validation}.go`、`core/src/ratelimit.rs`、`web/src/features/upstreams/binding-editor.tsx` | 待补：迁移、HTTP、catalog、core 能力与 Web 分组测试 |
+| `REQ-MUM-016` | `server/migrations/00053_upstream_model_multi_binding.sql`（主键 `(upstream_id, model_id)`、上游模型索引、目录项索引）、`server/internal/httpapi/{validation,catalog,cores}.go`、`server/internal/store/{catalog,binding_lifecycle}.go`、`server/internal/cores/{protocol,snapshot_validation}.go`、`core/src/{config/validate,telemetry,ratelimit}.rs`、`web/src/features/upstreams/binding-editor.tsx`（按上游模型分组、组内追加/删除、`bound_model_ids`） | `TestUpstreamModelMultiBindingMigration`、`TestUpstreamBindingTombstoneAndReviveIntegration`、`TestCatalogImportRevivesArchivedBindingIntegration`、`TestCatalogImportBindingRulesIntegration`、`TestSnapshotFeatureRequirements`、`TestUpstreamCatalogImportHTTP`、`core/tests/foundation.rs`（`upstream_bindings_allow_repeated_upstream_models`、`upstream_bindings_reject_repeated_system_models`）、`core/tests/routing.rs`（`telemetry_declares_phase_two_features`）、`core/tests/forwarding/pipeline.rs`（`cooldown_is_shared_by_system_models_that_use_one_upstream_model`）、`web/src/features/models/management-upstreams.test.tsx`、`web/src/features/upstreams/catalog.test.tsx` |
 | `REQ-MUM-012` | `web/src/features/models/{page,management,routes}.tsx`、`web/src/features/upstreams/{page,binding-editor,catalog,policy}.tsx`、`web/src/features/prices/*`、`web/src/app/phase.tsx` | `web/src/features/models/management.test.tsx`、`web/src/features/models/routes.test.tsx`、`web/src/features/upstreams/catalog.test.tsx`、`web/src/features/prices/prices.test.tsx`、`web/src/app/prices-nav.test.tsx`、`tests/e2e/visual-evidence.sh` |
 
 - Verification commands:
@@ -51,12 +51,10 @@
 
 ## Remaining Gaps
 
-- `REQ-MUM-016` 未实现：数据库仍以 `(upstream_id, upstream_model_id)` 为主键，目录项仍只关联一条绑定，核心仍拒绝重复上游模型 ID，编辑器仍按平铺绑定行渲染；`bound_model_id` 仍为单值。
-- 分组绑定编辑器的视觉证据待实现后由 `tests/e2e/visual-evidence.sh` 生成；`SPEC.md` 的 Visual Evidence 不再引用旧的平铺布局截图。
-- 多绑定实现时需同步更新 `docs/api.md`、`docs/protocol.md`、`docs/architecture.md` 中仍描述上游模型与系统模型双侧唯一的段落。
+- 多绑定布局的视觉证据已落盘到 `docs/specs/model-upstream-management/assets/upstream-multi-binding.png`；`tests/e2e/visual-evidence.sh` 仍可作为脚本化补充。
 - 没有活体加权切流断言：本机无 Docker/Caddy，`tests/e2e/closure.sh` 用 SQL 预置 core 实例记录（控制面目前只有 Docker 部署路径），因此“旧 core 权重保持 0、兼容 core 应用同一 revision 后接流量”由单元测试与快照准入测试覆盖，未由真实 Caddy 权重观测证明。
 - 真库测试与 closure 在 `postgres:19.0-alpine`（与 `ops/compose.yaml` 同一镜像）上执行；CI 的 server 与 closure job 使用该镜像。升级保真已按版本验证：用 `origin/main` 的旧版 store 写入起始数据、应用本分支迁移，逐 `(上游, 系统模型)` 比对发往上游的模型名与是否接流量，结果一致；schema 1 与 schema 2 快照分别由旧版与当前 core 的 `Config::parse` 接受。
-- 视觉证据由 `tests/e2e/visual-evidence.sh` 生成到外部目录，未提交到 `docs/assets`；仓库内的可重复证据是 Web 组件测试。
+- 仓库内已提交本次多绑定布局的 demo 截图；其余视觉证据仍由 `tests/e2e/visual-evidence.sh` 生成到外部目录，Web 组件测试是可重复证据。
 
 ## Related Changes
 

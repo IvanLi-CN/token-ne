@@ -215,7 +215,8 @@ func TestPhaseTwoSchemaIntegration(t *testing.T) {
 			name     string
 			contains []string
 		}{
-			{"upstream_models_one_global_binding", []string{"unique index", "using btree (upstream_id, catalog_model_id)", "where (catalog_model_id is not null)"}},
+			{"upstream_models_upstream_model_id_idx", []string{"using btree (upstream_id, upstream_model_id)"}},
+			{"upstream_models_catalog_model_id_idx", []string{"using btree (upstream_id, catalog_model_id)", "where (catalog_model_id is not null)"}},
 			{"upstream_model_sync_runs_one_running", []string{"unique index", "where (state = 'running'"}},
 			{"upstream_model_sync_runs_upstream_run", []string{"unique index", "using btree (upstream_id, id)"}},
 			{"model_route_rules_scope_position", []string{"unique index", "using btree (coalesce(upstream_id", "position"}},
@@ -288,20 +289,18 @@ from pg_constraint c where c.contype='f' and c.connamespace='public'::regnamespa
 		}
 	})
 
-	t.Run("catalog binding uniqueness", func(t *testing.T) {
+	t.Run("catalog binding sharing", func(t *testing.T) {
 		if _, e = s.Pool.Exec(ctx, "insert into upstream_model_catalog(upstream_id,upstream_model_id,first_seen_at,last_seen_at) values($1,$2,now(),now())", upstreamID, catalogItem); e != nil {
 			t.Fatalf("insert catalog item: %v", e)
 		}
 		if _, e = s.Pool.Exec(ctx, "insert into upstream_models(upstream_id,upstream_model_id,model_id,catalog_model_id) values($1,$2,$2,$3)", upstreamID, modelA, catalogItem); e != nil {
 			t.Fatalf("bind model a: %v", e)
 		}
-		_, e = s.Pool.Exec(ctx, "insert into upstream_models(upstream_id,upstream_model_id,model_id,catalog_model_id) values($1,$2,$2,$3)", upstreamID, modelB, catalogItem)
-		requirePgError(t, e, "23505", "upstream_models_one_global_binding")
-		if _, e = s.Pool.Exec(ctx, "insert into upstream_models(upstream_id,upstream_model_id,model_id) values($1,$2,$2)", upstreamID, modelB); e != nil {
-			t.Fatalf("insert unbound capability: %v", e)
+		if _, e = s.Pool.Exec(ctx, "insert into upstream_models(upstream_id,upstream_model_id,model_id,catalog_model_id) values($1,$2,$2,$3)", upstreamID, modelB, catalogItem); e != nil {
+			t.Fatalf("one catalog item must bind several system models: %v", e)
 		}
-		_, e = s.Pool.Exec(ctx, "update upstream_models set catalog_model_id=$3 where upstream_id=$1 and model_id=$2", upstreamID, modelB, catalogItem)
-		requirePgError(t, e, "23505", "upstream_models_one_global_binding")
+		_, e = s.Pool.Exec(ctx, "insert into upstream_models(upstream_id,upstream_model_id,model_id) values($1,$2,$2)", upstreamID, modelA)
+		requirePgError(t, e, "23505", "upstream_models_pkey")
 	})
 
 	t.Run("running sync uniqueness", func(t *testing.T) {

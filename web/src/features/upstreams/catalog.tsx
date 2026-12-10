@@ -332,11 +332,15 @@ export function UpstreamCatalogDialog({
                   key: "bound",
                   header: "关联状态",
                   cell: (item) =>
-                    item.bound_model_id ? (
+                    item.bound_model_ids.length > 0 ? (
                       <div>
                         <StatusBadge tone="success">已关联</StatusBadge>
-                        <div>
-                          <code className="text-xs break-all">{item.bound_model_id}</code>
+                        <div className="flex flex-wrap gap-1">
+                          {item.bound_model_ids.map((modelID) => (
+                            <code key={modelID} className="text-xs break-all">
+                              {modelID}
+                            </code>
+                          ))}
                         </div>
                       </div>
                     ) : (

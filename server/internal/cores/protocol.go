@@ -62,6 +62,7 @@ const (
 	FeatureImages                 = "images"
 	FeatureHTTPCompression        = "http_compression"
 	FeatureProtocolConversion     = store.FeatureProtocolConversion
+	FeatureUpstreamMultiBinding   = store.FeatureUpstreamMultiBinding
 	FeatureConversationAffinity   = "conversation_affinity"
 	FeatureRouteTrace             = "route_trace"
 	FeatureUpstreamInsecureEgress = store.FeatureUpstreamInsecureEgress
@@ -133,8 +134,10 @@ func RequireFeatures(got []string) error {
 // activates through its content: a non-empty model_routes array requires
 // model_name_routing and a non-empty upstream_policies array requires
 // upstream_model_policy; a bound upstream requires egress_proxy and
-// features.images=true requires images. An empty or absent array requires
-// nothing, so a phase-one snapshot never constrains the target core.
+// features.images=true requires images; a repeated
+// (upstream_id, upstream_model_id) binding requires upstream_multi_binding.
+// An empty or absent array requires nothing, so a phase-one snapshot never
+// constrains the target core.
 func SnapshotFeatures(body []byte) ([]string, error) {
 	var probe struct {
 		Features                map[string]json.RawMessage `json:"features"`
@@ -142,6 +145,11 @@ func SnapshotFeatures(body []byte) ([]string, error) {
 		UpstreamPolicies        []json.RawMessage          `json:"upstream_policies"`
 		EgressProxies           []json.RawMessage          `json:"egress_proxies"`
 		UpstreamEgress          json.RawMessage            `json:"upstream_egress"`
+		UpstreamModels          []struct {
+			UpstreamID        string `json:"upstream_id"`
+			UpstreamModelID   string `json:"upstream_model_id"`
+			UpstreamModelName string `json:"upstream_model_name"`
+		} `json:"upstream_models"`
 		RequestCompressionLevel json.RawMessage            `json:"request_compression_level"`
 		Upstreams               []struct {
 			EgressProxyID json.RawMessage `json:"egress_proxy_id"`
@@ -167,6 +175,25 @@ func SnapshotFeatures(body []byte) ([]string, error) {
 	// that ignored it would keep enforcing the old policy for every request.
 	if nonNullJSON(probe.UpstreamEgress) {
 		required = append(required, FeatureUpstreamInsecureEgress)
+	}
+	// One upstream model may serve several system models only on a core that
+	// accepts the repeated pair; an older reader rejects the whole snapshot.
+	seenBindings := make(map[[2]string]struct{}, len(probe.UpstreamModels))
+	for _, binding := range probe.UpstreamModels {
+		modelID := binding.UpstreamModelID
+		if modelID == "" {
+			// Schema 1 renders the provider-facing name as upstream_model_name.
+			modelID = binding.UpstreamModelName
+		}
+		if modelID == "" {
+			continue
+		}
+		key := [2]string{binding.UpstreamID, modelID}
+		if _, exists := seenBindings[key]; exists {
+			required = append(required, FeatureUpstreamMultiBinding)
+			break
+		}
+		seenBindings[key] = struct{}{}
 	}
 	// A bound upstream needs the capability even when egress_proxies is empty:
 	// a core that ignored the binding would route direct.

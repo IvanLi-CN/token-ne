@@ -331,6 +331,30 @@ func (a *API) importUpstreamModel(w http.ResponseWriter, r *http.Request) {
 	audit.Payload, _ = json.Marshal(map[string]string{
 		"upstream_id": r.PathValue("upstream_id"), "upstream_model_id": body.UpstreamModelID, "mode": body.Mode,
 	})
+	// Importing one catalog item for a second system model creates a repeated
+	// upstream model binding, which only a declaring core can consume.
+	upstream, e := a.repo.Upstream(r.Context(), r.PathValue("upstream_id"))
+	if e != nil {
+		storageError(w, r, e, "")
+		return
+	}
+	targetExists := false
+	repeated := false
+	for _, capability := range upstream.Models {
+		if capability.ModelID == body.ModelID {
+			targetExists = true
+		}
+		if capability.UpstreamModelID == body.UpstreamModelID && capability.ModelID != body.ModelID {
+			repeated = true
+		}
+	}
+	// An existing target either rebinds (the store reports the conflict) or is
+	// idempotent; only a new row can create the repeated upstream model.
+	if !targetExists && repeated {
+		if !a.requireCoreFeature(w, r, store.FeatureUpstreamMultiBinding, "upstream_model_id") {
+			return
+		}
+	}
 	result, err := repo.ImportCatalogModel(r.Context(), r.PathValue("upstream_id"), store.CatalogImport{
 		UpstreamModelID:  body.UpstreamModelID,
 		Mode:             body.Mode,
@@ -357,7 +381,7 @@ func catalogError(w http.ResponseWriter, r *http.Request, err error) {
 	case errors.Is(err, store.ErrTargetModelExists):
 		fail(w, r, 409, "conflict", "target model already exists", detail("model_id", "target model already exists"))
 	case errors.Is(err, store.ErrCatalogBindingConflict):
-		fail(w, r, 409, "conflict", "catalog item or capability is already bound to another model", detail("upstream_model_id", "already bound to another model"))
+		fail(w, r, 409, "conflict", "capability is already bound to a different upstream model", detail("model_id", "already bound to a different upstream model"))
 	case errors.Is(err, store.ErrReference):
 		fail(w, r, 422, "validation_failed", "invalid resource reference", detail("model_id", "referenced resource does not exist or violates a constraint"))
 	default:

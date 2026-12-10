@@ -1503,7 +1503,7 @@ create unique index status_rewrite_policies_one_active
 
 - `event_id` 唯一，是唯一幂等键；`request_id` 只用于关联，建普通索引，允许客户端复用 `x-request-id`；重复投递使用 `ON CONFLICT (event_id) DO NOTHING`。
 - `models` 删除时由 `upstream_models` 的 `restrict` 阻止，必须显式清理绑定；删除上游时 `on delete cascade` 清理其上游模型绑定，并在同一事务内清理该上游的自动会话亲和精确桶；存在人工 fallback 或 `manual_seed` 精确桶时返回 `409`。
-- `upstream_models` 的主键是 `(upstream_id, upstream_model_id)`，另有 `(upstream_id, model_id)` 唯一约束，两个方向的重复绑定都直接拒绝。
+- `upstream_models` 的主键是 `(upstream_id, model_id)`；`(upstream_id, upstream_model_id)` 是普通索引，允许一个上游模型服务多个系统模型。
 - `downstream_api_keys` 只存哈希和前缀，不允许恢复明文。
 - `core_versions.image_ref` 是控制面按核心镜像仓库推导并保存的展示值；登记版本只接收版本、可选 digest 和协议/schema 范围。
 - 上游密钥加密字段不参与全文索引、日志或调试导出。

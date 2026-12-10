@@ -6700,7 +6700,7 @@ components:
           description: 二次确认对已锁定全局价格的手工修改或解锁
     UpstreamCapability:
       type: object
-      description: 上游模型绑定；上游按 `upstream_model_id` 原样收到请求，`model_id` 是绑定的系统模型。
+      description: 上游模型绑定；上游按 `upstream_model_id` 原样收到请求，`model_id` 是绑定的系统模型。同一上游内 `model_id` 唯一，`upstream_model_id` 可被多条绑定复用。
       required: [upstream_model_id, model_id, enabled]
       properties:
         upstream_model_id:
@@ -6836,7 +6836,7 @@ components:
                 type: [string, "null"]
     UpstreamModelCatalogItem:
       type: object
-      required: [upstream_id, upstream_model_id, first_seen_at, last_seen_at, current_in_latest_sync, stale, bound_model_id]
+      required: [upstream_id, upstream_model_id, first_seen_at, last_seen_at, current_in_latest_sync, stale, bound_model_ids]
       properties:
         upstream_id:
           type: string
@@ -6860,9 +6860,11 @@ components:
           type: boolean
         stale:
           type: boolean
-        bound_model_id:
-          type: [string, "null"]
-          maxLength: 256
+        bound_model_ids:
+          type: array
+          items:
+            type: string
+            maxLength: 256
     UpstreamModelSyncRun:
       type: object
       required: [id, upstream_id, state, started_at, finished_at, discovered_count, error]

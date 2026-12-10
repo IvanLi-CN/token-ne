@@ -44,6 +44,13 @@ func TestValidation(t *testing.T) {
 		}
 	}
 	u.BaseURL = "https://example.com"
+	u.Models = []store.Capability{
+		{UpstreamModelID: "model", ModelID: "model"},
+		{UpstreamModelID: "model", ModelID: "model-tier"},
+	}
+	if len(ValidateUpstream(u, false)) != 0 {
+		t.Fatal("repeated upstream model rejected")
+	}
 	u.Models = append(u.Models, u.Models[0])
 	if len(ValidateUpstream(u, false)) == 0 {
 		t.Fatal("duplicate capability")
