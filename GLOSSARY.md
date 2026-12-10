@@ -297,7 +297,7 @@ _Avoid_: Context length, prompt size, estimated tokens
 _Avoid_: Context limit, tier limit, upgrade threshold
 
 **Last-resort binding** (兜底绑定):
-自动精确绑定指向 **Upstream tier** 为 `last_resort` 的上游时的临时绑定；存在主力/普通候选且该绑定的 **Observed context tokens** 不超过 **Tier handover threshold** 时被忽略；观测缺失时按旧行为让位；否则用于选路。
+自动精确绑定指向 **Upstream tier** 为 `last_resort` 的上游时的临时绑定；存在未故障的主力/普通候选且该绑定的 **Observed context tokens** 不超过 **Tier handover threshold** 时被忽略；观测缺失时按旧行为让位；目标处于 **Candidate fault** 窗口时按 **Fault failover** 处理；否则用于选路。
 _Avoid_: Fallback binding, conversation fallback, manual fallback
 
 **Effective affinity target** (有效亲和目标):
@@ -333,15 +333,19 @@ _Avoid_: History, sticky list, cache hint
 _Avoid_: Random assignment, fallback, first match
 
 **Fault failover** (故障接管):
-自动 **Conversation-model binding** 的目标不在当前候选集合，或目标为 `last_resort`、存在主力/普通候选且 **Observed context tokens** 不超过 **Tier handover threshold** 时（观测缺失时按旧行为），本次按 **Fresh assignment** 选路，并在完整成功后替换该精确桶的路由结果。
+自动 **Conversation-model binding** 的目标不在当前候选集合，或目标为 `last_resort`、存在未故障的主力/普通候选且 **Observed context tokens** 不超过 **Tier handover threshold** 时（观测缺失时按旧行为），或该目标处于 **Candidate fault** 窗口时，本次按 **Fresh assignment** 选路，并在完整成功后替换该精确桶的路由结果。
 _Avoid_: Retry, sticky escape
+
+**Candidate fault** (候选故障):
+某亲和键下的某个候选上游在本次请求的尝试中发生上游故障后，core 本地按亲和键记录的短窗口事实；客户端错误（`400`/`404`/`409`/`422`）不写入。窗口内该候选被排到其余候选之后，故障的自动精确桶目标按 **Fault failover** 选路，**Tier preference switch** 不得提升故障候选；该候选完整成功或窗口过期后清除。它不是上游健康评分，不改变候选资格、其他会话或人工硬约束。
+_Avoid_: Upstream health, circuit breaker, cooldown
 
 **Temporary binding failure** (临时绑定失败):
 自动 **Conversation-model binding** 的目标仍在候选集合内，但本次请求失败并切换到其他候选；本次失败本身不立即改写绑定，若切换后的上游完整成功则按 **Failover rebinding** 改写。人工 fallback 或 **Manual seed** 的同类失败按硬约束返回失败，不切换其他候选。
 _Avoid_: Fault failover, rebind, sticky failure
 
 **Tier preference switch** (档位偏好切换):
-自动 **Conversation-model binding** 在 **Observed context tokens** 不超过 **Tier handover threshold** 时主动让位给更高 **Upstream tier** 的行为；`standard → primary` 使用 `tier_preference` 来源，成功后按自动绑定路径改写。
+自动 **Conversation-model binding** 在 **Observed context tokens** 不超过 **Tier handover threshold**、且目标档位候选不在 **Candidate fault** 窗口时主动让位给更高 **Upstream tier** 的行为；`standard → primary` 使用 `tier_preference` 来源，成功后按自动绑定路径改写。
 _Avoid_: Tier upgrade, preference failover, manual promotion
 
 **Failover rebinding** (故障接管换绑):
@@ -718,6 +722,46 @@ _Avoid_: Price version history, price cache, editable history
 单次请求或 **Imported usage bucket** 的用量、延迟、错误与传输事实的只读视图；导入用量桶按聚合口径展示并明确标注，不展示请求或响应正文。
 _Avoid_: Request page, trace view
 
+**Request** (请求):
+一次下游调用，对应一条终态用量记录。
+_Avoid_: Call, invocation, API request
+
+**Attempt** (尝试):
+一个 **Request** 内对某个 **Candidate** 发起的一次上游 HTTP 发送；一个请求可以有多次尝试，只有 **Terminal attempt** 进入用量与计费。
+_Avoid_: Try, retry, request
+
+**Terminal attempt** (终态尝试):
+产生下游响应的那次 **Attempt**；控制面的终态用量记录只描述它。
+_Avoid_: Final try, last attempt
+
+**Route trace** (路由轨迹):
+一个 **Request** 的解析、候选、排序、**Attempt** 序列与终态的只读因果视图；每个字段必须标明是记录值、重算值还是未记录。
+_Avoid_: Routing graph, decision tree, trace log
+
+**Rejected request** (拒绝请求):
+在任何 **Attempt** 之前被拒绝的下游调用；通常没有终态用量记录，不参与用量、费用与请求 KPI。空候选池是例外：它保留既有 `local_error` 终态记录，同时产生一条拒绝事实用于可见性。
+_Avoid_: Failed request, blocked request
+
+**Touched upstream** (经过上游):
+至少收到一个 **Request** 的一次 **Attempt** 的上游；与 **Terminal attempt** 的上游区分。
+_Avoid_: Attempted upstream, candidate upstream
+
+**Trace provenance** (轨迹来源):
+**Route trace** 字段的来源：记录值、按当前配置重算、或未记录；三者不得在展示上混淆。功能关闭时轨迹读面显示“已关闭”；这是功能状态，不是字段来源。
+_Avoid_: Data quality, confidence
+
+**Decision reason code** (决策理由代码):
+路由轨迹中记录首个候选选择依据的封闭代码（如 `affinity_exact_binding`）；必须与规则、亲和、最近成功与档位字段一起展示，不得用自然语言段落替代。
+_Avoid_: Explanation, rationale text
+
+**Candidate reason code** (候选理由代码):
+未被选中的候选相对首个候选的结构化比较代码（如 `no_affinity_binding`、`lower_tier`）；首个候选携带 **Decision reason code**。
+_Avoid_: Alternative note, comparison prose
+
+**Retry reason code** (重试理由代码):
+由失败尝试的 `http_status` 与 `error_class` 推导的封闭代码；必须与这些字段及下一候选顺序一起展示。
+_Avoid_: Retry explanation, retry narrative
+
 **Request log** (请求记录):
 按时间区间检索历史用量记录的控制面页面；每行是一条可打开的 **Request detail**，记录既包含网关事件，也包含 **Imported usage bucket**。
 _Avoid_: Usage list, request history page, request table
@@ -735,8 +779,16 @@ _Avoid_: Finished row, completed event
 _Avoid_: Filter, log mode
 
 **Paused live records** (暂停实时记录):
-**Live records**的视图状态：行集合冻结，不出现新行；已有**In-flight request**仍更新阶段与耗时，终态后原地变成**Terminal record**；消失且无终态的行显示“状态未知”并保留到恢复；仅因视图筛选不可见的行不标记“状态未知”。恢复后回到实时流。
+**Live records** 的视图状态：行集合冻结，不出现新行；已有**In-flight request**仍更新阶段与耗时，终态后原地变成**Terminal record**；消失且无终态的行显示“状态未知”并保留到恢复；仅因视图筛选不可见的行不标记“状态未知”。恢复后回到实时流。
 _Avoid_: Frozen list, stopped stream
+
+**Live render tick** (实时渲染节拍):
+**Live view** 中统一推进计时字段的渲染节拍；已耗时、年龄、倒计时与窗口读数在同一节拍更新，SSE 帧到达本身不推进它。
+_Avoid_: Frame, SSE frame, polling tick
+
+**Insertion damping** (插入阻尼):
+**Live records** 中新行进入列表的节流规则：新行按显示顺序逐条放行，积压时有界补齐；只影响视觉插入，不改变计数、筛选或暂停语义。
+_Avoid_: Throttle, debounce, batch update
 
 **Cache hit rate** (缓存命中率):
 **Cached input tokens** 占 **Input tokens** 的比例；分子与分母必须来自同一批记录，任一计数缺失时该比例未知，不按 0 计入。

@@ -63,6 +63,7 @@ const (
 	FeatureHTTPCompression      = "http_compression"
 	FeatureProtocolConversion   = store.FeatureProtocolConversion
 	FeatureConversationAffinity = "conversation_affinity"
+	FeatureRouteTrace           = "route_trace"
 )
 
 func UUID(id string, v7 bool) bool {

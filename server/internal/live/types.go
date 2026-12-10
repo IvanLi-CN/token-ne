@@ -25,6 +25,7 @@ type Queries interface {
 	LiveUpstreamConversations(context.Context, string, []store.AffinityKey, time.Time, time.Time) ([]store.LiveUpstreamConversationUsage, error)
 	LiveUpstreamModels(context.Context, string, []string, time.Time, time.Time) ([]store.LiveUpstreamModelUsage, error)
 	LiveRoutingCandidates(context.Context, []string) (map[string][]store.LiveCandidate, error)
+	RecordedRoutes(context.Context, []string) (map[string]store.RecordedRoute, error)
 	EgressProxies(context.Context) ([]store.EgressProxy, error)
 	Upstreams(context.Context) ([]store.Upstream, error)
 	AffinityStatesFor(context.Context, []store.AffinityKey) (map[store.AffinityKey]store.AffinitySnapshotKey, error)
@@ -39,6 +40,10 @@ type Peer interface {
 type Options struct {
 	Queries Queries
 	Peer    Peer
+	// RouteTraceEnabled reports whether recorded route facts may be read. It is
+	// evaluated per routing build so a feature change takes effect without a
+	// control-plane restart; a nil callback keeps the compiled default (enabled).
+	RouteTraceEnabled func(context.Context) (bool, error)
 	// Zone resolves the business timezone that cuts KPI days and day buckets.
 	// Nil or a nil location keeps UTC, the pre-setting behavior.
 	Zone func(context.Context) (name string, loc *time.Location, err error)
@@ -65,6 +70,9 @@ type Options struct {
 func (o Options) withDefaults() Options {
 	if o.Now == nil {
 		o.Now = func() time.Time { return time.Now().UTC() }
+	}
+	if o.RouteTraceEnabled == nil {
+		o.RouteTraceEnabled = func(context.Context) (bool, error) { return true, nil }
 	}
 	if o.Zone == nil {
 		o.Zone = func(context.Context) (string, *time.Location, error) { return "UTC", time.UTC, nil }

@@ -88,6 +88,8 @@ func main() {
 		os.Exit(1)
 	}
 	defer repo.Close()
+	repo.UsageRetentionDays = cfg.UsageRetentionDays
+	repo.RouteRejectionRetentionDays = cfg.RouteRejectionRetentionDays
 	if err := repo.Bootstrap(startup, cfg.AdminUsername, cfg.AdminPassword); err != nil {
 		slog.Error("admin bootstrap failed")
 		os.Exit(1)
@@ -163,7 +165,8 @@ func main() {
 		BaseURL: controlURL, PolicyPath: policyPath, SpoolDir: spoolDir, StreamUsageInjection: &cfg.StreamUsageInjection,
 		ImageMaxRequestBodyBytes: cfg.ImageMaxRequestBodyBytes,
 		ImageFirstByteTimeoutMS:  cfg.ImageFirstByteTimeoutMS, ImageIdleTimeoutMS: cfg.ImageIdleTimeoutMS,
-		ImageNonstreamInspectBytes: cfg.ImageNonstreamInspectBytes, ImageSSEEventBytes: cfg.ImageSSEEventBytes}
+		ImageNonstreamInspectBytes: cfg.ImageNonstreamInspectBytes, ImageSSEEventBytes: cfg.ImageSSEEventBytes,
+		RejectionBudgetPerMinute: cfg.RejectionBudgetPerMinute, RejectionBurst: cfg.RejectionBurst}
 	runtime := &cores.Runtime{DB: repo, Config: snapshots, Peer: peer, Docker: docker, Caddy: proxy, Metrics: registry,
 		Project: os.Getenv("COMPOSE_PROJECT_NAME"), Networks: splitNetworks(os.Getenv("CORE_NETWORKS")),
 		StateHostDir: os.Getenv("CORE_STATE_HOST_DIR"), CoreURL: controlURL, CoreImage: coreImage, Token: controlToken,
@@ -209,7 +212,24 @@ func main() {
 	}()
 	// The live hub owns all realtime state in memory: the core active snapshot,
 	// topic replay rings and SSE connections. Nothing is persisted here.
-	liveHub := live.NewHub(live.Options{Queries: repo, Peer: peer, Zone: func(ctx context.Context) (string, *time.Location, error) {
+	liveHub := live.NewHub(live.Options{Queries: repo, Peer: peer, RouteTraceEnabled: func(ctx context.Context) (bool, error) {
+		states, err := repo.FeatureStates(ctx)
+		if err != nil {
+			return false, err
+		}
+		definition, ok := features.Lookup(features.RouteTrace)
+		if !ok {
+			return false, nil
+		}
+		raw := states[features.RouteTrace].Value
+		if len(raw) == 0 {
+			raw, err = features.DefaultRaw(definition)
+			if err != nil {
+				return false, err
+			}
+		}
+		return features.DecodeBool(definition, raw)
+	}, Zone: func(ctx context.Context) (string, *time.Location, error) {
 		projection, err := businesstime.Resolve(ctx, repo, cfg.Timezone, cfg.TimezoneSet)
 		if err != nil {
 			return "", nil, err

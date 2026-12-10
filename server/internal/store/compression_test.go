@@ -89,7 +89,7 @@ func TestUsageInsertCarriesCompressionFields(t *testing.T) {
 // rows and the audit commit together.
 func TestRequestCompressionDefaultsStorage(t *testing.T) {
 	tx := &fakeTx{}
-	s := &Store{fakeDB{tx: tx}}
+	s := &Store{Pool: fakeDB{tx: tx}}
 	want := RequestCompressionDefaults{Algorithm: RequestCompressionZstd, Level: RequestCompressionBest}
 	if err := s.SetRequestCompressionDefaults(context.Background(), want, Audit{}); err != nil {
 		t.Fatal(err)
@@ -119,7 +119,7 @@ func TestRequestCompressionDefaultsStorage(t *testing.T) {
 		{Algorithm: RequestCompressionGzip, Level: "max"},
 	} {
 		bad := &fakeTx{}
-		err := (&Store{fakeDB{tx: bad}}).SetRequestCompressionDefaults(context.Background(), invalid, Audit{})
+		err := (&Store{Pool: fakeDB{tx: bad}}).SetRequestCompressionDefaults(context.Background(), invalid, Audit{})
 		var field *FieldError
 		if !errors.As(err, &field) || len(bad.queries) != 0 {
 			t.Fatalf("invalid defaults %+v: err=%v queries=%v", invalid, err, bad.queries)
@@ -254,7 +254,7 @@ func (r *settingsRows) Scan(dst ...any) error {
 func TestSetDataPlaneSettingsWritesOnlySuppliedCompressionFields(t *testing.T) {
 	level := RequestCompressionFast
 	tx := &fakeTx{}
-	if err := (&Store{fakeDB{tx: tx}}).SetDataPlaneSettings(context.Background(), false, nil, &level, nil, nil, Audit{}); err != nil {
+	if err := (&Store{Pool: fakeDB{tx: tx}}).SetDataPlaneSettings(context.Background(), false, nil, &level, nil, nil, Audit{}); err != nil {
 		t.Fatal(err)
 	}
 	if !tx.commit {
@@ -277,7 +277,7 @@ func TestSetDataPlaneSettingsWritesOnlySuppliedCompressionFields(t *testing.T) {
 	}
 
 	bad := &fakeTx{}
-	err := (&Store{fakeDB{tx: bad}}).SetDataPlaneSettings(context.Background(), true, nil, ptr("max"), nil, nil, Audit{})
+	err := (&Store{Pool: fakeDB{tx: bad}}).SetDataPlaneSettings(context.Background(), true, nil, ptr("max"), nil, nil, Audit{})
 	var field *FieldError
 	if !errors.As(err, &field) || len(bad.queries) != 0 {
 		t.Fatalf("invalid level: err=%v queries=%v", err, bad.queries)
@@ -305,7 +305,7 @@ func TestAffinityPreferencesDefaultsAndValidation(t *testing.T) {
 func TestSetDataPlaneSettingsPersistsAffinityThresholds(t *testing.T) {
 	last, standard := int64(120_000), int64(60_000)
 	tx := &fakeTx{}
-	if err := (&Store{fakeDB{tx: tx}}).SetDataPlaneSettings(context.Background(), true, nil, nil, &last, &standard, Audit{}); err != nil {
+	if err := (&Store{Pool: fakeDB{tx: tx}}).SetDataPlaneSettings(context.Background(), true, nil, nil, &last, &standard, Audit{}); err != nil {
 		t.Fatal(err)
 	}
 	values := make([]string, 0, len(tx.args))
@@ -322,7 +322,7 @@ func TestSetDataPlaneSettingsPersistsAffinityThresholds(t *testing.T) {
 	}
 
 	bad := &fakeTx{}
-	err := (&Store{fakeDB{tx: bad}}).SetDataPlaneSettings(context.Background(), true, nil, nil, ptr(int64(9_999)), nil, Audit{})
+	err := (&Store{Pool: fakeDB{tx: bad}}).SetDataPlaneSettings(context.Background(), true, nil, nil, ptr(int64(9_999)), nil, Audit{})
 	var field *FieldError
 	if !errors.As(err, &field) || field.Path != "affinity_last_resort_max_context_tokens" || len(bad.queries) != 0 {
 		t.Fatalf("invalid threshold: err=%v queries=%v", err, bad.queries)

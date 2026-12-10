@@ -234,8 +234,11 @@ mod tests {
         Selection {
             epoch: 1,
             source: if hard { Source::Manual } else { Source::Exact },
+            reason_code: "affinity_exact_binding",
             exact_generation: Some(1),
             target_upstream_id: target.map(str::to_owned),
+            binding_source: Some("automatic".into()),
+            recent_upstreams: Vec::new(),
             hard,
             blocked: false,
         }

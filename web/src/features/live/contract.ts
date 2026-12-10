@@ -228,10 +228,13 @@ export interface RoutingCandidate {
   upstream_id: string;
   upstream_name?: string | null;
   upstream_model?: string | null;
-  state: "available" | "disabled" | "proxy_unavailable";
+  tier?: string;
+  order?: number;
+  state: "available" | "disabled" | "proxy_unavailable" | "protocol_demoted";
   selected?: boolean;
   attempt?: number;
   reason?: string | null;
+  reason_code?: string;
 }
 
 export interface RoutingDecision {
@@ -259,6 +262,9 @@ export interface RoutingDecision {
   affinity_upstream_id?: string | null;
   result: string;
   candidates?: RoutingCandidate[];
+  trace_source?: "recorded" | "recomputed" | "missing" | "closed";
+  candidate_count?: number;
+  first_retry_error?: string | null;
 }
 
 export interface LiveRoutingPayload {

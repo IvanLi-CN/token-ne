@@ -1,6 +1,7 @@
 use super::usage::UsageTokens;
 use crate::config::ErrorClass;
 use crate::live::{ActiveGuard, Phase};
+use crate::proxy::usage::AttemptFact;
 use std::time::Duration;
 use tokio::time::Instant;
 
@@ -64,6 +65,10 @@ pub struct ForwardingFacts {
     pub upstream_model: Option<String>,
     pub stream: bool,
     pub attempts: u32,
+    /// Every attempt in order; the terminal one is marked at assembly time.
+    pub attempt_log: Vec<AttemptFact>,
+    /// Candidate set recorded before the first attempt.
+    pub route_trace: Option<crate::proxy::usage::RouteSnapshot>,
     pub status: Option<u16>,
     pub status_rewritten_from: Option<u16>,
     /// Code emitted by the status rewrite rule; absent for pass-through and
@@ -145,7 +150,17 @@ impl Observation {
     }
 
     pub fn attempt_finished(&mut self) {
-        self.facts.attempt_duration = self.attempt_started.map(|t| t.elapsed());
+        if self.facts.attempt_duration.is_none() {
+            self.facts.attempt_duration = self.attempt_started.map(|t| t.elapsed());
+        }
+        if let Some(last) = self.facts.attempt_log.last_mut() {
+            if last.duration_ms.is_none() {
+                last.duration_ms = self.facts.attempt_duration.map(|d| d.as_millis() as u64);
+            }
+            if last.ttfb_ms.is_none() {
+                last.ttfb_ms = self.facts.attempt_ttfb.map(|d| d.as_millis() as u64);
+            }
+        }
     }
 
     pub fn fail(&mut self, class: ErrorClass) {
@@ -162,6 +177,25 @@ impl Observation {
             .as_ref()
             .map(|e| e.as_str().to_owned());
         self.live_update(move |record| record.error_class = error_class);
+        if let Some(last) = self.facts.attempt_log.last_mut() {
+            // retry_schedule settles a failed attempt before the next send. A
+            // later terminal failure (for example the deadline expiring while
+            // waiting) describes the request, not that settled attempt, so it
+            // must not replace its real error. An attempt with no error yet
+            // (including a successful terminal response) still accepts the
+            // terminal classification.
+            if last.error_class.is_none() {
+                last.error_class = self
+                    .facts
+                    .error_class
+                    .as_ref()
+                    .map(|e| e.as_str().to_owned());
+                last.error_code = self.facts.error_code.clone();
+                if last.http_status.is_none() {
+                    last.http_status = self.facts.status;
+                }
+            }
+        }
         self.facts.error_message = Some(
             match self.facts.error_class.as_ref().unwrap() {
                 ErrorClass::ConnectError => "upstream connection failed",

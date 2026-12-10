@@ -1,10 +1,11 @@
+use super::FAULT_TTL;
 use super::cache::{LruCache, supersedes};
 use super::model::{AffinityKey, Binding, Fallback, Resolution, Source};
 use super::snapshot::{ObserveJob, SnapshotPage};
 use super::{
     CACHE_BYTES, CACHE_LIMIT, EMPTY_TTL, ERROR_TTL, OBSERVE_QUEUE_BYTES, OBSERVE_QUEUE_EVENTS,
 };
-use crate::proxy::commit::ForwardingFacts;
+use crate::proxy::commit::{ForwardingFacts, Outcome};
 use crate::telemetry::ControlPlane;
 use serde::Deserialize;
 use serde_json::json;
@@ -291,6 +292,59 @@ impl AffinityRuntime {
         }
     }
 
+    /// Record that a candidate upstream failed an attempt for this conversation.
+    pub fn mark_fault(&self, key: &AffinityKey, upstream_id: &str) {
+        if let Ok(mut cache) = self.cache.lock() {
+            cache.mark_fault(key, upstream_id, FAULT_TTL);
+        }
+    }
+
+    /// Whether a candidate is inside its fault window for this conversation.
+    pub fn faulted(&self, key: &AffinityKey, upstream_id: &str) -> bool {
+        let Ok(mut cache) = self.cache.lock() else {
+            return false;
+        };
+        cache.faulted(key, upstream_id)
+    }
+
+    pub fn clear_fault(&self, key: &AffinityKey, upstream_id: &str) {
+        if let Ok(mut cache) = self.cache.lock() {
+            cache.clear_fault(key, upstream_id);
+        }
+    }
+
+    /// Post-commit failures never pass through the retry loop, so the terminal
+    /// observation is their only fault signal.
+    pub fn mark_fault_from_facts(&self, facts: &ForwardingFacts) {
+        let (Some(prompt_cache_key), Some(resolved_model), Some(upstream_id)) = (
+            facts.prompt_cache_key.as_deref(),
+            facts.resolved_model.as_deref(),
+            facts.upstream_id.as_deref(),
+        ) else {
+            return;
+        };
+        let key = AffinityKey {
+            downstream_key_id: facts.downstream_key_id.clone(),
+            prompt_cache_key: prompt_cache_key.to_owned(),
+            resolved_model_id: resolved_model.to_owned(),
+        };
+        if facts.outcome == Outcome::Success && facts.status.is_some_and(|status| status < 400) {
+            self.clear_fault(&key, upstream_id);
+            return;
+        }
+        // `facts.status` is the downstream status after a fixed local mapping
+        // or status rewrite. The client-error exclusion must use the real
+        // upstream status when one was recorded.
+        let upstream_status = facts.status_rewritten_from.or(facts.status);
+        if facts.outcome != Outcome::UpstreamError
+            || facts.affinity_epoch.is_none()
+            || upstream_status.is_some_and(|status| matches!(status, 400 | 404 | 409 | 422))
+        {
+            return;
+        }
+        self.mark_fault(&key, upstream_id);
+    }
+
     pub(super) fn store_prewarm(
         &self,
         key: AffinityKey,
@@ -312,19 +366,8 @@ impl AffinityRuntime {
         true
     }
 
-    pub async fn resolve(
-        &self,
-        downstream_key_id: &str,
-        prompt_cache_key: &str,
-        resolved_model_id: &str,
-        requested_model: &str,
-    ) -> Resolution {
-        let key = AffinityKey {
-            downstream_key_id: downstream_key_id.to_owned(),
-            prompt_cache_key: prompt_cache_key.to_owned(),
-            resolved_model_id: resolved_model_id.to_owned(),
-        };
-        if let Some(cached) = self.cached(&key) {
+    pub async fn resolve(&self, key: &AffinityKey, requested_model: &str) -> Resolution {
+        if let Some(cached) = self.cached(key) {
             self.cache_hits.fetch_add(1, Ordering::Relaxed);
             if cached.is_empty() {
                 self.negative_hits.fetch_add(1, Ordering::Relaxed);
@@ -338,9 +381,9 @@ impl AffinityRuntime {
             Duration::from_millis(500),
             self.control.affinity_resolve(
                 &self.instance,
-                downstream_key_id,
-                prompt_cache_key,
-                resolved_model_id,
+                &key.downstream_key_id,
+                &key.prompt_cache_key,
+                &key.resolved_model_id,
                 requested_model,
             ),
         )
@@ -355,7 +398,7 @@ impl AffinityRuntime {
         match fetched {
             Some(resolution) => {
                 let ttl = resolution.is_empty().then_some(EMPTY_TTL);
-                self.store(key, resolution.clone(), ttl, epoch);
+                self.store(key.clone(), resolution.clone(), ttl, epoch);
                 resolution
             }
             None => {
@@ -364,7 +407,7 @@ impl AffinityRuntime {
                     self.manual_unknown.fetch_add(1, Ordering::Relaxed);
                 }
                 let empty = Resolution::default();
-                self.store(key, empty.clone(), Some(ERROR_TTL), epoch);
+                self.store(key.clone(), empty.clone(), Some(ERROR_TTL), epoch);
                 empty
             }
         }
@@ -486,7 +529,7 @@ impl AffinityRuntime {
         let Some(resolved_model) = facts.resolved_model.clone() else {
             return;
         };
-        let Some(upstream_id) = facts.upstream_id.clone() else {
+        let Some(upstream_id) = facts.upstream_id.as_deref() else {
             return;
         };
         let Some(prompt_cache_key) = facts.prompt_cache_key.clone() else {

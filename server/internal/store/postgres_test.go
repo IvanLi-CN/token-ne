@@ -103,7 +103,7 @@ func (upstreamRow) Scan(dst ...any) error {
 }
 func TestDeleteRestriction(t *testing.T) {
 	tx := &fakeTx{deleteErr: &pgconn.PgError{Code: "23503"}}
-	s := &Store{fakeDB{tx: tx}}
+	s := &Store{Pool: fakeDB{tx: tx}}
 	if e := s.Delete(context.Background(), "model", "model", Audit{}); !errors.Is(e, ErrConflict) {
 		t.Fatalf("got %v", e)
 	}
@@ -117,7 +117,7 @@ func TestMutationAuditAtomic(t *testing.T) {
 		if fail {
 			tx.errorAudit = errors.New("audit failed")
 		}
-		s := &Store{fakeDB{tx: tx}}
+		s := &Store{Pool: fakeDB{tx: tx}}
 		e := s.Delete(context.Background(), "upstream", "id", Audit{})
 		if (e != nil) != fail || tx.commit == fail || len(tx.queries) != 4 {
 			t.Fatalf("audit transaction fail=%v: %v", fail, e)
@@ -126,17 +126,17 @@ func TestMutationAuditAtomic(t *testing.T) {
 }
 func TestStreamUsageInjectionStorage(t *testing.T) {
 	tx := &fakeTx{row: boolRow(true)}
-	s := &Store{fakeDB{tx: tx}}
+	s := &Store{Pool: fakeDB{tx: tx}}
 	enabled, e := s.StreamUsageInjection(context.Background())
 	if e != nil || !enabled || len(tx.queries) != 1 || !strings.Contains(tx.queries[0], "system_state") {
 		t.Fatalf("read switch: %v %v %v", enabled, e, tx.queries)
 	}
-	missing := &Store{fakeDB{tx: &fakeTx{row: fakeRowErr{pgx.ErrNoRows}}}}
+	missing := &Store{Pool: fakeDB{tx: &fakeTx{row: fakeRowErr{pgx.ErrNoRows}}}}
 	if _, e = missing.StreamUsageInjection(context.Background()); !errors.Is(e, ErrNotFound) {
 		t.Fatalf("absent switch must map to ErrNotFound: %v", e)
 	}
 	write := &fakeTx{}
-	if e = (&Store{fakeDB{tx: write}}).SetStreamUsageInjection(context.Background(), false, Audit{ID: auditID()}); e != nil {
+	if e = (&Store{Pool: fakeDB{tx: write}}).SetStreamUsageInjection(context.Background(), false, Audit{ID: auditID()}); e != nil {
 		t.Fatal(e)
 	}
 	if !write.commit || len(write.queries) != 2 || !strings.HasPrefix(write.queries[0], "insert into system_state") || !strings.HasPrefix(write.queries[1], "insert into audit_events") {
@@ -151,7 +151,7 @@ func (r fakeRowErr) Scan(...any) error { return r.err }
 func auditID() string { return "0193f0c2-7b1a-7c3e-9f00-0000000000aa" }
 func TestUpstreamReplacementRollback(t *testing.T) {
 	tx := &fakeTx{row: upstreamRow{}}
-	s := &Store{fakeDB{tx: tx}}
+	s := &Store{Pool: fakeDB{tx: tx}}
 	_, e := s.SaveUpstream(context.Background(), Upstream{ID: "id", Models: []Capability{{ModelID: "missing"}}}, false, Audit{})
 	if !errors.Is(e, ErrReference) || tx.commit || !tx.rollback {
 		t.Fatal("invalid replacement must roll back")
@@ -346,7 +346,7 @@ func TestUsageAcceptsKnownModelWithoutTokenCounts(t *testing.T) {
 
 func TestBootstrapExistingAdminUnchanged(t *testing.T) {
 	tx := &fakeTx{row: countRow(1)}
-	s := &Store{fakeDB{tx: tx}}
+	s := &Store{Pool: fakeDB{tx: tx}}
 	if e := s.Bootstrap(context.Background(), "new-admin", "new-password"); e != nil {
 		t.Fatal(e)
 	}

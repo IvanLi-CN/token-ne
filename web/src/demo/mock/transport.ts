@@ -7,6 +7,7 @@ import { coreRoutes } from "./transport-routes-cores";
 import { ledgerRoutes } from "./transport-routes-ledgers";
 import { modelRoutes } from "./transport-routes-models";
 import { pricingRoutes } from "./transport-routes-pricing";
+import { routeTraceRoutes } from "./transport-routes-route-trace";
 import { taskRoutes } from "./transport-routes-tasks";
 import { usageRoutes } from "./transport-routes-usage";
 
@@ -17,6 +18,7 @@ const routes: Route[] = [
   ...modelRoutes,
   ...ledgerRoutes,
   ...pricingRoutes,
+  ...routeTraceRoutes,
   ...taskRoutes,
   ...coreRoutes,
 ];

@@ -12,8 +12,9 @@ import (
 )
 
 const (
-	MaxBytes  = 4 << 20
-	MaxEvents = 1000
+	MaxBytes      = 4 << 20
+	MaxEvents     = 1000
+	MaxRejections = 100
 )
 
 type Event struct {
@@ -69,15 +70,17 @@ type Event struct {
 	// null for pass-through responses, fixed local mappings and old cores.
 	RewrittenCode *string `json:"rewritten_code"`
 	// ReasoningEffort is the effort the client asked for; display metadata only.
-	ReasoningEffort   *string `json:"reasoning_effort"`
-	AttemptCount      int     `json:"attempt_count"`
-	TextInputTokens   *int64  `json:"text_input_tokens"`
-	TextOutputTokens  *int64  `json:"text_output_tokens"`
-	InputTokens       *int64  `json:"input_tokens"`
-	CachedInputTokens *int64  `json:"cached_input_tokens"`
-	CacheWriteTokens  *int64  `json:"cache_write_tokens"`
-	AudioInputTokens  *int64  `json:"audio_input_tokens"`
-	AudioOutputTokens *int64  `json:"audio_output_tokens"`
+	ReasoningEffort   *string        `json:"reasoning_effort"`
+	AttemptCount      int            `json:"attempt_count"`
+	Attempts          []Attempt      `json:"attempts"`
+	Route             *RouteSnapshot `json:"route_trace"`
+	TextInputTokens   *int64         `json:"text_input_tokens"`
+	TextOutputTokens  *int64         `json:"text_output_tokens"`
+	InputTokens       *int64         `json:"input_tokens"`
+	CachedInputTokens *int64         `json:"cached_input_tokens"`
+	CacheWriteTokens  *int64         `json:"cache_write_tokens"`
+	AudioInputTokens  *int64         `json:"audio_input_tokens"`
+	AudioOutputTokens *int64         `json:"audio_output_tokens"`
 	// Image token dimensions are independent of the text dimensions. Image
 	// input excludes cached image input, so each dimension bills at its own
 	// rate. cached_image_input_tokens stays null when the provider reports no
@@ -119,8 +122,70 @@ type Event struct {
 }
 
 type Batch struct {
-	Instance string
-	Events   []Event
+	Instance   string
+	Events     []Event
+	Rejections []Rejection
+}
+
+// Rejection is a request refused before any upstream attempt. It never enters
+// usage_events; ingest writes it to route_rejections only.
+type Rejection struct {
+	OccurredAt      time.Time `json:"occurred_at"`
+	RequestID       string    `json:"request_id"`
+	DownstreamKeyID *string   `json:"downstream_key_id"`
+	RequestedModel  *string   `json:"requested_model"`
+	Endpoint        *string   `json:"endpoint"`
+	Reason          string    `json:"reason"`
+	Detail          *string   `json:"detail"`
+	HTTPStatus      int       `json:"http_status"`
+	Count           int       `json:"count"`
+	Sampled         bool      `json:"sampled"`
+}
+
+// Attempt is one upstream send within a request. Only the terminal attempt
+// feeds accounting; every attempt is retained for routing observability.
+type Attempt struct {
+	AttemptIndex  int        `json:"attempt_index"`
+	UpstreamID    *string    `json:"upstream_id"`
+	UpstreamModel *string    `json:"upstream_model"`
+	EgressMode    *string    `json:"egress_mode"`
+	EgressProxyID *string    `json:"egress_proxy_id"`
+	StartedAt     *time.Time `json:"started_at"`
+	TTFB          *int       `json:"ttfb_ms"`
+	Duration      *int       `json:"duration_ms"`
+	HTTPStatus    *int       `json:"http_status"`
+	ErrorClass    *string    `json:"error_class"`
+	ErrorCode     *string    `json:"error_code"`
+	Retry         bool       `json:"retry"`
+	Terminal      bool       `json:"terminal"`
+}
+
+// RouteSnapshot is the candidate set captured before the first attempt.
+type RouteSnapshot struct {
+	RequestedModel string           `json:"requested_model"`
+	ResolvedModel  string           `json:"resolved_model"`
+	Resolution     json.RawMessage  `json:"resolution"`
+	Affinity       json.RawMessage  `json:"affinity"`
+	Candidates     []RouteCandidate `json:"candidates"`
+	Excluded       []RouteExcluded  `json:"excluded"`
+	Truncated      bool             `json:"truncated"`
+}
+
+type RouteCandidate struct {
+	UpstreamID    string  `json:"upstream_id"`
+	UpstreamModel string  `json:"upstream_model"`
+	Tier          string  `json:"tier,omitempty"`
+	Order         int     `json:"order,omitempty"`
+	State         string  `json:"state"`
+	Selected      bool    `json:"selected"`
+	Reason        *string `json:"reason"`
+	ReasonCode    string  `json:"reason_code,omitempty"`
+}
+
+type RouteExcluded struct {
+	UpstreamID    string `json:"upstream_id"`
+	UpstreamModel string `json:"upstream_model"`
+	Reason        string `json:"reason"`
 }
 
 type Problem struct {
@@ -185,9 +250,10 @@ func Decode(body []byte, messageID, batchID, instanceHeader string, now time.Tim
 		SentAt    time.Time `json:"sent_at"`
 		Type      string    `json:"type"`
 		Payload   struct {
-			BatchID  string            `json:"batch_id"`
-			Instance string            `json:"core_instance_id"`
-			Events   []json.RawMessage `json:"events"`
+			BatchID    string            `json:"batch_id"`
+			Instance   string            `json:"core_instance_id"`
+			Events     []json.RawMessage `json:"events"`
+			Rejections []json.RawMessage `json:"rejections"`
 		} `json:"payload"`
 	}
 	if !utf8.Valid(body) || json.Unmarshal(body, &envelope) != nil {
@@ -199,11 +265,14 @@ func Decode(body []byte, messageID, batchID, instanceHeader string, now time.Tim
 		!utc(envelope.SentAt) || envelope.SentAt.After(now.Add(5*time.Minute)) ||
 		!CanonicalUUID(p.BatchID, false) || batchID != p.BatchID ||
 		!CanonicalUUID(p.Instance, false) || instanceHeader != "" && instanceHeader != p.Instance ||
-		len(p.Events) == 0 {
+		len(p.Events) == 0 && len(p.Rejections) == 0 {
 		return bad("invalid usage batch envelope or protocol headers")
 	}
 	if len(p.Events) > MaxEvents {
 		return Batch{}, &Problem{Status: 413, Reason: "batch exceeds 1000 events"}
+	}
+	if len(p.Rejections) > MaxRejections {
+		return Batch{}, &Problem{Status: 413, Reason: "batch exceeds 100 rejections"}
 	}
 	out := Batch{Instance: p.Instance, Events: make([]Event, len(p.Events))}
 	seen := make(map[string]bool, len(p.Events))
@@ -236,6 +305,20 @@ func Decode(body []byte, messageID, batchID, instanceHeader string, now time.Tim
 		}
 		seen[e.EventID] = true
 	}
+	out.Rejections = make([]Rejection, len(p.Rejections))
+	for i, raw := range p.Rejections {
+		var r Rejection
+		if err := json.Unmarshal(raw, &r); err != nil {
+			return bad("invalid rejection field type")
+		}
+		if r.Count == 0 {
+			r.Count = 1
+		}
+		if field, reason := r.validate(now); field != "" {
+			return Batch{}, &Problem{Status: 422, Path: fmt.Sprintf("rejections[%d].%s", i, field), Field: field, Reason: reason}
+		}
+		out.Rejections[i] = r
+	}
 	return out, nil
 }
 
@@ -252,6 +335,43 @@ func affinitySourceIn(source *string, allowed ...string) bool {
 }
 
 func present(v *string) bool { return v != nil && *v != "" }
+
+func (r Rejection) validate(now time.Time) (string, string) {
+	if r.RequestID == "" || len(r.RequestID) > 128 || !utf8.ValidString(r.RequestID) || strings.ContainsRune(r.RequestID, 0) {
+		return "request_id", "must be 1-128 characters"
+	}
+	if !utc(r.OccurredAt) || r.OccurredAt.After(now.Add(5*time.Minute)) {
+		return "occurred_at", "must be UTC and no more than five minutes in the future"
+	}
+	if r.DownstreamKeyID != nil && !CanonicalUUID(*r.DownstreamKeyID, false) {
+		return "downstream_key_id", "must be a canonical UUID"
+	}
+	if r.Reason == "" || len(r.Reason) > 128 || !utf8.ValidString(r.Reason) || strings.ContainsRune(r.Reason, 0) {
+		return "reason", "must be 1-128 characters"
+	}
+	switch r.Reason {
+	case "model_not_found", "model_not_allowed", "no_compatible_upstream", "no_upstream_available",
+		"rate_limited", "invalid_request", "payload_too_large", "request_timeout", "feature_disabled":
+	default:
+		return "reason", "must be a known rejection reason"
+	}
+	if r.RequestedModel != nil && (*r.RequestedModel == "" || len(*r.RequestedModel) > 256 || !utf8.ValidString(*r.RequestedModel) || strings.ContainsRune(*r.RequestedModel, 0)) {
+		return "requested_model", "must be 1-256 valid characters"
+	}
+	if r.Endpoint != nil && (*r.Endpoint == "" || len(*r.Endpoint) > 256 || !utf8.ValidString(*r.Endpoint) || strings.ContainsRune(*r.Endpoint, 0)) {
+		return "endpoint", "must be 1-256 valid characters"
+	}
+	if r.Detail != nil && (len(*r.Detail) > 256 || !utf8.ValidString(*r.Detail) || strings.ContainsRune(*r.Detail, 0)) {
+		return "detail", "must be at most 256 valid characters"
+	}
+	if r.HTTPStatus < 100 || r.HTTPStatus > 599 {
+		return "http_status", "must be an HTTP status"
+	}
+	if r.Count < 1 || r.Count > 1_000_000 {
+		return "count", "must be between 1 and 1000000"
+	}
+	return "", ""
+}
 
 func (e Event) validate(instance string, now time.Time) (string, string) {
 	if field, reason := e.validateIdentity(instance, now); field != "" {
@@ -279,6 +399,15 @@ func (e Event) validate(instance string, now time.Time) (string, string) {
 		return field, reason
 	}
 	if field, reason := e.validateLatency(); field != "" {
+		return field, reason
+	}
+	if field, reason := e.validateAttempts(); field != "" {
+		return field, reason
+	}
+	if field, reason := e.validateRoute(); field != "" {
+		return field, reason
+	}
+	if field, reason := e.validateTraceSize(); field != "" {
 		return field, reason
 	}
 	if field, reason := e.validateCounters(); field != "" {
@@ -537,6 +666,143 @@ func (e Event) validateCounters() (string, string) {
 	}
 	if e.ResponseBytes != nil && e.ResponseBytesDownstream != nil && *e.ResponseBytes != *e.ResponseBytesDownstream {
 		return "response_bytes", "must equal response_bytes_downstream when both are present"
+	}
+	return "", ""
+}
+
+// validateAttempts bounds the per-attempt facts and keeps the terminal
+// attempt consistent with the accounting event.
+func (e Event) validateAttempts() (string, string) {
+	if len(e.Attempts) == 0 {
+		return "", ""
+	}
+	if len(e.Attempts) > 10 {
+		return "attempts", "must contain at most 10 attempts"
+	}
+	if e.AttemptCount != len(e.Attempts) {
+		return "attempts", "must match attempt_count"
+	}
+	for i, a := range e.Attempts {
+		path := fmt.Sprintf("attempts[%d]", i)
+		if a.AttemptIndex != i+1 {
+			return path + ".attempt_index", "must be contiguous from 1"
+		}
+		if a.UpstreamID == nil || !CanonicalUUID(*a.UpstreamID, false) {
+			return path + ".upstream_id", "must be a canonical UUID"
+		}
+		if a.UpstreamModel != nil && utf8.RuneCountInString(*a.UpstreamModel) > 128 {
+			return path + ".upstream_model", "must be at most 128 characters"
+		}
+		if a.ErrorClass != nil && utf8.RuneCountInString(*a.ErrorClass) > 64 {
+			return path + ".error_class", "must be at most 64 characters"
+		}
+		if a.ErrorCode != nil && utf8.RuneCountInString(*a.ErrorCode) > 64 {
+			return path + ".error_code", "must be at most 64 characters"
+		}
+		if a.EgressMode == nil || (*a.EgressMode != "direct" && *a.EgressMode != "proxy") {
+			return path + ".egress_mode", "must be direct or proxy"
+		}
+		if *a.EgressMode == "proxy" {
+			if a.EgressProxyID == nil || !CanonicalUUID(*a.EgressProxyID, false) {
+				return path + ".egress_proxy_id", "must be a canonical UUID when egress_mode is proxy"
+			}
+		} else if a.EgressProxyID != nil {
+			return path + ".egress_proxy_id", "must be absent when egress_mode is direct"
+		}
+		if a.StartedAt == nil || !utc(*a.StartedAt) {
+			return path + ".started_at", "must be UTC"
+		}
+		if a.TTFB != nil && *a.TTFB < 0 {
+			return path + ".ttfb_ms", "must be non-negative"
+		}
+		if a.Duration != nil && *a.Duration < 0 {
+			return path + ".duration_ms", "must be non-negative"
+		}
+		if a.HTTPStatus != nil && (*a.HTTPStatus < 100 || *a.HTTPStatus > 599) {
+			return path + ".http_status", "must be an HTTP status"
+		}
+		if a.Terminal != (i == len(e.Attempts)-1) {
+			return path + ".terminal", "only the last attempt may be terminal"
+		}
+		if a.Terminal && a.Retry {
+			return path + ".retry", "the terminal attempt cannot retry"
+		}
+	}
+	last := e.Attempts[len(e.Attempts)-1]
+	if e.UpstreamID == nil || last.UpstreamID == nil || *e.UpstreamID != *last.UpstreamID {
+		return "upstream_id", "must match the terminal attempt"
+	}
+	if e.EgressMode != nil && last.EgressMode != nil && *e.EgressMode != *last.EgressMode {
+		return "egress_mode", "must match the terminal attempt"
+	}
+	if last.EgressMode != nil && *last.EgressMode == "proxy" {
+		if e.EgressProxyID == nil || last.EgressProxyID == nil || *e.EgressProxyID != *last.EgressProxyID {
+			return "egress_proxy_id", "must match the terminal attempt"
+		}
+	} else if e.EgressProxyID != nil || last.EgressProxyID != nil {
+		return "egress_proxy_id", "must be absent when the terminal attempt is direct"
+	}
+	return "", ""
+}
+
+func (e Event) validateRoute() (string, string) {
+	if e.Route == nil {
+		return "", ""
+	}
+	if e.Route.RequestedModel == "" || e.Route.ResolvedModel == "" {
+		return "route", "must name both models"
+	}
+	if utf8.RuneCountInString(e.Route.RequestedModel) > 256 || utf8.RuneCountInString(e.Route.ResolvedModel) > 256 {
+		return "route", "model names must be at most 256 characters"
+	}
+	if len(e.Route.Candidates) > 8 || len(e.Route.Excluded) > 8 {
+		return "route", "candidates and excluded entries must each be at most 8"
+	}
+	for i, c := range e.Route.Candidates {
+		if !CanonicalUUID(c.UpstreamID, false) {
+			return fmt.Sprintf("route.candidates[%d].upstream_id", i), "must be a canonical UUID"
+		}
+		if utf8.RuneCountInString(c.UpstreamModel) > 128 {
+			return fmt.Sprintf("route.candidates[%d].upstream_model", i), "must be at most 128 characters"
+		}
+		if utf8.RuneCountInString(c.Tier) > 64 || utf8.RuneCountInString(c.ReasonCode) > 64 {
+			return fmt.Sprintf("route.candidates[%d]", i), "tier and reason_code must be at most 64 characters"
+		}
+		if c.Order < 0 || c.Order > 8 {
+			return fmt.Sprintf("route.candidates[%d].order", i), "must be between 1 and 8"
+		}
+	}
+	for i, entry := range e.Route.Excluded {
+		if !CanonicalUUID(entry.UpstreamID, false) {
+			return fmt.Sprintf("route.excluded[%d].upstream_id", i), "must be a canonical UUID"
+		}
+		if utf8.RuneCountInString(entry.UpstreamModel) > 128 || utf8.RuneCountInString(entry.Reason) > 64 {
+			return fmt.Sprintf("route.excluded[%d]", i), "upstream_model and reason are too long"
+		}
+	}
+	raw, err := json.Marshal(e.Route)
+	if err != nil {
+		return "route", "must serialize"
+	}
+	if len(raw) > 8192 {
+		return "route", "must stay within 8192 bytes"
+	}
+	return "", ""
+}
+
+func (e Event) validateTraceSize() (string, string) {
+	if len(e.Attempts) == 0 && e.Route == nil {
+		return "", ""
+	}
+	raw, err := json.Marshal(struct {
+		Attempts []Attempt      `json:"attempts"`
+		Route    *RouteSnapshot `json:"route_trace"`
+	}{e.Attempts, e.Route})
+	if err != nil {
+		return "route_trace", "must serialize"
+	}
+	if len(raw) > 8192 {
+		return "route_trace", "attempts and route_trace must stay within 8192 bytes"
 	}
 	return "", ""
 }

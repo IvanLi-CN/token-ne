@@ -85,6 +85,9 @@ pub struct Features {
     /// 会话头派生能力；非空 `compatibility.session_header` 依赖该标记。
     #[serde(default)]
     pub upstream_session_header: bool,
+    /// 路由轨迹能力开关；控制面只在核心声明且功能启用时发布 true。
+    #[serde(default)]
+    pub route_trace: bool,
 }
 #[derive(Clone, Serialize, Deserialize)]
 pub struct DownstreamKey {
@@ -150,6 +153,16 @@ pub enum UpstreamTier {
 }
 
 impl UpstreamTier {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Primary => "primary",
+            Self::Standard => "standard",
+            Self::LastResort => "last_resort",
+            Self::Blocked => "blocked",
+            Self::Disabled => "disabled",
+        }
+    }
+
     pub fn rank(self) -> u8 {
         match self {
             Self::Primary => 0,
@@ -504,6 +517,24 @@ impl ErrorClass {
         }
     }
 
+    /// Whether this class describes an upstream fault rather than a local or
+    /// client-side stop. Candidate fault marks are recorded only for these
+    /// classes: a client disconnect or a local validation error must not demote
+    /// a candidate.
+    pub fn is_upstream_fault(&self) -> bool {
+        matches!(
+            self,
+            ErrorClass::ConnectError
+                | ErrorClass::DnsError
+                | ErrorClass::TlsError
+                | ErrorClass::FirstByteTimeout
+                | ErrorClass::IdleTimeout
+                | ErrorClass::UpstreamHttpError
+                | ErrorClass::UpstreamStreamError
+                | ErrorClass::UpstreamSoftError
+        )
+    }
+
     /// Whether a failure of this class can carry a real upstream HTTP status.
     /// `status_rewritten_from` describes an upstream status that was actually
     /// received, so a transport, local or aborted failure must leave it unset
@@ -538,7 +569,17 @@ pub struct Usage {
     pub token: String,
     pub batch_max_events: u64,
     pub queue_max_events: u64,
+    #[serde(default = "default_rejection_budget")]
+    pub rejection_budget_per_minute: u64,
+    #[serde(default = "default_rejection_burst")]
+    pub rejection_burst: u64,
     pub spool: Spool,
+}
+fn default_rejection_budget() -> u64 {
+    60
+}
+fn default_rejection_burst() -> u64 {
+    120
 }
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Spool {

@@ -104,6 +104,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let observer: ForwardingObserver = if let Some(affinity) = affinity.clone() {
         Arc::new(move |facts| {
             usage_observer(facts);
+            affinity.mark_fault_from_facts(facts);
             affinity.observe(facts);
         })
     } else {

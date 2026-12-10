@@ -1,6 +1,6 @@
 import type { UsageGroup, UsagePoint, UsageSource } from "../../features/overview/usage";
-import type { RequestDetail, RequestSummary } from "../../features/requests/api";
-import { transportOf } from "./fixture-kit";
+import type { AttemptFact, RequestDetail, RequestSummary } from "../../features/requests/api";
+import { iso, transportOf } from "./fixture-kit";
 import { REAL, realUsd } from "./real-sample";
 
 const intervalMs = { "5m": 300_000, "1h": 3_600_000, "1d": 86_400_000 } as const;
@@ -285,8 +285,52 @@ const DEMO_COST_TOTAL: number = Number(
     .toFixed(6),
 );
 
+export function demoAttempts(row: RequestSummary & Partial<RequestDetail>): AttemptFact[] {
+  const count = Math.max(1, row.attempt_count ?? 1);
+  return Array.from({ length: count }, (_, index) => {
+    const last = index === count - 1;
+    return {
+      attempt_index: index + 1,
+      upstream_id: row.upstream_id ?? "",
+      upstream_name: row.upstream_name ?? null,
+      upstream_model: row.upstream_model ?? null,
+      egress_mode: row.egress_mode ?? null,
+      egress_proxy_id: row.egress_proxy_id ?? null,
+      http_status: last ? (row.http_status ?? null) : (row.status_rewritten_from ?? 503),
+      error_class: last ? (row.error_class ?? null) : "upstream_http_error",
+      error_code: last ? (row.error_code ?? null) : "upstream_http_error",
+      retry: !last,
+      terminal: last,
+      ttfb_ms: last ? (row.attempt_ttfb_ms ?? null) : 120 + index * 40,
+      duration_ms: last ? (row.attempt_duration_ms ?? null) : 400 + index * 80,
+      started_at: iso(new Date(row.occurred_at).getTime() + index * 1000),
+    };
+  });
+}
+
 export function requestDetail(row: RequestSummary & Partial<RequestDetail>) {
   const succeeded = row.outcome === "success";
+  const affinityTarget = row.affinity_upstream_id ?? null;
+  const affinitySource = affinityTarget ? (row.affinity_source ?? null) : null;
+  const hasAffinity = affinitySource != null;
+  const decisionCode =
+    affinitySource === "exact"
+      ? "affinity_exact_binding"
+      : affinitySource === "manual"
+        ? "affinity_manual_binding"
+        : affinitySource === "fault_failover" || affinitySource === "temporary_failover"
+          ? "affinity_fault_failover"
+          : affinitySource === "tier_preference"
+            ? "affinity_tier_preference"
+            : "stable_order";
+  const bindingSource =
+    affinitySource === "exact"
+      ? "automatic"
+      : affinitySource === "manual"
+        ? "manual_seed"
+        : affinitySource === "fault_failover" || affinitySource === "temporary_failover"
+          ? "automatic"
+          : null;
   return {
     ...row,
     input_tokens: succeeded ? DEMO_TOKENS.input : null,
@@ -318,6 +362,56 @@ export function requestDetail(row: RequestSummary & Partial<RequestDetail>) {
     status_rewritten_from: row.status_rewritten_from ?? null,
     rewritten_code: row.rewritten_code ?? null,
     reasoning_effort: row.reasoning_effort ?? null,
+    attempts: demoAttempts(row),
+    route_trace: {
+      requested_model: row.requested_model ?? "unknown",
+      resolved_model: row.resolved_model ?? "unknown",
+      resolution: {
+        requested_model: row.requested_model ?? "unknown",
+        resolved_model: row.resolved_model ?? "unknown",
+        rule_id: "demo-rule",
+        scope: "global" as const,
+        position: 1,
+        match: "glob" as const,
+        decision: {
+          code: decisionCode,
+          selected_candidate_order: 1,
+          selected_upstream_id: row.upstream_id ?? "",
+          selected_upstream_model: row.upstream_model ?? "",
+          tier: "primary",
+          binding_source: bindingSource,
+          binding_generation: hasAffinity ? (row.affinity_generation ?? null) : null,
+          recent_success: hasAffinity,
+        },
+      },
+      affinity:
+        affinitySource && affinityTarget
+          ? {
+              source: affinitySource,
+              epoch: row.affinity_epoch ?? null,
+              generation: row.affinity_generation ?? null,
+              target_upstream_id: affinityTarget,
+              binding_source: bindingSource,
+              recent_upstreams: [affinityTarget],
+              hard: false,
+              blocked: false,
+            }
+          : null,
+      candidates: [
+        {
+          upstream_id: row.upstream_id ?? "",
+          upstream_model: row.upstream_model ?? "",
+          tier: "primary",
+          order: 1,
+          state: "available",
+          selected: true,
+          reason: null,
+          reason_code: hasAffinity ? decisionCode : "stable_order",
+        },
+      ],
+      excluded: [],
+      truncated: false,
+    },
     error_class: row.error_class ?? (succeeded ? null : "upstream_http_error"),
     error_code: row.error_code ?? (succeeded ? null : "upstream_http_error"),
     error_message: row.error_message ?? (succeeded ? null : "upstream returned an error status"),

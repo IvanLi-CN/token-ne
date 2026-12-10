@@ -4883,6 +4883,118 @@ paths:
         "404":
           $ref: "#/components/responses/AdminNotFound"
 
+  /api/route-traces:
+    get:
+      tags: [usage]
+      summary: 读取已记录的路由轨迹
+      operationId: listRouteTraces
+      security:
+        - cookieAuth: []
+      parameters:
+        - name: downstream_key_id
+          in: query
+          description: 会话口径；必须与 prompt_cache_key 同时提供
+          schema:
+            type: string
+            format: uuid
+        - name: prompt_cache_key
+          in: query
+          description: 归一化后的会话键；必须与 downstream_key_id 同时提供
+          schema:
+            type: string
+        - name: upstream_id
+          in: query
+          description: 上游口径；与会话口径二选一
+          schema:
+            type: string
+            format: uuid
+        - name: scope
+          in: query
+          schema:
+            type: string
+            enum: [terminal, touched]
+            default: terminal
+        - name: before
+          in: query
+          description: 与 before_event_id 成对出现
+          schema:
+            type: string
+            format: date-time
+        - name: before_event_id
+          in: query
+          description: 与 before 成对出现
+          schema:
+            type: string
+            format: uuid
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 50
+      responses:
+        "200":
+          description: 路由轨迹列表
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RouteTraceList"
+        "400":
+          $ref: "#/components/responses/AdminBadRequest"
+        "401":
+          $ref: "#/components/responses/AdminUnauthorized"
+        "403":
+          $ref: "#/components/responses/AdminForbidden"
+        "500":
+          $ref: "#/components/responses/AdminInternal"
+        "503":
+          $ref: "#/components/responses/AdminStorageUnavailable"
+
+  /api/route-rejections:
+    get:
+      tags: [usage]
+      summary: 读取转发前拒绝事实
+      operationId: listRouteRejections
+      security:
+        - cookieAuth: []
+      parameters:
+        - name: window
+          in: query
+          schema:
+            type: string
+            enum: [15m, 1h, 6h, 24h]
+            default: 1h
+        - name: reason
+          in: query
+          schema:
+            type: string
+            maxLength: 128
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 50
+      responses:
+        "200":
+          description: 拒绝事实列表
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RouteRejectionList"
+        "400":
+          $ref: "#/components/responses/AdminBadRequest"
+        "401":
+          $ref: "#/components/responses/AdminUnauthorized"
+        "403":
+          $ref: "#/components/responses/AdminForbidden"
+        "500":
+          $ref: "#/components/responses/AdminInternal"
+        "503":
+          $ref: "#/components/responses/AdminStorageUnavailable"
+
   /api/usage/model-attribution-corrections:
     get:
       tags: [usage]
@@ -9043,6 +9155,231 @@ components:
               type: [string, "null"]
             price_source_id:
               type: [string, "null"]
+            attempts:
+              type: array
+              maxItems: 10
+              items:
+                $ref: "#/components/schemas/AttemptFact"
+            route_trace:
+              oneOf:
+                - $ref: "#/components/schemas/RouteSnapshot"
+                - type: "null"
+            trace_source:
+              type: string
+              enum: [recorded, missing, closed]
+    AttemptFact:
+      type: object
+      required: [attempt_index, upstream_id, retry, terminal, started_at]
+      properties:
+        attempt_index:
+          type: integer
+          minimum: 1
+          maximum: 10
+        upstream_id:
+          type: string
+          format: uuid
+        upstream_name:
+          type: [string, "null"]
+        upstream_model:
+          type: [string, "null"]
+          maxLength: 128
+        egress_mode:
+          type: [string, "null"]
+          enum: [direct, proxy, null]
+        egress_proxy_id:
+          type: [string, "null"]
+          format: uuid
+        http_status:
+          type: [integer, "null"]
+          minimum: 100
+          maximum: 599
+        error_class:
+          type: [string, "null"]
+          maxLength: 64
+        error_code:
+          type: [string, "null"]
+          maxLength: 64
+        retry:
+          type: boolean
+        terminal:
+          type: boolean
+        ttfb_ms:
+          type: [integer, "null"]
+          minimum: 0
+        duration_ms:
+          type: [integer, "null"]
+          minimum: 0
+        started_at:
+          type: string
+          format: date-time
+    RouteCandidate:
+      type: object
+      required: [upstream_id, upstream_model, state, selected]
+      properties:
+        upstream_id:
+          type: string
+          format: uuid
+        upstream_model:
+          type: string
+          maxLength: 128
+        tier:
+          type: string
+          maxLength: 64
+        order:
+          type: integer
+          minimum: 1
+          maximum: 8
+        state:
+          type: string
+          enum: [available, protocol_demoted, disabled, proxy_unavailable]
+        selected:
+          type: boolean
+        reason:
+          type: [string, "null"]
+        reason_code:
+          type: string
+          maxLength: 64
+    RouteExcluded:
+      type: object
+      required: [upstream_id, upstream_model, reason]
+      properties:
+        upstream_id:
+          type: string
+          format: uuid
+        upstream_model:
+          type: string
+          maxLength: 128
+        reason:
+          type: string
+          maxLength: 64
+    RouteSnapshot:
+      type: object
+      required: [requested_model, resolved_model, candidates, excluded, truncated]
+      properties:
+        requested_model:
+          type: string
+          maxLength: 256
+        resolved_model:
+          type: string
+          maxLength: 256
+        resolution:
+          type: [object, "null"]
+          additionalProperties: true
+        affinity:
+          type: [object, "null"]
+          additionalProperties: true
+        candidates:
+          type: array
+          maxItems: 8
+          items:
+            $ref: "#/components/schemas/RouteCandidate"
+        excluded:
+          type: array
+          maxItems: 8
+          items:
+            $ref: "#/components/schemas/RouteExcluded"
+        truncated:
+          type: boolean
+    RouteTraceRequest:
+      type: object
+      required: [request_id, event_id, occurred_at, trace_source, attempts]
+      properties:
+        request_id:
+          type: string
+        event_id:
+          type: string
+          format: uuid
+        occurred_at:
+          type: string
+          format: date-time
+        requested_model:
+          type: [string, "null"]
+        resolved_model:
+          type: [string, "null"]
+        outcome:
+          type: string
+        upstream_id:
+          type: [string, "null"]
+          format: uuid
+        upstream_name:
+          type: [string, "null"]
+        trace_source:
+          type: string
+          enum: [recorded, recomputed, missing, closed]
+        attempts:
+          type: array
+          maxItems: 10
+          items:
+            $ref: "#/components/schemas/AttemptFact"
+        route_trace:
+          oneOf:
+            - $ref: "#/components/schemas/RouteSnapshot"
+            - type: "null"
+        attempts_here:
+          type: integer
+        attempts_total:
+          type: integer
+        relation:
+          type: [string, "null"]
+          enum: [terminal, failover_in, failover_away, null]
+        terminal_upstream_id:
+          type: [string, "null"]
+          format: uuid
+    RouteTraceList:
+      type: object
+      required: [data, counts]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/RouteTraceRequest"
+        counts:
+          type: object
+          required: [terminal, touched]
+          properties:
+            terminal:
+              type: integer
+            touched:
+              type: integer
+    RouteRejection:
+      type: object
+      required: [id, occurred_at, core_instance, request_id, reason, http_status, count, sampled]
+      properties:
+        id:
+          type: string
+          format: uuid
+        occurred_at:
+          type: string
+          format: date-time
+        core_instance:
+          type: string
+        request_id:
+          type: string
+        downstream_key_id:
+          type: [string, "null"]
+          format: uuid
+        requested_model:
+          type: [string, "null"]
+        endpoint:
+          type: [string, "null"]
+        reason:
+          type: string
+        detail:
+          type: [string, "null"]
+        http_status:
+          type: integer
+        count:
+          type: integer
+        sampled:
+          type: boolean
+    RouteRejectionList:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/RouteRejection"
     CostParts:
       type: object
       description: 一次请求的费用按计费 Token 分量拆分。每个分项的 usd 各自按微美元四舍五入，而 cost_usd 是精确和的一次舍入，因此分项与总额最多相差几个微美元。仅当该行带可用价格事实时出现，导入历史与缺价行会省略该字段。

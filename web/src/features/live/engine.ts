@@ -31,6 +31,7 @@ export interface LiveTiming {
   backoffMaxMs: number;
   /** Continuous disconnection for this long stops automatic reconnects. */
   giveUpMs: number;
+  /** Render tick. `now` and every timing field advance only on these aligned ticks. */
   tickMs: number;
 }
 
@@ -41,7 +42,7 @@ export const defaultLiveTiming: LiveTiming = {
   backoffBaseMs: 2_000,
   backoffMaxMs: 30_000,
   giveUpMs: 600_000,
-  tickMs: 1_000,
+  tickMs: 500,
 };
 
 export interface LiveTopicState {
@@ -157,6 +158,9 @@ export function createLiveEngine(options: LiveEngineOptions): LiveEngine {
   let announcement = statusAnnouncements.connecting;
   let announcementSeq = 0;
   let snapshot: LiveStreamState;
+  // The render clock: SSE frames update payloads but never advance `now`,
+  // so every elapsed/age/countdown field steps together on one tick.
+  let renderNow = clock();
 
   const deriveStatus = (at: number): LiveStatus => {
     if (unauthorized) return "unauthorized";
@@ -169,8 +173,7 @@ export function createLiveEngine(options: LiveEngineOptions): LiveEngine {
     return "connecting";
   };
 
-  const buildSnapshot = (): LiveStreamState => {
-    const at = clock();
+  const buildSnapshot = (at: number): LiveStreamState => {
     const previous = status;
     status = deriveStatus(at);
     if (status !== previous) {
@@ -179,7 +182,7 @@ export function createLiveEngine(options: LiveEngineOptions): LiveEngine {
     }
     return {
       status,
-      now: at,
+      now: renderNow,
       startedAt,
       connected,
       attempts,
@@ -196,10 +199,10 @@ export function createLiveEngine(options: LiveEngineOptions): LiveEngine {
       stopped,
     };
   };
-  snapshot = buildSnapshot();
+  snapshot = buildSnapshot(renderNow);
 
-  const emit = () => {
-    snapshot = buildSnapshot();
+  const emit = (at = renderNow) => {
+    snapshot = buildSnapshot(at);
     for (const listener of listeners) listener();
   };
 
@@ -326,12 +329,32 @@ export function createLiveEngine(options: LiveEngineOptions): LiveEngine {
 
   const tick = () => {
     if (disposed) return;
-    const at = clock();
+    renderNow = clock();
+    const at = renderNow;
     if (connected && lastMessageAt !== null && at - lastMessageAt > timing.heartbeatTimeoutMs) {
       scheduleRetry("心跳超时，实时通道可能已失效。");
       return;
     }
     emit();
+  };
+
+  // Self-correcting: sleep to the next wall-clock boundary instead of drifting
+  // with a free-running interval, so a fresh tab and a long-lived tab step
+  // their timing fields on the same 500ms grid.
+  const scheduleTick = () => {
+    if (disposed) return;
+    const interval = Math.max(1, timing.tickMs);
+    const at = clock();
+    const remainder = at % interval;
+    const delay = remainder === 0 ? interval : interval - remainder;
+    tickTimer = setTimeout(
+      () => {
+        tickTimer = null;
+        tick();
+        scheduleTick();
+      },
+      Math.max(1, delay),
+    );
   };
 
   return {
@@ -347,9 +370,10 @@ export function createLiveEngine(options: LiveEngineOptions): LiveEngine {
       // reconnect instead of staying permanently disposed.
       disposed = false;
       started = true;
-      startedAt = clock();
+      renderNow = clock();
+      startedAt = renderNow;
       connect();
-      tickTimer = setInterval(tick, timing.tickMs);
+      scheduleTick();
     },
     setTopics(next) {
       if (topicsKey(next) === topicsKey(specs)) return;
@@ -400,7 +424,7 @@ export function createLiveEngine(options: LiveEngineOptions): LiveEngine {
       started = false;
       clearRetry();
       if (tickTimer !== null) {
-        clearInterval(tickTimer);
+        clearTimeout(tickTimer);
         tickTimer = null;
       }
       closeHandle();

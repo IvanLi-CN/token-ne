@@ -680,24 +680,35 @@ fn decode_request_body(
     Ok((decoded, encoding))
 }
 
-async fn inference(State(state): State<ServerState>, req: Request) -> Response {
-    let auth = req
-        .extensions()
-        .get::<Authenticated>()
-        .expect("auth middleware")
-        .clone();
+/// 读取、解压并解析推理请求体；拒绝在这里记录并直接返回下游响应。
+// Rejection responses are cold: this helper runs once per inference request and
+// only builds a `Response` on the rejection path, so boxing the error is not worth it.
+#[allow(clippy::result_large_err)]
+async fn prepare_inference_body(
+    state: &ServerState,
+    auth: &Authenticated,
+    parts: &axum::http::request::Parts,
+    body: Body,
+    deadline: Instant,
+) -> Result<ProxyBody, Response> {
     let config = &auth.snapshot.config;
-    let affinity_eligible = matches!(req.uri().path(), "/v1/chat/completions" | "/v1/responses");
-    let enabled = match req.uri().path() {
+    let enabled = match parts.uri.path() {
         "/v1/chat/completions" => config.features.chat_completions,
         "/v1/responses" => config.features.responses,
         "/v1/embeddings" => config.features.embeddings,
         _ => false,
     };
     if !enabled {
-        return api_error(StatusCode::BAD_REQUEST, "invalid_request");
+        record_rejection(
+            state,
+            auth,
+            parts,
+            "",
+            "feature_disabled",
+            StatusCode::BAD_REQUEST,
+        );
+        return Err(api_error(StatusCode::BAD_REQUEST, "invalid_request"));
     }
-    let (parts, body) = req.into_parts();
     if !parts
         .headers
         .get(header::CONTENT_TYPE)
@@ -708,31 +719,127 @@ async fn inference(State(state): State<ServerState>, req: Request) -> Response {
                 .is_some_and(|v| v.trim().eq_ignore_ascii_case("application/json"))
         })
     {
-        return api_error(StatusCode::BAD_REQUEST, "invalid_request");
+        record_rejection(
+            state,
+            auth,
+            parts,
+            "",
+            "invalid_request",
+            StatusCode::BAD_REQUEST,
+        );
+        return Err(api_error(StatusCode::BAD_REQUEST, "invalid_request"));
     }
-    let deadline = auth.started + Duration::from_millis(config.limits.request_max_duration_ms);
     let limit = config.limits.max_request_body_bytes as usize;
     let raw = match tokio::time::timeout_at(deadline, read_raw(body, limit)).await {
         Ok(Ok(raw)) => raw,
         Ok(Err(BodyError::TooLarge)) => {
-            return api_error(StatusCode::PAYLOAD_TOO_LARGE, "payload_too_large");
+            record_rejection(
+                state,
+                auth,
+                parts,
+                "",
+                "payload_too_large",
+                StatusCode::PAYLOAD_TOO_LARGE,
+            );
+            return Err(api_error(
+                StatusCode::PAYLOAD_TOO_LARGE,
+                "payload_too_large",
+            ));
         }
-        Ok(Err(_)) => return api_error(StatusCode::BAD_REQUEST, "invalid_request"),
-        Err(_) => return api_error(StatusCode::SERVICE_UNAVAILABLE, "upstream_unavailable"),
+        Ok(Err(_)) => {
+            record_rejection(
+                state,
+                auth,
+                parts,
+                "",
+                "invalid_request",
+                StatusCode::BAD_REQUEST,
+            );
+            return Err(api_error(StatusCode::BAD_REQUEST, "invalid_request"));
+        }
+        Err(_) => {
+            record_rejection(
+                state,
+                auth,
+                parts,
+                "",
+                "request_timeout",
+                StatusCode::SERVICE_UNAVAILABLE,
+            );
+            return Err(api_error(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "upstream_unavailable",
+            ));
+        }
     };
     let (decoded, encoding) = match decode_request_body(&raw, &parts.headers, limit) {
         Ok(value) => value,
         Err(BodyError::TooLarge) => {
-            return api_error(StatusCode::PAYLOAD_TOO_LARGE, "payload_too_large");
+            record_rejection(
+                state,
+                auth,
+                parts,
+                "",
+                "payload_too_large",
+                StatusCode::PAYLOAD_TOO_LARGE,
+            );
+            return Err(api_error(
+                StatusCode::PAYLOAD_TOO_LARGE,
+                "payload_too_large",
+            ));
         }
-        Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid_request"),
+        Err(_) => {
+            record_rejection(
+                state,
+                auth,
+                parts,
+                "",
+                "invalid_request",
+                StatusCode::BAD_REQUEST,
+            );
+            return Err(api_error(StatusCode::BAD_REQUEST, "invalid_request"));
+        }
     };
     let body = match RequestBody::parse(decoded) {
         Ok(body) => body,
-        Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid_request"),
+        Err(_) => {
+            record_rejection(
+                state,
+                auth,
+                parts,
+                "",
+                "invalid_request",
+                StatusCode::BAD_REQUEST,
+            );
+            return Err(api_error(StatusCode::BAD_REQUEST, "invalid_request"));
+        }
     };
-    let body = ProxyBody::json(body, raw, encoding);
+    Ok(ProxyBody::json(body, raw, encoding))
+}
+
+async fn inference(State(state): State<ServerState>, req: Request) -> Response {
+    let auth = req
+        .extensions()
+        .get::<Authenticated>()
+        .expect("auth middleware")
+        .clone();
+    let config = &auth.snapshot.config;
+    let (parts, body) = req.into_parts();
+    let affinity_eligible = matches!(parts.uri.path(), "/v1/chat/completions" | "/v1/responses");
+    let deadline = auth.started + Duration::from_millis(config.limits.request_max_duration_ms);
+    let body = match prepare_inference_body(&state, &auth, &parts, body, deadline).await {
+        Ok(body) => body,
+        Err(response) => return response,
+    };
     let Some(resolution) = routing::resolve(config, body.model()) else {
+        record_rejection(
+            &state,
+            &auth,
+            &parts,
+            body.model(),
+            "model_not_found",
+            StatusCode::NOT_FOUND,
+        );
         return model_not_found(&state, config);
     };
     // 权限检查使用解析后的全局 Model ID，别名不能绕过 Key 的模型白名单。
@@ -740,6 +847,14 @@ async fn inference(State(state): State<ServerState>, req: Request) -> Response {
         &config.downstream_keys[auth.key_index],
         &resolution.model.model_id,
     ) {
+        record_rejection(
+            &state,
+            &auth,
+            &parts,
+            body.model(),
+            "model_not_allowed",
+            StatusCode::FORBIDDEN,
+        );
         return api_error(StatusCode::FORBIDDEN, "model_not_allowed");
     }
     let endpoint = routing::Endpoint::of(parts.uri.path());
@@ -753,6 +868,14 @@ async fn inference(State(state): State<ServerState>, req: Request) -> Response {
         && !routing::candidates(config, &resolution.model.model_id, resolution.upstream_id)
             .is_empty()
     {
+        record_rejection(
+            &state,
+            &auth,
+            &parts,
+            body.model(),
+            "no_compatible_upstream",
+            StatusCode::SERVICE_UNAVAILABLE,
+        );
         return api_error(StatusCode::SERVICE_UNAVAILABLE, "no_compatible_upstream");
     }
     let resolution_model = resolution.model.model_id.clone();
@@ -760,32 +883,50 @@ async fn inference(State(state): State<ServerState>, req: Request) -> Response {
     let reasoning_effort = body.reasoning_effort();
     let requested_model = body.model().to_owned();
     let affinity_resolution = match (&state.affinity, prompt_cache_key.as_deref()) {
-        (Some(runtime), Some(key))
+        (Some(runtime), Some(prompt_cache_key))
             if affinity_eligible && config.features.conversation_affinity =>
         {
             runtime.set_epoch(config.affinity_manual_epoch);
             runtime.ensure_prewarm();
-            let resolution = tokio::time::timeout_at(
-                deadline,
-                runtime.resolve(
-                    &config.downstream_keys[auth.key_index].id,
-                    key,
-                    &resolution.model.model_id,
-                    &requested_model,
-                ),
-            )
-            .await
-            .unwrap_or_default();
+            let key = crate::affinity::AffinityKey {
+                downstream_key_id: config.downstream_keys[auth.key_index].id.clone(),
+                prompt_cache_key: prompt_cache_key.to_owned(),
+                resolved_model_id: resolution_model.clone(),
+            };
+            let resolution =
+                tokio::time::timeout_at(deadline, runtime.resolve(&key, &requested_model))
+                    .await
+                    .unwrap_or_default();
             if let Some(target) = resolution.manual_target()
                 && state.core.ratelimit.cooling(target, &resolution_model)
             {
+                record_rejection(
+                    &state,
+                    &auth,
+                    &parts,
+                    body.model(),
+                    "rate_limited",
+                    StatusCode::TOO_MANY_REQUESTS,
+                );
                 return rate_limited(state.core.ratelimit.earliest_for_model(&resolution_model));
             }
-            Some((resolution, key.to_owned()))
+            Some((resolution, key))
         }
         _ => None,
     };
+    // An empty pool keeps the existing local_error usage event, but still
+    // records a rejection fact so the refusal is visible beside the trace.
     let had_candidates = !candidates.is_empty();
+    if !had_candidates {
+        record_rejection(
+            &state,
+            &auth,
+            &parts,
+            body.model(),
+            "no_upstream_available",
+            StatusCode::SERVICE_UNAVAILABLE,
+        );
+    }
     candidates.retain(|candidate| {
         !state
             .core
@@ -793,21 +934,44 @@ async fn inference(State(state): State<ServerState>, req: Request) -> Response {
             .cooling(&candidate.upstream.id, &resolution_model)
     });
     if candidates.is_empty() && had_candidates {
+        record_rejection(
+            &state,
+            &auth,
+            &parts,
+            body.model(),
+            "rate_limited",
+            StatusCode::TOO_MANY_REQUESTS,
+        );
         return rate_limited(state.core.ratelimit.earliest_for_model(&resolution_model));
     }
     let affinity = affinity_resolution.map(|(resolution, key)| {
-        affinity::rank_with_preferences(
+        let faulted = |upstream_id: &str| {
+            state
+                .affinity
+                .as_ref()
+                .is_some_and(|runtime| runtime.faulted(&key, upstream_id))
+        };
+        let selection = affinity::rank_with_preferences(
             &mut candidates,
             &resolution,
             &config.downstream_keys[auth.key_index].id,
-            &key,
+            &key.prompt_cache_key,
             &resolution_model,
             config.affinity_preferences.as_ref(),
-        )
+            &faulted,
+        );
+        (selection, key)
     });
-    if affinity.as_ref().is_some_and(|selection| selection.blocked) {
-        return api_error(StatusCode::SERVICE_UNAVAILABLE, "no_upstream_available");
+    if affinity
+        .as_ref()
+        .is_some_and(|(selection, _)| selection.blocked)
+    {
+        return no_upstream_available(&state, &auth, &parts, body.model(), had_candidates);
     }
+    let (affinity, affinity_key) = match affinity {
+        Some((selection, key)) => (Some(selection), Some(key)),
+        None => (None, None),
+    };
     // Registration happens once auth and routing have selected a key and model,
     // so a rejected request never appears as in flight. The guard removes the
     // record on every terminal path.
@@ -840,8 +1004,12 @@ async fn inference(State(state): State<ServerState>, req: Request) -> Response {
         reasoning_effort,
         prompt_cache_key,
         affinity,
+        affinity_key,
+        affinity_runtime: state.affinity.as_deref(),
         affinity_eligible,
         live,
+        scope: resolution.upstream_id,
+        rule: resolution.rule,
         image: false,
     })
     .await
@@ -850,6 +1018,78 @@ async fn inference(State(state): State<ServerState>, req: Request) -> Response {
 /// 名称未命中模型目录/路由规则的 404。
 /// 关闭名称路由能力时同时计 `route_table_absent_total`：滚动升级中控制面为旧核心
 /// 渲染无规则快照，突发 404 是实例落后，而不是调用方拼错模型名。
+fn no_upstream_available(
+    state: &ServerState,
+    auth: &Authenticated,
+    parts: &axum::http::request::Parts,
+    model: &str,
+    had_candidates: bool,
+) -> Response {
+    if had_candidates {
+        record_rejection(
+            state,
+            auth,
+            parts,
+            model,
+            "no_upstream_available",
+            StatusCode::SERVICE_UNAVAILABLE,
+        );
+    }
+    api_error(StatusCode::SERVICE_UNAVAILABLE, "no_upstream_available")
+}
+
+fn record_rejection(
+    state: &ServerState,
+    auth: &Authenticated,
+    parts: &axum::http::request::Parts,
+    model: &str,
+    reason: &str,
+    status: StatusCode,
+) {
+    let bounded = |value: &str, limit: usize| {
+        let mut out = String::new();
+        for c in value.chars().filter(|c| *c != '\0') {
+            if out.len() + c.len_utf8() > limit {
+                break;
+            }
+            out.push(c);
+        }
+        out
+    };
+    let request_id = parts
+        .headers
+        .get("x-request-id")
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or_default()
+        .to_owned();
+    let request_id = bounded(&request_id, 128);
+    let request_id = if request_id.is_empty() {
+        Uuid::now_v7().to_string()
+    } else {
+        request_id
+    };
+    let key = auth
+        .snapshot
+        .config
+        .downstream_keys
+        .get(auth.key_index)
+        .map(|key| key.id.clone());
+    let requested_model = bounded(model, 256);
+    let endpoint = bounded(parts.uri.path(), 256);
+    state.core.record_rejection(crate::proxy::usage::Rejection {
+        occurred_at: chrono::Utc::now().to_rfc3339(),
+        request_id,
+        downstream_key_id: key,
+        requested_model: (!requested_model.is_empty()).then_some(requested_model),
+        endpoint: (!endpoint.is_empty()).then_some(endpoint),
+        reason: reason.to_owned(),
+        detail: None,
+        http_status: status.as_u16(),
+        count: 1,
+        sampled: false,
+    });
+}
+
 fn model_not_found(state: &ServerState, config: &crate::config::Config) -> Response {
     state
         .core
@@ -873,12 +1113,16 @@ async fn image(State(state): State<ServerState>, req: Request) -> Response {
         .expect("auth middleware")
         .clone();
     let config = &auth.snapshot.config;
+    let (parts, body) = req.into_parts();
+    let reject = |model: &str, reason: &str, status: StatusCode| {
+        record_rejection(&state, &auth, &parts, model, reason, status);
+    };
     // 能力关闭时必须在读取/解析请求体前拒绝，也不能进入上游选择。
     if !config.features.images {
+        reject("", "feature_disabled", StatusCode::FORBIDDEN);
         return feature_disabled("images.generate");
     }
-    let generations = req.uri().path() == "/v1/images/generations";
-    let (parts, body) = req.into_parts();
+    let generations = parts.uri.path() == "/v1/images/generations";
     let content_type = parts
         .headers
         .get(header::CONTENT_TYPE)
@@ -893,6 +1137,7 @@ async fn image(State(state): State<ServerState>, req: Request) -> Response {
     let json = media.eq_ignore_ascii_case("application/json");
     let multipart = media.eq_ignore_ascii_case("multipart/form-data");
     if (generations && !json) || (!generations && !json && !multipart) {
+        reject("", "invalid_request", StatusCode::BAD_REQUEST);
         return api_error(StatusCode::BAD_REQUEST, "invalid_request");
     }
     let deadline = auth.started + Duration::from_millis(config.limits.request_max_duration_ms);
@@ -900,28 +1145,42 @@ async fn image(State(state): State<ServerState>, req: Request) -> Response {
     let raw = match tokio::time::timeout_at(deadline, read_raw(body, limit)).await {
         Ok(Ok(raw)) => raw,
         Ok(Err(BodyError::TooLarge)) => {
+            reject("", "payload_too_large", StatusCode::PAYLOAD_TOO_LARGE);
             return api_error(StatusCode::PAYLOAD_TOO_LARGE, "payload_too_large");
         }
-        Ok(Err(_)) => return api_error(StatusCode::BAD_REQUEST, "invalid_request"),
-        Err(_) => return api_error(StatusCode::SERVICE_UNAVAILABLE, "upstream_unavailable"),
+        Ok(Err(_)) => {
+            reject("", "invalid_request", StatusCode::BAD_REQUEST);
+            return api_error(StatusCode::BAD_REQUEST, "invalid_request");
+        }
+        Err(_) => {
+            reject("", "request_timeout", StatusCode::SERVICE_UNAVAILABLE);
+            return api_error(StatusCode::SERVICE_UNAVAILABLE, "upstream_unavailable");
+        }
     };
     let (bytes, encoding) = match decode_request_body(&raw, &parts.headers, limit) {
         Ok(value) => value,
         Err(BodyError::TooLarge) => {
+            reject("", "payload_too_large", StatusCode::PAYLOAD_TOO_LARGE);
             return api_error(StatusCode::PAYLOAD_TOO_LARGE, "payload_too_large");
         }
-        Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid_request"),
+        Err(_) => {
+            reject("", "invalid_request", StatusCode::BAD_REQUEST);
+            return api_error(StatusCode::BAD_REQUEST, "invalid_request");
+        }
     };
     let body = if multipart {
         let Ok(body) = MultipartBody::parse(&content_type, bytes) else {
+            reject("", "invalid_request", StatusCode::BAD_REQUEST);
             return api_error(StatusCode::BAD_REQUEST, "invalid_request");
         };
         ProxyBody::multipart(body, raw, encoding)
     } else {
         let Ok(body) = RequestBody::parse(bytes) else {
+            reject("", "invalid_request", StatusCode::BAD_REQUEST);
             return api_error(StatusCode::BAD_REQUEST, "invalid_request");
         };
         if !body.value.get("prompt").is_some_and(Value::is_string) {
+            reject(&body.model, "invalid_request", StatusCode::BAD_REQUEST);
             return api_error(StatusCode::BAD_REQUEST, "invalid_request");
         }
         if !generations
@@ -931,17 +1190,20 @@ async fn image(State(state): State<ServerState>, req: Request) -> Response {
                 .and_then(Value::as_array)
                 .is_some_and(|images| !images.is_empty())
         {
+            reject(&body.model, "invalid_request", StatusCode::BAD_REQUEST);
             return api_error(StatusCode::BAD_REQUEST, "invalid_request");
         }
         ProxyBody::json(body, raw, encoding)
     };
     let Some(resolution) = routing::resolve(config, body.model()) else {
+        reject(body.model(), "model_not_found", StatusCode::NOT_FOUND);
         return model_not_found(&state, config);
     };
     if !routing::allowed(
         &config.downstream_keys[auth.key_index],
         &resolution.model.model_id,
     ) {
+        reject(body.model(), "model_not_allowed", StatusCode::FORBIDDEN);
         return api_error(StatusCode::FORBIDDEN, "model_not_allowed");
     }
     let endpoint = routing::Endpoint::of(parts.uri.path());
@@ -955,9 +1217,23 @@ async fn image(State(state): State<ServerState>, req: Request) -> Response {
         && !routing::candidates(config, &resolution.model.model_id, resolution.upstream_id)
             .is_empty()
     {
+        reject(
+            body.model(),
+            "no_compatible_upstream",
+            StatusCode::SERVICE_UNAVAILABLE,
+        );
         return api_error(StatusCode::SERVICE_UNAVAILABLE, "no_compatible_upstream");
     }
+    // An empty pool keeps the existing local_error usage event, but still
+    // records a rejection fact so the refusal is visible beside the trace.
     let had_candidates = !candidates.is_empty();
+    if !had_candidates {
+        reject(
+            body.model(),
+            "no_upstream_available",
+            StatusCode::SERVICE_UNAVAILABLE,
+        );
+    }
     candidates.retain(|candidate| {
         !state
             .core
@@ -965,6 +1241,7 @@ async fn image(State(state): State<ServerState>, req: Request) -> Response {
             .cooling(&candidate.upstream.id, &resolution.model.model_id)
     });
     if candidates.is_empty() && had_candidates {
+        reject(body.model(), "rate_limited", StatusCode::TOO_MANY_REQUESTS);
         return rate_limited(
             state
                 .core
@@ -1003,8 +1280,12 @@ async fn image(State(state): State<ServerState>, req: Request) -> Response {
         reasoning_effort,
         prompt_cache_key,
         affinity: None,
+        affinity_key: None,
+        affinity_runtime: None,
         affinity_eligible: false,
         live,
+        scope: resolution.upstream_id,
+        rule: resolution.rule,
         image: true,
     })
     .await
