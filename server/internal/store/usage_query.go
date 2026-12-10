@@ -645,6 +645,10 @@ where a.terminal_event_id=$1 order by a.attempt_index`, v.EventID)
 	if err := rows.Err(); err != nil {
 		return v, err
 	}
+	// Release the attempt query's pooled connection before acquiring another
+	// one for the route snapshot; holding both can exhaust the pool under
+	// concurrent detail reads.
+	rows.Close()
 	var route RequestRoute
 	if err := s.Pool.QueryRow(ctx, `select coalesce(nullif(r.resolution->>'requested_model',''),e.requested_model,''),
  coalesce(nullif(r.resolution->>'resolved_model',''),e.resolved_model,''),

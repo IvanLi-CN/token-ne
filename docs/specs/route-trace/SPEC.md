@@ -16,7 +16,7 @@
 - **Route trace** (路由轨迹): 一个 Request 的解析、候选、排序、Attempt 序列与终态的只读因果视图；每个字段必须标明记录值、重算值或未记录。
 - **Rejected request** (拒绝请求): 在任何 Attempt 之前被拒绝的下游调用；没有终态用量记录，不参与 Token、费用与请求 KPI。
 - **Touched upstream** (经过上游): 至少收到一个 Request 的一次 Attempt 的上游；与 Terminal attempt 的上游区分。
-- Interface: usage event v1 增加可选 `attempts[]` 与 `route_trace`；core 在 `/meta` 的 `features` 中声明可选能力 `route_trace`，配置快照用 `features.route_trace` 布尔键标记启用。
+- Interface: usage event v1 增加可选 `attempts[]` 与 `route_trace`，usage batch 增加可选顶层 `rejections[]`；core 在 `/meta` 的 `features` 中声明可选能力 `route_trace`，配置快照用 `features.route_trace` 布尔键标记启用。
 - Interface: 标准功能 `routing.route_trace`，显示名“路由轨迹”，默认启用；关闭时停止新事实写入并隐藏轨迹读面。
 - Interface: `GET /api/requests/{request_id}` 增加可空 `route_trace` 与 `attempts[]`。
 - Interface: `GET /api/route-traces?upstream_id=<id>&scope=terminal|touched`；`touched` 行带 `relation`、`attempts_here`、`attempts_total` 与终态上游。
@@ -62,10 +62,10 @@
 ### REQ-TRACE-004 — 转发前拒绝
 
 - 系统 MUST 为任何上游尝试之前被拒绝的下游调用记录拒绝事实：未知或不可路由的模型（404）、下游 Key 模型白名单拒绝（403）、没有协议兼容上游（503）。
-- 拒绝事实 MUST 携带：时间、core 实例、request_id、已认证时的下游 Key、请求模型（最多 256 字符）、端点、reason、detail 与下游 HTTP 状态。
+- 拒绝事实 MUST 携带：时间、core 实例、request_id、已认证时的下游 Key、reason、detail 与下游 HTTP 状态；请求模型（最多 256 字符）与端点在尚未解析或不可用时 MAY 为 `null`，不得伪造。
 - 拒绝 MUST NOT 创建终态用量记录、Token/费用事实或请求列表行，MUST NOT 影响请求、成功/失败与错误率 KPI。例外：空候选池沿用既有 `local_error` 终态记录，同时记录一条拒绝事实用于可见性；该拒绝事实不改变记账与 KPI。
 - reason MUST 使用封闭词表，未知 reason MUST NOT 落库；detail MAY 为 `null` 或最多 256 字符的短文本。
-- 每个 core 实例 MUST 执行拒绝预算：默认每分钟 60 条、burst 120；超出后相同 `(minute, downstream_key, requested_model, reason)` MUST 聚合为一行并带 `count` 与 `sampled`。预算 MUST 可配置，控制面环境变量为 `REJECTION_BUDGET_PER_MINUTE` 与 `REJECTION_BURST`。
+- 每个 core 实例 MUST 执行拒绝预算：默认每分钟 60 条、burst 120；超出后相同 `(minute, downstream_key, endpoint, http_status, reason)` MUST 聚合为一行并带 `count` 与 `sampled`；聚合桶不包含 `requested_model`，混合模型时该字段为 `null`。预算 MUST 可配置，控制面环境变量为 `REJECTION_BUDGET_PER_MINUTE` 与 `REJECTION_BURST`。
 - Inputs: 转发前拒绝路径、请求元数据、拒绝预算。
 - Outputs: 有界的拒绝事实与聚合行。
 - covers: `../../prd.md#fr-6-上游候选与路由`, `../../prd.md#fr-28-实时管理界面`
@@ -77,7 +77,7 @@
 - 失败尝试 MUST 展示上游状态/错误与网关分类；终态尝试 MUST 额外展示下游结果。现有失败链 MUST 折叠进终态尝试，MUST NOT 作为第二个并列的因果视图。
 - 轨迹 MUST 适配抽屉宽度使用纵向布局；在支持的抽屉宽度下 MUST NOT 需要横向滚动。
 - 每个字段或分组 MUST 标明来源：记录值、重算值或未记录；重算候选 MUST NOT 被呈现为决策时事实。
-- 决策依据 MUST 由 `resolution.decision` 与每个候选的 `reason_code` 组成；MUST NOT 用自然语言段落解释选择。重试依据 MUST 由 `http_status`、`error_class`、`retry` 与下一候选顺序组成；MAY 附带由这些字段推导的 `retry_reason_code`，MUST NOT 用自然语言段落代替。
+- 决策依据 MUST 由 `resolution.decision` 与每个候选的 `reason_code` 组成；MUST NOT 用自然语言段落解释选择。重试依据 MUST 由 `http_status`、`error_class`、`retry` 与下一候选顺序组成；下一候选不在记录的 8 条候选内时 MUST 显示“未知/其他候选”，不得伪造顺序。MAY 附带由这些字段推导的 `retry_reason_code`，MUST NOT 用自然语言段落代替。
 - Inputs: 请求详情 API、功能状态。
 - Outputs: 可读、可访问、带文字/表格替代的轨迹。
 - covers: `../../prd.md#fr-28-实时管理界面`
@@ -105,7 +105,7 @@
 
 ### REQ-TRACE-008 — 实时路由与拒绝
 
-- `routing.route_trace` 启用且有记录事实时，实时路由面板 MUST 使用记录的快照与尝试；只有功能启用且没有记录快照的决策（旧事件、旧 core）才 MAY 使用重算候选，并 MUST 标注“重算”；功能关闭时 MUST 显示已关闭状态，MUST NOT 读取已存轨迹事实。
+- `routing.route_trace` 启用且有记录事实时，实时路由面板 MUST 使用记录的快照与尝试；只有功能启用且没有记录快照的决策（旧事件、旧 core，或当前 core 因 8 KiB 上限丢弃快照）才 MAY 使用重算候选，并 MUST 标注“重算”；功能关闭时 MUST 显示已关闭状态，MUST NOT 读取已存轨迹事实。
 - `retry_reason` MUST 描述触发第一次重试的失败，而不是终态错误分类；发生重试并最终成功时 MUST 仍然有非空原因。
 - 运行态视图 MUST 提供拒绝区，列出拒绝事实与聚合行的时间、reason/detail、下游 Key、请求模型、端点、`count` 与 `sampled`；单条拒绝 MAY 打开小型浮层。
 - 本版本 MUST NOT 把拒绝归属到具体上游；拒绝区是全局的，不进入上游页。
@@ -132,7 +132,7 @@
 - 默认保留期：轨迹与尝试 30 天，拒绝 7 天。保留期 MUST 可配置，控制面环境变量为 `USAGE_RETENTION_DAYS` 与 `ROUTE_REJECTION_RETENTION_DAYS`，并按有界批量清理；尝试/轨迹 MUST 随终态用量记录或同一时间窗删除，MUST NOT 留下孤儿行。
 - 摄入 MUST 批量且幂等：同一终态事件与尝试序号重复投递 MUST NOT 产生重复行。
 - 索引 MUST 支撑 `(upstream_id, request_occurred_at DESC)` 的上游记录口径与 `(terminal_event_id, attempt_index)` 的请求/会话读取；上游列表与计数 MUST NOT 依赖扫描 JSONB 文档。
-- 超过 50 万请求/天或新表超过 50 GB 时，部署 MUST 使用时间分区并 drop 旧分区，而不是逐行删除；低于该阈值 MAY 使用有界删除。
+- 超过 50 万请求/天或新表超过 50 GB 时，部署 MUST 使用时间分区并 drop 旧分区，而不是逐行删除；尝试分区键 MUST 使用终态事件时间，保证同一请求链不跨分区；低于该阈值 MAY 使用有界删除。
 - 拒绝事实 MUST 受每实例预算约束；拒绝风暴 MUST NOT 超过保留期清理或 spool 容量。
 - Inputs: 摄入批次、保留期任务、请求量。
 - Outputs: 有界增长、无记账污染、无孤儿事实。
@@ -140,7 +140,7 @@
 
 ### REQ-TRACE-011 — 兼容与迁移
 
-- usage event 协议 MUST 只增加可选 `attempts[]` 与 `route_trace`；旧 core 不带这些字段时 MUST 被接受，控制面 MUST 存 `null`/空事实，MUST NOT 伪造。
+- usage event 协议 MUST 只增加可选 `attempts[]`、`route_trace` 与 batch 顶层可选 `rejections[]`；旧 core 不带这些字段时 MUST 被接受，旧接收方 MUST 忽略未知字段，控制面 MUST 存 `null`/空事实，MUST NOT 伪造。
 - 新 core 能力 `route_trace` MUST 通过 `/meta` 协商；控制面 MUST 只向声明能力的 core 期待这些字段，并 MUST 保持未声明 core 继续服务。
 - 迁移 MUST 只增加表或列；MUST NOT 回填尝试或改写历史用量行。导入历史 MUST 保持无尝试事实，MUST NOT 被删除或重建。
 - OpenAPI、`docs/api.md`、错误契约与 demo fixture MUST 在功能默认启用前同步新字段与端点。

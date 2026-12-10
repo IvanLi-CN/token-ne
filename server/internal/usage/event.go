@@ -311,7 +311,13 @@ func Decode(body []byte, messageID, batchID, instanceHeader string, now time.Tim
 		if err := json.Unmarshal(raw, &r); err != nil {
 			return bad("invalid rejection field type")
 		}
-		if r.Count == 0 {
+		var countProbe struct {
+			Count *int `json:"count"`
+		}
+		if err := json.Unmarshal(raw, &countProbe); err != nil {
+			return bad("invalid rejection field type")
+		}
+		if countProbe.Count == nil {
 			r.Count = 1
 		}
 		if field, reason := r.validate(now); field != "" {
@@ -690,14 +696,14 @@ func (e Event) validateAttempts() (string, string) {
 		if a.UpstreamID == nil || !CanonicalUUID(*a.UpstreamID, false) {
 			return path + ".upstream_id", "must be a canonical UUID"
 		}
-		if a.UpstreamModel != nil && utf8.RuneCountInString(*a.UpstreamModel) > 128 {
-			return path + ".upstream_model", "must be at most 128 characters"
+		if a.UpstreamModel != nil && (!utf8.ValidString(*a.UpstreamModel) || strings.ContainsRune(*a.UpstreamModel, 0) || utf8.RuneCountInString(*a.UpstreamModel) > 128) {
+			return path + ".upstream_model", "must be at most 128 valid characters"
 		}
-		if a.ErrorClass != nil && utf8.RuneCountInString(*a.ErrorClass) > 64 {
-			return path + ".error_class", "must be at most 64 characters"
+		if a.ErrorClass != nil && (!utf8.ValidString(*a.ErrorClass) || strings.ContainsRune(*a.ErrorClass, 0) || utf8.RuneCountInString(*a.ErrorClass) > 64) {
+			return path + ".error_class", "must be at most 64 valid characters"
 		}
-		if a.ErrorCode != nil && utf8.RuneCountInString(*a.ErrorCode) > 64 {
-			return path + ".error_code", "must be at most 64 characters"
+		if a.ErrorCode != nil && (!utf8.ValidString(*a.ErrorCode) || strings.ContainsRune(*a.ErrorCode, 0) || utf8.RuneCountInString(*a.ErrorCode) > 64) {
+			return path + ".error_code", "must be at most 64 valid characters"
 		}
 		if a.EgressMode == nil || (*a.EgressMode != "direct" && *a.EgressMode != "proxy") {
 			return path + ".egress_mode", "must be direct or proxy"
@@ -749,11 +755,23 @@ func (e Event) validateRoute() (string, string) {
 	if e.Route == nil {
 		return "", ""
 	}
-	if e.Route.RequestedModel == "" || e.Route.ResolvedModel == "" {
-		return "route", "must name both models"
+	if e.Route.RequestedModel == "" {
+		return "route.requested_model", "must not be empty"
 	}
-	if utf8.RuneCountInString(e.Route.RequestedModel) > 256 || utf8.RuneCountInString(e.Route.ResolvedModel) > 256 {
-		return "route", "model names must be at most 256 characters"
+	if !utf8.ValidString(e.Route.RequestedModel) || strings.ContainsRune(e.Route.RequestedModel, 0) || utf8.RuneCountInString(e.Route.RequestedModel) > 256 {
+		return "route.requested_model", "must be 1-256 valid characters"
+	}
+	if e.Route.ResolvedModel == "" {
+		return "route.resolved_model", "must not be empty"
+	}
+	if !utf8.ValidString(e.Route.ResolvedModel) || strings.ContainsRune(e.Route.ResolvedModel, 0) || utf8.RuneCountInString(e.Route.ResolvedModel) > 256 {
+		return "route.resolved_model", "must be 1-256 valid characters"
+	}
+	if field, reason := validateRouteMetadata(e.Route.Resolution, "route.resolution"); field != "" {
+		return field, reason
+	}
+	if field, reason := validateRouteMetadata(e.Route.Affinity, "route.affinity"); field != "" {
+		return field, reason
 	}
 	if len(e.Route.Candidates) > 8 || len(e.Route.Excluded) > 8 {
 		return "route", "candidates and excluded entries must each be at most 8"
@@ -762,13 +780,17 @@ func (e Event) validateRoute() (string, string) {
 		if !CanonicalUUID(c.UpstreamID, false) {
 			return fmt.Sprintf("route.candidates[%d].upstream_id", i), "must be a canonical UUID"
 		}
-		if utf8.RuneCountInString(c.UpstreamModel) > 128 {
-			return fmt.Sprintf("route.candidates[%d].upstream_model", i), "must be at most 128 characters"
+		if !utf8.ValidString(c.UpstreamModel) || strings.ContainsRune(c.UpstreamModel, 0) || utf8.RuneCountInString(c.UpstreamModel) > 128 {
+			return fmt.Sprintf("route.candidates[%d].upstream_model", i), "must be at most 128 valid characters"
 		}
-		if utf8.RuneCountInString(c.Tier) > 64 || utf8.RuneCountInString(c.ReasonCode) > 64 {
-			return fmt.Sprintf("route.candidates[%d]", i), "tier and reason_code must be at most 64 characters"
+		if !utf8.ValidString(c.Tier) || strings.ContainsRune(c.Tier, 0) || utf8.RuneCountInString(c.Tier) > 64 ||
+			!utf8.ValidString(c.ReasonCode) || strings.ContainsRune(c.ReasonCode, 0) || utf8.RuneCountInString(c.ReasonCode) > 64 {
+			return fmt.Sprintf("route.candidates[%d]", i), "tier and reason_code must be at most 64 valid characters"
 		}
-		if c.Order < 0 || c.Order > 8 {
+		if c.Reason != nil && (!utf8.ValidString(*c.Reason) || strings.ContainsRune(*c.Reason, 0) || utf8.RuneCountInString(*c.Reason) > 64) {
+			return fmt.Sprintf("route.candidates[%d].reason", i), "must be at most 64 valid characters"
+		}
+		if c.Order < 1 || c.Order > 8 {
 			return fmt.Sprintf("route.candidates[%d].order", i), "must be between 1 and 8"
 		}
 	}
@@ -776,8 +798,9 @@ func (e Event) validateRoute() (string, string) {
 		if !CanonicalUUID(entry.UpstreamID, false) {
 			return fmt.Sprintf("route.excluded[%d].upstream_id", i), "must be a canonical UUID"
 		}
-		if utf8.RuneCountInString(entry.UpstreamModel) > 128 || utf8.RuneCountInString(entry.Reason) > 64 {
-			return fmt.Sprintf("route.excluded[%d]", i), "upstream_model and reason are too long"
+		if !utf8.ValidString(entry.UpstreamModel) || strings.ContainsRune(entry.UpstreamModel, 0) || utf8.RuneCountInString(entry.UpstreamModel) > 128 ||
+			!utf8.ValidString(entry.Reason) || strings.ContainsRune(entry.Reason, 0) || utf8.RuneCountInString(entry.Reason) > 64 {
+			return fmt.Sprintf("route.excluded[%d]", i), "upstream_model and reason must be valid and bounded"
 		}
 	}
 	raw, err := json.Marshal(e.Route)
@@ -788,6 +811,40 @@ func (e Event) validateRoute() (string, string) {
 		return "route", "must stay within 8192 bytes"
 	}
 	return "", ""
+}
+
+func validateRouteMetadata(raw json.RawMessage, path string) (string, string) {
+	if len(raw) == 0 {
+		return "", ""
+	}
+	var value any
+	if err := json.Unmarshal(raw, &value); err != nil {
+		return path, "must be valid JSON"
+	}
+	if routeMetadataContainsNUL(value) {
+		return path, "must not contain NUL"
+	}
+	return "", ""
+}
+
+func routeMetadataContainsNUL(value any) bool {
+	switch v := value.(type) {
+	case string:
+		return strings.ContainsRune(v, 0)
+	case []any:
+		for _, item := range v {
+			if routeMetadataContainsNUL(item) {
+				return true
+			}
+		}
+	case map[string]any:
+		for key, item := range v {
+			if strings.ContainsRune(key, 0) || routeMetadataContainsNUL(item) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func (e Event) validateTraceSize() (string, string) {

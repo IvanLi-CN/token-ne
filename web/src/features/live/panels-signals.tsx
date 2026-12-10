@@ -1,11 +1,12 @@
 import * as Dialog from "@radix-ui/react-dialog";
 import { useQuery } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link } from "react-router";
 import type { Column } from "../../components/data-table";
 import { DataTable } from "../../components/data-table";
 import { Alert, Button, EmptyState, StatusBadge } from "../../components/primitives";
 import { Tooltip } from "../../components/tooltip";
+import { useFeature } from "../features/feature-switch";
 import { displayNumber, displayTime } from "../overview/usage";
 import { routeTraceApi, routeTraceDisabled, routeTraceErrorMessage } from "../route-trace/api";
 import { useLive, useLiveTopic } from "./context";
@@ -263,7 +264,10 @@ function CandidateList({ decision }: { decision: RoutingDecision }) {
         <span className="badge badge-warning">重算</span>
       ) : null}
       {decision.candidates.map((candidate, index) => (
-        <span key={`${candidate.upstream_id}-${candidate.attempt ?? 1}`} className="badge">
+        <span
+          key={`${candidate.upstream_id}-${candidate.upstream_model ?? ""}-${candidate.attempt ?? 1}`}
+          className="badge"
+        >
           #{candidate.order ?? index + 1} {candidate.selected ? "★ " : ""}
           {upstreamLabel(candidate.upstream_id, candidate.upstream_name)} ·{" "}
           {candidateLabel[candidate.state]}
@@ -359,7 +363,11 @@ export function RoutingSection({
 }) {
   const state = useLive();
   const topic = useLiveTopic("live.routing");
+  const routeTraceEnabled = useFeature("routing.route_trace")?.value !== false;
   const [selected, setSelected] = useState<RoutingDecision | null>(null);
+  useEffect(() => {
+    if (!routeTraceEnabled) setSelected(null);
+  }, [routeTraceEnabled]);
   const decisions = topic.payload?.decisions ?? [];
   const columns: Column<RoutingDecision>[] = [
     { key: "at", header: "时间", cell: (row) => displayTime(row.at) },

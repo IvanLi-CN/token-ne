@@ -121,8 +121,9 @@ type RecordedCandidate struct {
 	ReasonCode    string  `json:"reason_code,omitempty"`
 }
 
-// RecordedRoutes reads decision snapshots for the live event batch. A missing
-// row is the honest "not recorded" state; callers fall back to recomputation.
+// RecordedRoutes reads decision snapshots and first-retry errors for the live
+// event batch. A nil Candidates slice means attempts exist but no snapshot was
+// recorded; callers may recompute candidates while keeping the retry error.
 func (s *Store) RecordedRoutes(ctx context.Context, eventIDs []string) (map[string]RecordedRoute, error) {
 	out := map[string]RecordedRoute{}
 	if len(eventIDs) == 0 {
@@ -139,11 +140,17 @@ func (s *Store) RecordedRoutes(ctx context.Context, eventIDs []string) (map[stri
 	if len(ids) == 0 {
 		return out, nil
 	}
-	rows, err := s.Pool.Query(ctx, `select r.terminal_event_id,r.request_id,r.candidates,
- (select a.error_class from request_attempts a
-  where a.terminal_event_id=r.terminal_event_id and a.retry
-  order by a.attempt_index limit 1)
-	from request_routes r where r.terminal_event_id=any($1::uuid[])`, ids)
+	rows, err := s.Pool.Query(ctx, `with base as (
+ select terminal_event_id,request_id from request_attempts where terminal_event_id=any($1::uuid[])
+ union
+ select terminal_event_id,request_id from request_routes where terminal_event_id=any($1::uuid[])
+)
+select b.terminal_event_id,b.request_id,r.candidates,
+ (select ra.error_class from request_attempts ra
+  where ra.terminal_event_id=b.terminal_event_id and ra.retry
+  order by ra.attempt_index limit 1)
+	from base b
+	left join request_routes r on r.terminal_event_id=b.terminal_event_id`, ids)
 	if err != nil {
 		return nil, err
 	}
@@ -156,8 +163,10 @@ func (s *Store) RecordedRoutes(ctx context.Context, eventIDs []string) (map[stri
 			return nil, err
 		}
 		var candidates []RecordedCandidate
-		if err := json.Unmarshal(raw, &candidates); err != nil {
-			return nil, err
+		if len(raw) > 0 {
+			if err := json.Unmarshal(raw, &candidates); err != nil {
+				return nil, err
+			}
 		}
 		out[eventID] = RecordedRoute{EventID: eventID, RequestID: requestID, Candidates: candidates, FirstRetryError: retry}
 	}
@@ -215,6 +224,7 @@ with picked as (
         select 1 from request_attempts x where x.terminal_event_id=e.event_id and x.upstream_id=$3::uuid
       ))
     ))
+		and exists (select 1 from request_attempts a where a.terminal_event_id=e.event_id)
     and ($5::timestamptz is null or (e.occurred_at,e.event_id) < ($5::timestamptz,$6::uuid))
   order by e.occurred_at desc,e.event_id desc
   limit $7
@@ -282,10 +292,14 @@ order by p.occurred_at desc,p.event_id desc,a.attempt_index`, downstream, prompt
 					Truncated: truncated != nil && *truncated,
 				}
 			}
+			traceSource := "missing"
+			if trace != nil {
+				traceSource = "recorded"
+			}
 			out = append(out, RouteTraceRequest{
 				RequestID: requestID, EventID: eventID, OccurredAt: occurredAt.UTC(), RequestedModel: requestedModel,
 				ResolvedModel: resolvedModel, Outcome: outcome, UpstreamID: upstreamID,
-				UpstreamName: upstreamName, TraceSource: "recorded", Attempts: []RouteTraceAttempt{},
+				UpstreamName: upstreamName, TraceSource: traceSource, Attempts: []RouteTraceAttempt{},
 				RouteTrace: trace,
 			})
 			at = len(out) - 1

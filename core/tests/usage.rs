@@ -305,6 +305,84 @@ fn assemble_fits_attempts_and_route_trace_in_one_budget() {
 }
 
 #[test]
+fn max_bounded_attempts_and_route_trace_fit_the_server_trace_limit() {
+    let attempts: Vec<AttemptFact> = (1..=10)
+        .map(|index| AttemptFact {
+            attempt_index: index,
+            upstream_id: format!("0193f0c2-7b1a-7c3e-9f00-{index:012}"),
+            upstream_model: "m".repeat(128),
+            egress_mode: "direct".into(),
+            egress_proxy_id: None,
+            started_at: "2026-01-01T00:00:00.123456789Z".into(),
+            ttfb_ms: Some(u64::MAX),
+            duration_ms: Some(u64::MAX),
+            http_status: Some(599),
+            error_class: Some("e".repeat(64)),
+            error_code: Some("e".repeat(64)),
+            retry: index < 10,
+            terminal: index == 10,
+        })
+        .collect();
+    let mut f = facts();
+    f.attempts = 10;
+    f.attempt_log = attempts;
+    f.route_trace = Some(RouteSnapshot {
+        requested_model: "r".repeat(256),
+        resolved_model: "r".repeat(256),
+        resolution: Some(serde_json::json!({
+            "scope": "global",
+            "position": 1,
+            "match": "glob",
+            "rule_id": "r".repeat(64),
+            "decision": {
+                "code": "stable_order",
+                "selected_candidate_order": 1,
+                "selected_upstream_id": "0193f0c2-7b1a-7c3e-9f00-000000000001",
+                "selected_upstream_model": "m".repeat(128)
+            }
+        })),
+        affinity: Some(serde_json::json!({
+            "source": "exact",
+            "target_upstream_id": "0193f0c2-7b1a-7c3e-9f00-000000000001",
+            "target_upstream_model": "m".repeat(128),
+            "binding_source": "automatic",
+            "generation": 7,
+            "hard": false,
+            "blocked": false
+        })),
+        candidates: (1..=8)
+            .map(|index| RouteCandidate {
+                upstream_id: format!("0193f0c2-7b1a-7c3e-9f00-{index:012}"),
+                upstream_model: "m".repeat(128),
+                tier: "primary".into(),
+                order: index,
+                state: "available".into(),
+                selected: index == 1,
+                reason: None,
+                reason_code: "stable_order".into(),
+            })
+            .collect(),
+        excluded: (1..=8)
+            .map(|index| token_ne_core::proxy::usage::RouteExcluded {
+                upstream_id: format!("0193f0c2-7b1a-7c3e-9f00-{index:012}"),
+                upstream_model: "m".repeat(128),
+                reason: "upstream_disabled".into(),
+            })
+            .collect(),
+        truncated: false,
+    });
+    let event = assemble(&f, "instance");
+    assert_eq!(event.attempts.len(), 10);
+    let size = serde_json::to_vec(&serde_json::json!({
+        "attempts": event.attempts,
+        "route_trace": event.route_trace,
+    }))
+    .unwrap()
+    .len();
+    assert!(size <= 8192, "full trace size was {size}");
+}
+
+#[test]
 fn rejection_queue_is_bounded_and_acknowledged() {
     let state = CoreState::new(
         "0193f0c2-7b1a-7c3e-9f00-000000000002".into(),
