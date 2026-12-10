@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { type ReactNode, useCallback, useState } from "react";
+import { type ReactNode, useCallback, useMemo, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { Alert, PageHeader, Spinner, StatusBadge } from "../../components/primitives";
 import { Tooltip } from "../../components/tooltip";
@@ -12,7 +12,12 @@ import {
 } from "../../lib/api";
 import { useFeature } from "../features/feature-switch";
 import { displayMoney, displayNumber, displayTime } from "../overview/usage";
-import { routeTraceApi, routeTraceDisabled, routeTraceErrorMessage } from "../route-trace/api";
+import {
+  type RouteTraceRequest,
+  routeTraceApi,
+  routeTraceDisabled,
+  routeTraceErrorMessage,
+} from "../route-trace/api";
 import { RouteTraceList } from "../route-trace/route-trace";
 import { BackToConversations } from "./back-link";
 import { LiveProvider, type LiveTopicView, useLiveTopic } from "./context";
@@ -373,6 +378,43 @@ function ConversationRouteSection({ affinityKey }: { affinityKey: ConversationAf
     refetchInterval: 5_000,
     enabled: routeTraceEnabled,
   });
+  const history = useQuery({
+    queryKey: [
+      "conversation-route-records",
+      affinityKey.downstream_key_id,
+      affinityKey.prompt_cache_key,
+    ],
+    queryFn: ({ signal }) => listConversationRequests(affinityKey, null, signal, 50),
+    enabled: routeTraceEnabled,
+  });
+  const merged = useMemo(() => {
+    const traced = traces.data ?? [];
+    const seen = new Set(traced.map((trace) => trace.request_id));
+    const missing: RouteTraceRequest[] = [];
+    for (const record of history.data?.records ?? []) {
+      if (seen.has(record.request_id)) continue;
+      seen.add(record.request_id);
+      missing.push({
+        request_id: record.request_id,
+        event_id: record.event_id,
+        occurred_at: record.occurred_at,
+        requested_model: record.requested_model,
+        resolved_model: record.resolved_model,
+        outcome: record.outcome,
+        upstream_id: record.upstream_id,
+        upstream_name: record.upstream_name,
+        trace_source: "missing",
+        attempts: [],
+        route_trace: null,
+      });
+    }
+    return [...traced, ...missing].sort((left, right) => {
+      const at = Date.parse(right.occurred_at) - Date.parse(left.occurred_at);
+      return Number.isFinite(at) && at !== 0
+        ? at
+        : right.occurred_at.localeCompare(left.occurred_at);
+    });
+  }, [history.data, traces.data]);
   if (!routeTraceEnabled || (traces.isError && routeTraceDisabled(traces.error))) {
     return (
       <LiveSection
@@ -388,7 +430,7 @@ function ConversationRouteSection({ affinityKey }: { affinityKey: ConversationAf
     <LiveSection
       id="conversation-route"
       title="路由轨迹"
-      description="最近请求的逐尝试事实；只显示记录到的轨迹，旧请求可能没有轨迹。"
+      description="最近请求的逐尝试事实；有记录的显示轨迹，旧请求显示未记录。"
     >
       {traces.isLoading ? (
         <Spinner />
@@ -398,7 +440,7 @@ function ConversationRouteSection({ affinityKey }: { affinityKey: ConversationAf
         </Alert>
       ) : (
         <RouteTraceList
-          traces={traces.data ?? []}
+          traces={merged}
           onOpenRequest={(id) => navigate(`/requests?request=${encodeURIComponent(id)}`)}
         />
       )}

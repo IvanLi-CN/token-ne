@@ -38,6 +38,23 @@ func TestSnapshotFeaturesRequireCompatibilityCapabilities(t *testing.T) {
 	}
 }
 
+func TestSnapshotFeaturesRequireRouteTrace(t *testing.T) {
+	body := []byte(`{"features":{"route_trace":true}}`)
+	features, err := SnapshotFeatures(body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(features) != 1 || features[0] != FeatureRouteTrace {
+		t.Fatalf("features = %v", features)
+	}
+	if err := RequireSnapshotFeatures(coreFeaturesOnly, body); !errors.Is(err, ErrFeature) {
+		t.Fatalf("missing route_trace capability not rejected: %v", err)
+	}
+	if err := RequireSnapshotFeatures(append(append([]string{}, coreFeaturesOnly...), FeatureRouteTrace), body); err != nil {
+		t.Fatalf("declared route_trace capability rejected: %v", err)
+	}
+}
+
 func TestValidateCompatibilityRequiresFeature(t *testing.T) {
 	envelope := snapshotEnvelope{
 		Features: map[string]json.RawMessage{},

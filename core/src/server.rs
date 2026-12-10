@@ -927,6 +927,16 @@ async fn inference(State(state): State<ServerState>, req: Request) -> Response {
             StatusCode::SERVICE_UNAVAILABLE,
         );
     }
+    let cooled: Vec<_> = candidates
+        .iter()
+        .copied()
+        .filter(|candidate| {
+            state
+                .core
+                .ratelimit
+                .cooling(&candidate.upstream.id, &resolution_model)
+        })
+        .collect();
     candidates.retain(|candidate| {
         !state
             .core
@@ -999,6 +1009,7 @@ async fn inference(State(state): State<ServerState>, req: Request) -> Response {
         key_id: &config.downstream_keys[auth.key_index].id,
         ratelimit: &state.core.ratelimit,
         candidates,
+        cooled,
         started: auth.started,
         observer: state.forwarding_observer,
         reasoning_effort,
@@ -1234,6 +1245,16 @@ async fn image(State(state): State<ServerState>, req: Request) -> Response {
             StatusCode::SERVICE_UNAVAILABLE,
         );
     }
+    let cooled: Vec<_> = candidates
+        .iter()
+        .copied()
+        .filter(|candidate| {
+            state
+                .core
+                .ratelimit
+                .cooling(&candidate.upstream.id, &resolution.model.model_id)
+        })
+        .collect();
     candidates.retain(|candidate| {
         !state
             .core
@@ -1275,6 +1296,7 @@ async fn image(State(state): State<ServerState>, req: Request) -> Response {
         key_id: &config.downstream_keys[auth.key_index].id,
         ratelimit: &state.core.ratelimit,
         candidates,
+        cooled,
         started: auth.started,
         observer: state.forwarding_observer,
         reasoning_effort,

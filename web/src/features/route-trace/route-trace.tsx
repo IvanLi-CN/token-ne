@@ -61,6 +61,7 @@ const excludedReasonLabels: Record<string, string> = {
   upstream_disabled: "上游已禁用",
   proxy_unavailable: "代理不可用",
   protocol_mismatch: "协议不兼容",
+  rate_limited: "冷却中",
 };
 
 const tierLabels: Record<string, string> = {
@@ -134,6 +135,7 @@ function ruleScopeLabel(scope?: string | null) {
 }
 
 function attemptTone(attempt: AttemptFact): "success" | "warning" | "error" | "neutral" {
+  if (attempt.http_status != null && attempt.http_status >= 400) return "error";
   if (attempt.terminal && !attempt.error_class) return "success";
   if (attempt.error_class) return "error";
   if (attempt.retry) return "warning";
@@ -283,9 +285,11 @@ function TraceDecision({ trace, names }: TraceNameProps) {
   const decision = resolution?.decision;
   const affinity = snapshot.affinity;
   const selected =
+    snapshot.candidates.find((candidate) => candidate.selected) ??
     snapshot.candidates.find(
       (candidate) => candidate.order === decision?.selected_candidate_order,
-    ) ?? snapshot.candidates[0];
+    ) ??
+    snapshot.candidates[0];
   return (
     <dl className="route-trace-decision">
       <div>
@@ -298,9 +302,9 @@ function TraceDecision({ trace, names }: TraceNameProps) {
       <div>
         <dt>选中候选</dt>
         <dd>
-          <span>#{decision?.selected_candidate_order ?? selected?.order ?? "—"}</span>
+          <span>#{selected?.order ?? decision?.selected_candidate_order ?? "—"}</span>
           {selected ? <span>{upstreamLabel(trace, names, selected.upstream_id)}</span> : null}
-          <code>{decision?.selected_upstream_id ?? selected?.upstream_id ?? "—"}</code>
+          <code>{selected?.upstream_id ?? decision?.selected_upstream_id ?? "—"}</code>
         </dd>
       </div>
       <div>
@@ -339,7 +343,11 @@ function TraceDecision({ trace, names }: TraceNameProps) {
               <div className="route-trace-detail-grid">
                 {affinity.source ? <code>source={affinity.source}</code> : null}
                 <span>
-                  绑定方式：{bindingSourceText(affinity.binding_source, Boolean(decision))}
+                  绑定方式：
+                  {bindingSourceText(
+                    affinity.binding_source,
+                    Boolean(decision) || Boolean(affinity.binding_source),
+                  )}
                 </span>
                 {affinity.binding_source ? <code>{affinity.binding_source}</code> : null}
                 {affinity.target_upstream_id ? <code>{affinity.target_upstream_id}</code> : null}
@@ -439,7 +447,8 @@ function TraceAttempts({
         const order = candidateOrder(trace, attempt);
         const next = trace.attempts[index + 1];
         const nextCode = next
-          ? next.upstream_id === attempt.upstream_id
+          ? next.upstream_id === attempt.upstream_id &&
+            next.upstream_model === attempt.upstream_model
             ? "same_candidate"
             : `candidate_order=${candidateOrder(trace, next) ?? "unknown"}`
           : "none";
@@ -498,6 +507,7 @@ function CompactDecision({ trace, names }: TraceNameProps) {
   const snapshot = trace.route_trace;
   if (!snapshot) return <span>决策依据未记录</span>;
   const decision = snapshot.resolution?.decision;
+  const bindingSource = decision?.binding_source ?? snapshot.affinity?.binding_source;
   return (
     <span className="route-trace-compact-decision">
       <span>选择依据：{decision ? labelOf(decisionReasonLabels, decision.code) : "未记录"}</span>
@@ -509,7 +519,7 @@ function CompactDecision({ trace, names }: TraceNameProps) {
       </span>
       <span>
         绑定方式：
-        {bindingSourceText(decision?.binding_source, Boolean(decision))}
+        {bindingSourceText(bindingSource, Boolean(decision) || Boolean(bindingSource))}
       </span>
     </span>
   );

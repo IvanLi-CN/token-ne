@@ -116,8 +116,7 @@ impl Drop for ConvertedState {
                 .is_some_and(|scanner| scanner.terminal)
                 && observation.facts.outcome == Outcome::Success;
             if !self.finished && !completed {
-                observation.facts.outcome = Outcome::ClientDisconnected;
-                observation.facts.error_class = Some(ErrorClass::ClientDisconnected);
+                observation.client_disconnected();
             }
             if !self.attempt_finished {
                 observation.attempt_finished();

@@ -53,6 +53,7 @@ fn build_route_trace(
     config: &Config,
     model: &Model,
     candidates: &[routing::Candidate<'_>],
+    cooled: &[routing::Candidate<'_>],
     scope: Option<&str>,
     path: &str,
     body: &ProxyBody,
@@ -88,6 +89,13 @@ fn build_route_trace(
         })
         .collect();
     let mut excluded = routing::exclusions(config, &model.model_id, scope, endpoint);
+    for candidate in cooled {
+        excluded.push(crate::proxy::usage::RouteExcluded {
+            upstream_id: candidate.upstream.id.clone(),
+            upstream_model: candidate.capability.upstream_model_id.clone(),
+            reason: "rate_limited".to_owned(),
+        });
+    }
     let (requested_model, requested_clipped) = bounded(body.model(), 256);
     let (resolved_model, resolved_clipped) = bounded(&model.model_id, 256);
     let mut truncated =
@@ -216,6 +224,7 @@ impl<'a> Session<'a> {
             key_id,
             ratelimit,
             candidates,
+            cooled,
             scope,
             rule,
             started,
@@ -254,6 +263,7 @@ impl<'a> Session<'a> {
                 config,
                 model,
                 &candidates,
+                &cooled,
                 scope,
                 path,
                 &body,

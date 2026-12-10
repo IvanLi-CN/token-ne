@@ -22,10 +22,17 @@ const windowMs: Record<string, number> = {
 function routeAttempts(state: DemoState, record: DemoRecord): AttemptFact[] {
   const attempts = demoAttempts(record);
   if (attempts.length < 2) return attempts;
+  const bindingModel = record.resolved_model ?? record.requested_model ?? "";
   const alternate = state.upstreams.find(
-    (upstream) => upstream.enabled && upstream.id !== record.upstream_id,
+    (upstream) =>
+      upstream.enabled &&
+      upstream.id !== record.upstream_id &&
+      upstream.models.some((model) => model.model_id === bindingModel && model.enabled),
   );
   if (!alternate) return attempts;
+  const capability = alternate.models.find(
+    (model) => model.model_id === bindingModel && model.enabled,
+  );
   return attempts.map((attempt, index) =>
     index === attempts.length - 1
       ? attempt
@@ -33,7 +40,11 @@ function routeAttempts(state: DemoState, record: DemoRecord): AttemptFact[] {
           ...attempt,
           upstream_id: alternate.id,
           upstream_name: alternate.name,
-          upstream_model: attempt.upstream_model ?? record.upstream_model ?? null,
+          upstream_model:
+            capability?.upstream_model_id ??
+            attempt.upstream_model ??
+            record.upstream_model ??
+            null,
         },
   );
 }
@@ -42,7 +53,12 @@ function trace(state: DemoState, record: DemoRecord, focusUpstreamId?: string): 
   const attempts = routeAttempts(state, record);
   const modelName = record.upstream_model ?? record.resolved_model ?? "unknown";
   const bindingModel = record.resolved_model ?? record.requested_model ?? "";
-  const affinityTarget = record.affinity_upstream_id ?? null;
+  // Keep the demo affinity target on the first attempt so the recorded target
+  // and the attempt chain cannot contradict each other after a failover.
+  const affinityTarget =
+    record.affinity_source && attempts[0]
+      ? attempts[0].upstream_id
+      : (record.affinity_upstream_id ?? null);
   const affinitySource = affinityTarget ? (record.affinity_source ?? null) : null;
   const decisionCode =
     affinitySource === "exact"

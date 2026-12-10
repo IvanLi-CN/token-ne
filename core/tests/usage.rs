@@ -305,6 +305,31 @@ fn assemble_fits_attempts_and_route_trace_in_one_budget() {
 }
 
 #[test]
+fn max_bounded_attempts_fit_the_server_trace_limit() {
+    let attempts: Vec<AttemptFact> = (1..=10)
+        .map(|index| AttemptFact {
+            attempt_index: index,
+            upstream_id: format!("0193f0c2-7b1a-7c3e-9f00-{index:012}"),
+            upstream_model: "m".repeat(128),
+            egress_mode: "direct".into(),
+            egress_proxy_id: None,
+            started_at: "2026-01-01T00:00:00.123456789Z".into(),
+            ttfb_ms: Some(u64::MAX),
+            duration_ms: Some(u64::MAX),
+            http_status: Some(599),
+            error_class: Some("e".repeat(64)),
+            error_code: Some("e".repeat(64)),
+            retry: index < 10,
+            terminal: index == 10,
+        })
+        .collect();
+    let size = serde_json::to_vec(&serde_json::json!({"attempts": attempts}))
+        .unwrap()
+        .len();
+    assert!(size <= 8192, "max attempts size was {size}");
+}
+
+#[test]
 fn rejection_queue_is_bounded_and_acknowledged() {
     let state = CoreState::new(
         "0193f0c2-7b1a-7c3e-9f00-000000000002".into(),

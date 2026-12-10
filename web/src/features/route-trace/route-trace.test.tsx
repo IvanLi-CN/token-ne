@@ -146,6 +146,31 @@ describe("RouteTraceList", () => {
     expect(screen.getByText("没有记录到路由轨迹。")).toBeTruthy();
   });
 
+  it("prefers the recorded selected candidate over a stale decision order", () => {
+    const stale = {
+      ...trace,
+      route_trace: trace.route_trace
+        ? {
+            ...trace.route_trace,
+            resolution: trace.route_trace.resolution
+              ? {
+                  ...trace.route_trace.resolution,
+                  decision: trace.route_trace.resolution.decision
+                    ? { ...trace.route_trace.resolution.decision, selected_candidate_order: 1 }
+                    : undefined,
+                }
+              : undefined,
+            candidates: trace.route_trace.candidates.map((candidate) => ({
+              ...candidate,
+              selected: candidate.upstream_id === "up-2",
+            })),
+          }
+        : null,
+    };
+    render(<RouteTraceList traces={[stale]} />);
+    expect(screen.getAllByText("#2").length).toBeGreaterThan(0);
+  });
+
   it("renders a snapshot whose excluded list is null", () => {
     render(
       <RouteTraceList

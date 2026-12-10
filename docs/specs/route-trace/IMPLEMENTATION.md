@@ -28,7 +28,7 @@
 ## Remaining Gaps
 
 - 真实 PostgreSQL 迁移与保留期验证待补。
-- 实时 routing 对无记录快照的事件仍重算候选；有记录快照时已使用记录候选。
+- 实时 routing 只对无记录快照的事件重算候选；有记录快照时使用记录候选。当前 core 因 8 KiB 上限丢弃快照时，该事件按 `recomputed` 标注，而不是伪装成 recorded。
 - web 全量单元套件存在与本次改动无关的 `general-settings` 超时，单独运行通过；`bun run test:e2e` 已通过。
 - 容量与分区阈值需要在真实 PostgreSQL 上验证。
 

@@ -280,8 +280,7 @@ impl Drop for ResponseObservation {
             .is_some_and(|scanner| scanner.terminal)
             && self.observation.facts.outcome == Outcome::Success;
         if !self.finished && !completed {
-            self.observation.facts.outcome = Outcome::ClientDisconnected;
-            self.observation.facts.error_class = Some(ErrorClass::ClientDisconnected);
+            self.observation.client_disconnected();
         }
         if !self.attempt_finished {
             self.observation.attempt_finished();

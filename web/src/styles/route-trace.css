@@ -378,6 +378,11 @@ details.route-trace-compact-retry[open] > summary::before {
   gap: 6px;
 }
 
+.route-trace-attempt-head > * {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 .route-trace-attempt-head code,
 .route-trace-attempt-meta code {
   font-size: 0.75rem;
