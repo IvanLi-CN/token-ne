@@ -178,9 +178,6 @@ function ImportDialog({
         {mode === "bind_existing" && models.length === 0 && (
           <p className="field-error">没有可关联的系统模型；先创建模型或使用“新建全局模型”。</p>
         )}
-        {error instanceof ApiError && error.status === 409 && (
-          <p className="field-error">冲突：该目录项已关联其他系统模型；刷新目录后重试。</p>
-        )}
         <FieldFailure error={error} />
         <div className="dialog-actions">
           <Button
@@ -332,11 +329,15 @@ export function UpstreamCatalogDialog({
                   key: "bound",
                   header: "关联状态",
                   cell: (item) =>
-                    item.bound_model_id ? (
+                    item.bound_model_ids.length > 0 ? (
                       <div>
                         <StatusBadge tone="success">已关联</StatusBadge>
-                        <div>
-                          <code className="text-xs break-all">{item.bound_model_id}</code>
+                        <div className="flex flex-wrap gap-1">
+                          {item.bound_model_ids.map((modelID) => (
+                            <code key={modelID} className="text-xs break-all">
+                              {modelID}
+                            </code>
+                          ))}
                         </div>
                       </div>
                     ) : (

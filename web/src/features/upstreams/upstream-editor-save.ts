@@ -152,10 +152,16 @@ export function parseCompatibility(
 /** Reload the server's current capabilities and describe the diff for the owner. */
 export async function fetchLatestCapabilities(upstreamId: string, current: Capability[]) {
   const latest = await upstreamsApi.get(upstreamId);
-  const previous = new Set(current.map((row) => row.upstream_model_id));
-  const next = new Set(latest.models.map((row) => row.upstream_model_id));
-  const added = [...next].filter((name) => !previous.has(name));
-  const removed = [...previous].filter((name) => !next.has(name));
+  const key = (row: Capability) => `${row.upstream_model_id}\u0000${row.model_id}`;
+  const label = (row: Capability) => `${row.upstream_model_id} / ${row.model_id}`;
+  const previous = new Map(current.map((row) => [key(row), row]));
+  const next = new Map(latest.models.map((row) => [key(row), row]));
+  const added = [...next]
+    .filter(([binding]) => !previous.has(binding))
+    .map(([, row]) => label(row));
+  const removed = [...previous]
+    .filter(([binding]) => !next.has(binding))
+    .map(([, row]) => label(row));
   return {
     models: latest.models,
     revision: latest.capabilities_revision,

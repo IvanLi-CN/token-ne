@@ -390,12 +390,9 @@ impl Config {
     }
 
     fn validate_upstream_models(&self) -> Result<()> {
-        let mut relations = HashSet::new();
+        // One system model appears at most once per upstream; one upstream
+        // model may serve several system models.
         for r in &self.upstream_models {
-            require(
-                relations.insert((&r.upstream_id, &r.upstream_model_id)),
-                "upstream_models.duplicate",
-            )?;
             require(
                 self.upstream_models
                     .iter()

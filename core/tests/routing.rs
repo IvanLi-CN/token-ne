@@ -602,7 +602,8 @@ fn telemetry_declares_phase_two_features() {
             "upstream_rewrite_ops",
             "upstream_session_header",
             "route_trace",
-            "upstream_insecure_egress"
+            "upstream_insecure_egress",
+            "upstream_multi_binding"
         ]
     );
 }

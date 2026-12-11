@@ -35,6 +35,11 @@ const FeatureImageAttemptBudget = "image_attempt_budget"
 // declares it.
 const FeatureUpstreamInsecureEgress = "upstream_insecure_egress"
 
+// FeatureUpstreamMultiBinding is the core capability that lets one upstream
+// model serve several system models. A core without it rejects a snapshot that
+// repeats an (upstream_id, upstream_model_id) pair across bindings.
+const FeatureUpstreamMultiBinding = "upstream_multi_binding"
+
 type Admin struct {
 	ID             string `json:"id"`
 	Username       string `json:"username"`
@@ -216,6 +221,10 @@ type Upstream struct {
 	ArchivedAt    *time.Time `json:"archived_at"`
 	ArchivedBy    *string    `json:"archived_by"`
 	ArchiveReason *string    `json:"archive_reason"`
+	// RejectRepeatedUpstreamModel is request-scoped policy. When true, a
+	// replace-set that repeats an upstream model ID is rejected unless the
+	// serving fleet declares upstream_multi_binding. It is never persisted.
+	RejectRepeatedUpstreamModel bool `json:"-"`
 }
 
 // UpstreamTrash is the recycle-bin projection. The counts describe the rows a

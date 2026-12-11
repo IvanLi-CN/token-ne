@@ -64,6 +64,32 @@ fn valid_fixture_and_unknown_fields() {
 }
 
 #[test]
+fn upstream_bindings_allow_repeated_upstream_models() {
+    let mut f = fixture();
+    let upstream_id = f["upstreams"][0]["id"].as_str().unwrap().to_string();
+    f["upstream_models"] = json!([
+        {"upstream_id": upstream_id, "model_id": "gpt-5", "upstream_model_id": "shared", "enabled": true},
+        {"upstream_id": upstream_id, "model_id": "text-embedding-3-small", "upstream_model_id": "shared", "enabled": true}
+    ]);
+    let parsed = parse(&f).unwrap();
+    assert_eq!(parsed.upstream_models.len(), 2);
+}
+
+#[test]
+fn upstream_bindings_reject_repeated_system_models() {
+    let mut f = fixture();
+    let upstream_id = f["upstreams"][0]["id"].as_str().unwrap().to_string();
+    f["upstream_models"] = json!([
+        {"upstream_id": upstream_id, "model_id": "gpt-5", "upstream_model_id": "a", "enabled": true},
+        {"upstream_id": upstream_id, "model_id": "gpt-5", "upstream_model_id": "b", "enabled": true}
+    ]);
+    match parse(&f) {
+        Ok(_) => panic!("accepted a duplicate system model"),
+        Err(error) => assert_eq!(error.0, "upstream_models.model_duplicate"),
+    }
+}
+
+#[test]
 fn image_attempt_budget_requires_the_declared_capability() {
     // 预算大于 1 必须由 features.image_attempt_budget 守护，路径指向该上游。
     let mut f = fixture();

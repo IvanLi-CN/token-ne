@@ -213,7 +213,7 @@ core/src/
   config.rs         配置 schema、校验、加密缓存、原子切换
   state.rs          进程状态、在途计数、排水中标记
   server.rs         axum 路由、认证中间件、超时、错误映射
-  ratelimit.rs      按 (upstream, model) 的 429 冷却
+  ratelimit.rs      按 (upstream, upstream model) 的 429 冷却
   affinity.rs       会话亲和键、确定性排序、内存缓存与 resolve/observe
   proxy/
     body.rs         有界请求体读取、一次性快照、模型改写
@@ -252,7 +252,7 @@ core/src/
 3. **语义提取**：解析 JSON，读取 `model`、`stream`、`stream_options`；生图 generations 要求 JSON，edits 还接受 multipart 并只改写 `model` part；其他非 JSON 端点跳过模型改写。
 4. **模型、Key 权限、候选与亲和**：按公开 `model_id` 查找全局模型；模型不存在或禁用返回 404。模型存在后检查 Key 的 `allowed_models`：空数组拒绝所有模型，`["*"]` 允许全部，其他按 `model_id` 精确匹配；不允许返回 403 `model_not_allowed`。候选来自启用的 `upstream_models` 绑定，要求上游档位可路由（primary/standard/last_resort），绑定代理时还要求对应 `egress_proxies[]` 启用且可用。候选先按兜底分组，再按 Recent upstream、主力/普通档位、Affinity rank、稳定 ID 排序；兜底候选只在没有未故障的未试主力/普通候选时进入。未启用会话亲和或请求没有亲和键时保持该顺序；启用亲和、请求带亲和键且端点为 `POST /v1/chat/completions` 或 `POST /v1/responses` 时，有绑定先尝试绑定目标，没有绑定按兜底分组、Recent upstream、主力/普通档位、Affinity rank 做 fresh 分配，自动绑定失败后的剩余候选也按同一顺序尝试；图片、embeddings 与其他端点保持稳定上游顺序。人工 fallback 或 `manual_seed` 精确桶是硬约束，目标不可路由时返回 503；目标可路由但本次尝试失败时返回该次失败状态，不切换其他候选。
    - 启用会话亲和且请求带亲和键时，core 先读本地缓存；缓存缺失时调用一次内部 resolve。控制面不可用或超时则按兜底分组、Recent upstream、主力/普通档位、Affinity rank 做 fresh 分配继续，不阻塞请求。完整终态成功后异步 observe，不改变响应路径。请求流程图省略这两条控制面流量路径。
-   - 自动绑定失败后，401/403/1xx/3xx 原地重试一次再换渠道；5xx/connect 在预算最后一次之前保持原地重试；完整成功后按 **Failover rebinding** 改写绑定；文本预算 3，存在兜底候选时 4。`429` 按 `(upstream, model)` 进入 core 本地冷却，冷却候选不参与选路。
+   - 自动绑定失败后，401/403/1xx/3xx 原地重试一次再换渠道；5xx/connect 在预算最后一次之前保持原地重试；完整成功后按 **Failover rebinding** 改写绑定；文本预算 3，存在兜底候选时 4。`429` 按 `(upstream, upstream model)` 进入 core 本地冷却，冷却候选不参与选路。
    - 候选上游在本次请求的尝试中发生上游故障（客户端错误 `400`/`404`/`409`/`422` 除外）后，core 本地按亲和键记录 30 秒 **Candidate fault**；窗口内该候选被排到其余候选之后，档位偏好不提升故障候选；自动绑定的目标处于故障窗口时按故障接管选路。该候选完整成功或窗口过期后清除；标记不改变候选资格，也不是上游健康评分。
 5. **改写与转换**：发往上游的模型 ID = 绑定的 `upstream_model_id`（唯一的命名转换层）；未声明 `wire_protocol` 时替换 `model`、更新 `Content-Length` 并保留其他字段；声明固定线协议时按该协议选择路径并转换请求体，无法表达的字段返回 400 `conversion_unsupported`。流式 Chat 上游默认注入 `include_usage`，客户端已设置同一字段或数据面开关 `stream_usage_injection` 为 `false` 时跳过。
 6. **尝试**：构造上游 URL、认证头、透传头；未绑定代理时直连，绑定代理时使用该出站代理的 SOCKS5h 客户端经 Xray 发送。绑定代理时 `connect_timeout_ms` 覆盖 SOCKS5 握手和经隧道完成的上游 TLS 握手；等待响应头；分类状态。
@@ -283,7 +283,7 @@ core/src/
 
 **生图端点**：可重试集合收窄为未收到上游响应头时的连接/DNS/TLS 失败与快照可重试状态集合（`retry.retry_statuses`，默认 `408`/`429`/`500`/`502`/`503`/`504`）；首字节超时、空闲超时、提交前 SSE 错误与缓冲内 `error` 对象一律不重试；次数上限来自上游级生图尝试预算，且不得切换到其他候选。「未计费」是按失败类别作出的假设，上游是否已经扣费不可观测。
 
-**限流冷却**：只有 `429` 触发 **Rate-limit cooldown**。core 按 `(upstream_id, model_id)` 记录冷却窗口，优先使用 `Retry-After`，缺失时按 1/2/4/8 秒退避并以 30 秒封顶；冷却期内该候选不参与选路，成功一次即清零。所有候选都在冷却时返回 `429` 和最早的 `Retry-After`。状态只在当前 core 内，不落库、不进快照，也不把 `401/403/5xx` 当作限流信号。
+**限流冷却**：只有 `429` 触发 **Rate-limit cooldown**。core 按 `(upstream_id, upstream_model_id)` 记录冷却窗口，优先使用 `Retry-After`，缺失时按 1/2/4/8/16 秒退避并以 30 秒封顶；冷却期内该候选不参与选路，成功一次即清零。所有候选都在冷却时返回 `429` 和最早的 `Retry-After`。状态只在当前 core 内，不落库、不进快照，也不把 `401/403/5xx` 当作限流信号。
 
 ### SSE 解析
 
@@ -1335,9 +1335,11 @@ create table upstream_models (
   enabled boolean not null default true,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
-  primary key (upstream_id, upstream_model_id),
-  unique (upstream_id, model_id)
+  primary key (upstream_id, model_id)
 );
+
+create index upstream_models_upstream_model_id_idx
+  on upstream_models (upstream_id, upstream_model_id);
 
 
 create table core_versions (
@@ -1503,7 +1505,7 @@ create unique index status_rewrite_policies_one_active
 
 - `event_id` 唯一，是唯一幂等键；`request_id` 只用于关联，建普通索引，允许客户端复用 `x-request-id`；重复投递使用 `ON CONFLICT (event_id) DO NOTHING`。
 - `models` 删除时由 `upstream_models` 的 `restrict` 阻止，必须显式清理绑定；删除上游时 `on delete cascade` 清理其上游模型绑定，并在同一事务内清理该上游的自动会话亲和精确桶；存在人工 fallback 或 `manual_seed` 精确桶时返回 `409`。
-- `upstream_models` 的主键是 `(upstream_id, upstream_model_id)`，另有 `(upstream_id, model_id)` 唯一约束，两个方向的重复绑定都直接拒绝。
+- `upstream_models` 的主键是 `(upstream_id, model_id)`；`(upstream_id, upstream_model_id)` 是普通索引，允许一个上游模型服务多个系统模型。
 - `downstream_api_keys` 只存哈希和前缀，不允许恢复明文。
 - `core_versions.image_ref` 是控制面按核心镜像仓库推导并保存的展示值；登记版本只接收版本、可选 digest 和协议/schema 范围。
 - 上游密钥加密字段不参与全文索引、日志或调试导出。
@@ -2249,7 +2251,7 @@ alter table upstream_models add constraint upstream_models_catalog_reference
   references upstream_model_catalog(upstream_id, upstream_model_id)
   on delete no action deferrable initially deferred;
 
-create unique index upstream_models_one_global_binding
+create index upstream_models_catalog_model_id_idx
   on upstream_models (upstream_id, catalog_model_id)
   where catalog_model_id is not null;
 
