@@ -178,9 +178,6 @@ function ImportDialog({
         {mode === "bind_existing" && models.length === 0 && (
           <p className="field-error">没有可关联的系统模型；先创建模型或使用“新建全局模型”。</p>
         )}
-        {error instanceof ApiError && error.status === 409 && (
-          <p className="field-error">冲突：该目录项已关联其他系统模型；刷新目录后重试。</p>
-        )}
         <FieldFailure error={error} />
         <div className="dialog-actions">
           <Button

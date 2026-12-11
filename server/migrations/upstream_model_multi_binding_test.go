@@ -90,4 +90,19 @@ values($1,'another-name',$2,true)`, upstreamID, modelA); err == nil {
 	if _, err := provider.DownTo(ctx, 52); err == nil || !strings.Contains(err.Error(), "duplicate (upstream_id, upstream_model_id)") {
 		t.Fatalf("down migration = %v, want duplicate binding refusal", err)
 	}
+	if _, err := db.ExecContext(ctx, "delete from upstream_models where upstream_id=$1", upstreamID); err != nil {
+		t.Fatalf("clear repeated bindings: %v", err)
+	}
+	if _, err := provider.DownTo(ctx, 52); err != nil {
+		t.Fatalf("clean down migration: %v", err)
+	}
+	if _, err := db.ExecContext(ctx, "insert into upstream_models(upstream_id,upstream_model_id,model_id,enabled) values($1,'clean-name',$2,true)", upstreamID, modelA); err != nil {
+		t.Fatalf("insert after clean down: %v", err)
+	}
+	if _, err := db.ExecContext(ctx, "insert into upstream_models(upstream_id,upstream_model_id,model_id,enabled) values($1,'other-name',$2,true)", upstreamID, modelA); err == nil || !strings.Contains(err.Error(), "upstream_models_model_id_unique") {
+		t.Fatalf("duplicate system model after clean down = %v, want upstream_models_model_id_unique", err)
+	}
+	if _, err := db.ExecContext(ctx, "insert into upstream_models(upstream_id,upstream_model_id,model_id,enabled) values($1,'clean-name',$2,true)", upstreamID, modelB); err == nil || !strings.Contains(err.Error(), "upstream_models_pkey") {
+		t.Fatalf("duplicate upstream model after clean down = %v, want upstream_models_pkey", err)
+	}
 }

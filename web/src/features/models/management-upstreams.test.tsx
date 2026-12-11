@@ -798,6 +798,60 @@ describe("upstreams management", () => {
       fetch.mock.calls.some(([, init]) => init?.method === "PUT" || init?.method === "POST"),
     ).toBe(false);
   });
+  it("leaves the appended system model empty when its same-name model is already bound", async () => {
+    modelFetch();
+    mountUpstreams("/upstreams/new", {
+      initialCapabilities: [{ upstream_model_id: "shared", model_id: "shared", enabled: true }],
+    });
+    const region = await screen.findByRole("region", { name: "上游模型绑定" });
+    fireEvent.click(within(region).getByRole("button", { name: "添加系统模型到 shared" }));
+    const rows = bindingRows(region);
+    expect(rows).toHaveLength(2);
+    const selector = within(rows[1]).getByRole("combobox", {
+      name: "系统模型 ID",
+    }) as HTMLInputElement;
+    expect(selector.value).toBe("");
+    await waitFor(() => expect(document.activeElement).toBe(selector));
+  });
+  it("saves every row of a grouped upstream model", async () => {
+    const alpha = { ...model, model_id: "alpha" };
+    const beta = { ...model, model_id: "beta" };
+    const { fetch } = stub();
+    fetch.mockImplementation(async (url: string, init: RequestInit = {}) => {
+      if ((init.method ?? "GET") === "GET") {
+        return response({ data: url === "/api/models" ? [alpha, beta] : [] });
+      }
+      return response(upstream, init.method === "POST" ? 201 : 200);
+    });
+    mountUpstreams("/upstreams/new", {
+      initialCapabilities: [
+        { upstream_model_id: "shared", model_id: "alpha", enabled: true },
+        { upstream_model_id: "shared", model_id: "beta", enabled: true },
+      ],
+    });
+    const region = await screen.findByRole("region", { name: "上游模型绑定" });
+    await within(region).findByText("shared");
+    fireEvent.change(screen.getByLabelText("名称"), { target: { value: "Grouped" } });
+    fireEvent.change(screen.getByLabelText("Base URL"), {
+      target: { value: "https://grouped.test/v1" },
+    });
+    fireEvent.change(screen.getByLabelText("API Key"), { target: { value: "secret" } });
+    fireEvent.click(screen.getByRole("button", { name: "保存上游" }));
+    const call = await waitFor(() => {
+      const found = fetch.mock.calls.find(
+        ([, init]) => init?.method === "PUT" || init?.method === "POST",
+      );
+      expect(found).toBeTruthy();
+      return found;
+    });
+    const body = JSON.parse(String(call?.[1]?.body)) as {
+      models: { upstream_model_id: string; model_id: string }[];
+    };
+    expect(body.models.map((row) => `${row.upstream_model_id}:${row.model_id}`)).toEqual([
+      "shared:alpha",
+      "shared:beta",
+    ]);
+  });
   it("removes the last row of a grouped upstream model", async () => {
     modelFetch();
     mountUpstreams("/upstreams/new", {

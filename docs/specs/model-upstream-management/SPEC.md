@@ -48,7 +48,7 @@
 - Outputs: one binding per system model within the upstream; a catalog item MAY be linked to multiple bindings. A new model and a new binding begin disabled, and the binding carries the raw catalog ID as its upstream model. Binding an existing binding preserves its upstream model ID and enablement. An update whose `capabilities_revision` is outdated fails with `409` and can be reconciled against the latest collection.
 - The upstream form binds the two sides directly: an upstream model (from the fetched list or typed) and a system model (from the system-model list or typed). A new group's first row defaults its system model to the system model whose ID equals the upstream model ID, unless that system model is already bound in this upstream, in which case the selector is left empty and focused. When no such system model exists, the selector MUST offer that same-name ID carrying a `将新建` note colored as an informational hint, visually distinct from the warning color used for real constraints, and saving creates it disabled exactly like a typed unknown system model. The selector otherwise lists configured system models only. Either side empty blocks the save. Within one upstream the system model is unique: a save whose bindings reuse a system model MUST be blocked before the request, both rows of a conflicting pair MUST be marked `绑定冲突` with a short `系统模型重复` label that never repeats the shared ID (five duplicates stay one line), the full rule in a hover tooltip, and a jump that scrolls to and flashes the other row, and the system-model options already used by another row MUST name their holder. Reusing an upstream model ID across bindings is valid and MUST NOT be reported as a conflict. A `422` whose `details[].path` is `models[i].upstream_model_id` or `models[i].model_id` MUST render on row i, mark that row invalid and scroll it into view, in addition to the block-level error list that keeps the server path and request ID. Typing an unknown system model creates it disabled at save time; a name taken by a route rule fails as a field error without creating anything.
 - Compatibility: every upstream response provides the current `capabilities_revision`, and every update request must supply it. There is no phase-one payload branch.
-- covers: `../../prd.md#fr-17-模型导入与能力管理`
+- covers: `../../prd.md#fr-17-模型导入与绑定管理`
 
 ### REQ-MUM-004
 
@@ -135,7 +135,7 @@
 - The system MUST keep model acceptance and global model deletion independent from catalog sync marks.
 - Inputs: an acceptance change, a deletion request, and catalog rows whose target global model ID matches.
 - Outputs: acceptance is the model's own `enabled` value, changed on the System → 模型 list surface and never written by the catalog; deleting an unreferenced model removes the model row and releases its binding while the ledger, revisions, timelines and binding history remain; every sync mark is left stored as-is, so the matching catalog row renders off because the model is absent. A later catalog refresh does not recreate a model from a mark; turning the switch on again is the only path that restores it. Deleting a model that upstream bindings still reference fails without changing the model or any catalog row, and the failure names the blocking upstream models.
-- covers: `../../prd.md#fr-17-模型导入与能力管理`
+- covers: `../../prd.md#fr-17-模型导入与绑定管理`
 
 ### REQ-MUM-015
 
@@ -153,7 +153,7 @@
 - Editor: the binding list groups rows by upstream model. Each group names the upstream model once and exposes one selector, enable switch, and delete control per system-model binding; adding another system model appends a row inside the group and MUST NOT create a second group with the same upstream model; an appended row is prefilled with the same-name system model only when that system model is not already bound in this upstream, and is otherwise left empty with the selector focused. The model-list multi-select continues to exclude upstream models already present as groups. A group disappears when its last binding is deleted. Binding-level states render on the affected row; the group header carries only upstream-level state.
 - Compatibility: a snapshot that repeats `(upstream_id, upstream_model_id)` across bindings requires the optional core capability `upstream_multi_binding`; the publisher MUST NOT send it to a core that does not declare the capability, and the management write or catalog import MUST fail with `409` while any serving core lacks it. Core validation MUST accept repeated upstream model IDs and continue to reject repeated system models.
 - Rate limit: 429 cooldown is keyed by `(upstream_id, upstream_model_id)`, so system models sharing an upstream model share the cooldown.
-- covers: `../../prd.md#fr-17-模型导入与能力管理`
+- covers: `../../prd.md#fr-17-模型导入与绑定管理`
 
 ## Verification
 
@@ -239,7 +239,7 @@
 - [ADR 0018：路由按作用域覆盖，顺序即语义](../../adr/0018-scoped-route-order.md)
 - [ADR 0035：模型归属更正原地改写事件并保留单表审计](../../adr/0035-audited-model-attribution-correction.md)
 - [ADR 0038：模型归属更正使用异步费用重算](../../adr/0038-async-correction-recalculation.md)
-- [ADR 0049：一个上游模型可服务多个系统模型](../../adr/0049-upstream-model-serves-multiple-system-models.md)
+- [ADR 0050：一个上游模型可服务多个系统模型](../../adr/0050-upstream-model-serves-multiple-system-models.md)
 
 ## Visual Evidence
 

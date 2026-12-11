@@ -31,9 +31,10 @@ func TestPhaseTwoSchemaIntegration(t *testing.T) {
 	modelB := "p2-b-" + suffix
 	modelC := "p2-c-" + suffix
 	modelD := "p2-d-" + suffix
+	modelE := "p2-e-" + suffix
 	revisionA, revisionB := uuid.NewString(), uuid.NewString()
 	ledgerA, ledgerB, ledgerD := uuid.NewString(), uuid.NewString(), uuid.NewString()
-	models := []string{modelA, modelB, modelC, modelD}
+	models := []string{modelA, modelB, modelC, modelD, modelE}
 	catalogItem := "vendor/catalog-" + suffix
 
 	t.Cleanup(func() {
@@ -215,8 +216,9 @@ func TestPhaseTwoSchemaIntegration(t *testing.T) {
 			name     string
 			contains []string
 		}{
-			{"upstream_models_upstream_model_id_idx", []string{"using btree (upstream_id, upstream_model_id)"}},
-			{"upstream_models_catalog_model_id_idx", []string{"using btree (upstream_id, catalog_model_id)", "where (catalog_model_id is not null)"}},
+			{"upstream_models_pkey", []string{"unique index", "using btree (upstream_id, model_id)"}},
+			{"upstream_models_upstream_model_id_idx", []string{"create index", "using btree (upstream_id, upstream_model_id)"}},
+			{"upstream_models_catalog_model_id_idx", []string{"create index", "using btree (upstream_id, catalog_model_id)", "where (catalog_model_id is not null)"}},
 			{"upstream_model_sync_runs_one_running", []string{"unique index", "where (state = 'running'"}},
 			{"upstream_model_sync_runs_upstream_run", []string{"unique index", "using btree (upstream_id, id)"}},
 			{"model_route_rules_scope_position", []string{"unique index", "using btree (coalesce(upstream_id", "position"}},
@@ -298,6 +300,12 @@ from pg_constraint c where c.contype='f' and c.connamespace='public'::regnamespa
 		}
 		if _, e = s.Pool.Exec(ctx, "insert into upstream_models(upstream_id,upstream_model_id,model_id,catalog_model_id) values($1,$2,$2,$3)", upstreamID, modelB, catalogItem); e != nil {
 			t.Fatalf("one catalog item must bind several system models: %v", e)
+		}
+		if _, e = s.Pool.Exec(ctx, `insert into models(model_id,billing_revision_id,price_ledger_id,price_ledger_bound_at) values($1,$2,$3,'0001-01-01 00:00:00+00'::timestamptz)`, modelE, revisionA, ledgerA); e != nil {
+			t.Fatalf("insert repeated-upstream model target: %v", e)
+		}
+		if _, e = s.Pool.Exec(ctx, "insert into upstream_models(upstream_id,upstream_model_id,model_id,catalog_model_id) values($1,$2,$3,$4)", upstreamID, modelA, modelE, catalogItem); e != nil {
+			t.Fatalf("one upstream model must bind several system models: %v", e)
 		}
 		_, e = s.Pool.Exec(ctx, "insert into upstream_models(upstream_id,upstream_model_id,model_id) values($1,$2,$2)", upstreamID, modelA)
 		requirePgError(t, e, "23505", "upstream_models_pkey")
