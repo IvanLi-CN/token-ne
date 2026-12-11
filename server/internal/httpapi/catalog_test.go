@@ -322,12 +322,66 @@ func TestUpstreamMultiBindingRequiresServingCore(t *testing.T) {
 	}
 }
 
+func TestUpstreamMultiBindingCreateRequiresServingCore(t *testing.T) {
+	env := newCatalogHTTPEnv(t)
+	suffix := uuid.NewString()[:8]
+	modelA := "p4-mb-create-a-" + suffix
+	modelB := "p4-mb-create-b-" + suffix
+	env.models = append(env.models, modelA, modelB)
+	env.cleanup(t)
+	for _, id := range []string{modelA, modelB} {
+		body := `{"model_id":"` + id + `","enabled":true,"billing":{"input_usd_per_mtok":1,"cached_input_usd_per_mtok":null,"output_usd_per_mtok":2}}`
+		if w := request(env.router, env.cfg, env.cookie, "POST", "/api/models", body); w.Code != 201 {
+			t.Fatalf("model %s: %d %s", id, w.Code, w.Body.String())
+		}
+	}
+	coreID := env.addServingCore(t, `{"features":[]}`)
+	name := "p4-mb-create-" + suffix
+	body := `{"name":"` + name + `","kind":"api_key","base_url":"https://example.com/v1","auth_style":"bearer","api_key":"secret","enabled":true,"image_max_attempts":1,"models":[{"upstream_model_id":"shared","model_id":"` + modelA + `","enabled":true},{"upstream_model_id":"shared","model_id":"` + modelB + `","enabled":true}]}`
+	w := request(env.router, env.cfg, env.cookie, "POST", "/api/upstreams", body)
+	if w.Code != 409 {
+		t.Fatalf("multi-binding create without a serving core: %d %s", w.Code, w.Body.String())
+	}
+	failure := catalogFailure(t, w)
+	if failure.Code != "core_feature_unavailable" || len(failure.Details) != 1 || failure.Details[0].Path != "models" {
+		t.Fatalf("multi-binding create gate error = %+v", failure)
+	}
+	var count int
+	if err := env.store.Pool.QueryRow(env.ctx, "select count(*) from upstreams where name=$1", name).Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	if count != 0 {
+		t.Fatalf("rejected create wrote %d upstreams", count)
+	}
+	if _, err := env.store.Pool.Exec(env.ctx, `update core_instances set control_status=$2::jsonb where id=$1`, coreID, `{"features":["upstream_multi_binding"]}`); err != nil {
+		t.Fatal(err)
+	}
+	if w = request(env.router, env.cfg, env.cookie, "POST", "/api/upstreams", body); w.Code != 201 {
+		t.Fatalf("multi-binding create with a declaring core: %d %s", w.Code, w.Body.String())
+	}
+	var created struct {
+		ID string `json:"id"`
+	}
+	catalogJSON(t, w, &created)
+	if created.ID == "" {
+		t.Fatal("created upstream has no id")
+	}
+	env.upstream = append(env.upstream, created.ID)
+	if err := env.store.Pool.QueryRow(env.ctx, "select count(*) from upstream_models where upstream_id=$1 and archived_at is null", created.ID).Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	if count != 2 {
+		t.Fatalf("declared create wrote %d bindings", count)
+	}
+}
+
 func TestUpstreamMultiBindingImportRequiresServingCore(t *testing.T) {
 	env := newCatalogHTTPEnv(t)
 	suffix := uuid.NewString()[:8]
 	modelA := "p4-mb-import-a-" + suffix
 	modelB := "p4-mb-import-b-" + suffix
-	env.models = append(env.models, modelA, modelB)
+	modelC := "p4-mb-import-c-" + suffix
+	env.models = append(env.models, modelA, modelB, modelC)
 	env.cleanup(t)
 	for _, id := range []string{modelA, modelB} {
 		body := `{"model_id":"` + id + `","enabled":true,"billing":{"input_usd_per_mtok":1,"cached_input_usd_per_mtok":null,"output_usd_per_mtok":2}}`
@@ -367,6 +421,29 @@ func TestUpstreamMultiBindingImportRequiresServingCore(t *testing.T) {
 	if liveA != 1 || liveB != 0 {
 		t.Fatalf("rejected import live bindings = %d/%d", liveA, liveB)
 	}
+	createBody := `{"upstream_model_id":"shared","mode":"create_model","model_id":"` + modelC + `"}`
+	w = request(env.router, env.cfg, env.cookie, "POST", "/api/upstreams/"+upstreamID+"/models/import", createBody)
+	if w.Code != 409 {
+		t.Fatalf("create_model import without a declaring core: %d %s", w.Code, w.Body.String())
+	}
+	failure = catalogFailure(t, w)
+	if failure.Code != "core_feature_unavailable" || len(failure.Details) != 1 || failure.Details[0].Path != "upstream_model_id" {
+		t.Fatalf("create_model gate error = %+v", failure)
+	}
+	var modelCExists bool
+	if err := env.store.Pool.QueryRow(env.ctx, "select exists(select 1 from models where model_id=$1)", modelC).Scan(&modelCExists); err != nil {
+		t.Fatal(err)
+	}
+	if modelCExists {
+		t.Fatal("rejected create_model import created a model")
+	}
+	var liveC int
+	if err := env.store.Pool.QueryRow(env.ctx, "select count(*) from upstream_models where upstream_id=$1 and model_id=$2 and archived_at is null", upstreamID, modelC).Scan(&liveC); err != nil {
+		t.Fatal(err)
+	}
+	if liveC != 0 {
+		t.Fatalf("rejected create_model import wrote %d bindings", liveC)
+	}
 	if _, err := env.store.Pool.Exec(env.ctx, `update core_instances set control_status=$2::jsonb where id=$1`, coreID, `{"features":["upstream_multi_binding"]}`); err != nil {
 		t.Fatal(err)
 	}
@@ -378,6 +455,22 @@ func TestUpstreamMultiBindingImportRequiresServingCore(t *testing.T) {
 	}
 	if liveB != 1 {
 		t.Fatalf("declared import live bindings = %d", liveB)
+	}
+	if w = request(env.router, env.cfg, env.cookie, "POST", "/api/upstreams/"+upstreamID+"/models/import", createBody); w.Code != 200 {
+		t.Fatalf("create_model import with a declaring core: %d %s", w.Code, w.Body.String())
+	}
+	var createdDisabled bool
+	if err := env.store.Pool.QueryRow(env.ctx, "select not enabled from models where model_id=$1", modelC).Scan(&createdDisabled); err != nil {
+		t.Fatal(err)
+	}
+	if !createdDisabled {
+		t.Fatal("create_model import must create the model disabled")
+	}
+	if err := env.store.Pool.QueryRow(env.ctx, "select count(*) from upstream_models where upstream_id=$1 and model_id=$2 and archived_at is null", upstreamID, modelC).Scan(&liveC); err != nil {
+		t.Fatal(err)
+	}
+	if liveC != 1 {
+		t.Fatalf("declared create_model import live bindings = %d", liveC)
 	}
 }
 
@@ -403,11 +496,12 @@ func TestUpstreamMultiBindingImportPreservedTombstoneName(t *testing.T) {
 	}
 	env.addServingCore(t, `{"features":[]}`)
 	// Bypass the management gate to seed a live name holder and an archived
-	// tombstone that kept the same provider-facing name. Reviving the tombstone
-	// is a new live row and must hit the same gate.
+	// tombstone that kept the same preserved provider-facing name. The live
+	// holder has no catalog claim, so the old catalog-conflict path cannot
+	// produce the 409; only the new repeated-name gate can.
 	if _, err := env.store.Pool.Exec(env.ctx, `
 insert into upstream_models(upstream_id,upstream_model_id,model_id,enabled,catalog_model_id,archived_at,archived_by)
-values($1,'shared',$2,true,'shared',null,null),($1,'shared',$3,false,'shared',now(),'tester')`,
+values($1,'legacy-name',$2,true,null,null,null),($1,'legacy-name',$3,false,'shared',now(),'tester')`,
 		upstreamID, modelB, modelA); err != nil {
 		t.Fatal(err)
 	}
@@ -415,6 +509,10 @@ values($1,'shared',$2,true,'shared',null,null),($1,'shared',$3,false,'shared',no
 		`{"upstream_model_id":"shared","mode":"bind_existing","model_id":"`+modelA+`"}`)
 	if w.Code != 409 {
 		t.Fatalf("tombstone revival without a declaring core: %d %s", w.Code, w.Body.String())
+	}
+	failure := catalogFailure(t, w)
+	if failure.Code != "core_feature_unavailable" || len(failure.Details) != 1 || failure.Details[0].Path != "upstream_model_id" {
+		t.Fatalf("tombstone revival gate error = %+v", failure)
 	}
 	var archived bool
 	if err := env.store.Pool.QueryRow(env.ctx, "select archived_at is not null from upstream_models where upstream_id=$1 and model_id=$2", upstreamID, modelA).Scan(&archived); err != nil {

@@ -1704,6 +1704,85 @@ async fn cooldown_is_shared_by_system_models_that_use_one_upstream_model() {
 }
 
 #[tokio::test]
+async fn success_clears_a_cooldown_shared_by_system_models() {
+    use tokio::sync::Notify;
+
+    let count = Arc::new(AtomicUsize::new(0));
+    let entered = Arc::new(Notify::new());
+    let release = Arc::new(Notify::new());
+    let target = {
+        let count = count.clone();
+        let entered = entered.clone();
+        let release = release.clone();
+        upstream(Router::new().route(
+            "/v1/chat/completions",
+            post(move || {
+                let count = count.clone();
+                let entered = entered.clone();
+                let release = release.clone();
+                async move {
+                    if count.fetch_add(1, Ordering::SeqCst) == 0 {
+                        entered.notify_one();
+                        release.notified().await;
+                    }
+                    (
+                        StatusCode::OK,
+                        [(axum::http::header::CONTENT_TYPE, "application/json")],
+                        r#"{"id":"ok","usage":{"total_tokens":1}}"#,
+                    )
+                        .into_response()
+                }
+            }),
+        ))
+        .await
+    };
+    let state = configured_with(target, |config| {
+        config["upstreams"].as_array_mut().unwrap().truncate(1);
+        config["upstream_models"]
+            .as_array_mut()
+            .unwrap()
+            .truncate(1);
+        let mut tier = config["upstream_models"][0].clone();
+        tier["model_id"] = "gpt-5-tier".into();
+        config["upstream_models"].as_array_mut().unwrap().push(tier);
+        let mut tier_model = config["models"][0].clone();
+        tier_model["model_id"] = "gpt-5-tier".into();
+        config["models"].as_array_mut().unwrap().push(tier_model);
+    });
+    let router = core_router(ServerState::new(state.clone(), "control".into()));
+    let entered_wait = entered.notified();
+    let first_router = router.clone();
+    let first = tokio::spawn(async move {
+        first_router
+            .oneshot(downstream(json!({"model": "gpt-5-tier"})))
+            .await
+    });
+    tokio::time::timeout(std::time::Duration::from_secs(2), entered_wait)
+        .await
+        .expect("the first attempt must reach the upstream");
+    let upstream_id = "0193f0c2-7b1a-7c3e-9f00-000000000004";
+    state.ratelimit.mark_429(
+        upstream_id,
+        "gpt-5",
+        Some(std::time::Duration::from_secs(10)),
+    );
+    assert!(state.ratelimit.cooling(upstream_id, "gpt-5"));
+    release.notify_one();
+    let first_response = first.await.unwrap().unwrap();
+    assert_eq!(first_response.status(), StatusCode::OK);
+    assert!(
+        !state.ratelimit.cooling(upstream_id, "gpt-5"),
+        "a success through the sibling system model must clear the shared key"
+    );
+    let second_response = router
+        .oneshot(downstream(json!({"model": "gpt-5"})))
+        .await
+        .unwrap();
+    assert_eq!(second_response.status(), StatusCode::OK);
+    assert_eq!(count.load(Ordering::SeqCst), 2);
+}
+
+#[tokio::test]
 async fn all_cooling_candidates_return_429_with_retry_after() {
     let (first, first_count) = retrying_target(
         vec![StatusCode::TOO_MANY_REQUESTS; 2],
@@ -1826,6 +1905,10 @@ async fn manual_affinity_reports_its_own_cooldown() {
             .as_array_mut()
             .unwrap()
             .truncate(3);
+        // The manual target's provider-facing name differs from the resolved
+        // system model so the test can distinguish the upstream-model key from
+        // the old resolved-model key.
+        config["upstream_models"][0]["upstream_model_id"] = "gpt-5-2026-xx".into();
         config["config_schema_version"] = 3.into();
         config["features"]["conversation_affinity"] = true.into();
         config["affinity_preferences"] = json!({
@@ -1835,7 +1918,7 @@ async fn manual_affinity_reports_its_own_cooldown() {
     });
     state.ratelimit.mark_429(
         "0193f0c2-7b1a-7c3e-9f00-000000000004",
-        "gpt-5",
+        "gpt-5-2026-xx",
         Some(std::time::Duration::from_secs(10)),
     );
     state.ratelimit.mark_429(

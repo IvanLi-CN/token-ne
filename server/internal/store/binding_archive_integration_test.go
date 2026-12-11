@@ -505,12 +505,9 @@ func TestCatalogImportPreservesArchivedBindingNameIntegration(t *testing.T) {
 		t.Fatalf("revived binding = %q enabled=%v archived=%v catalog=%v", name, enabled, archived, catalog)
 	}
 
-	// Archive A again, then let B hold the incoming catalog name. Reviving A
-	// must accept the repeated name instead of reporting a uniqueness conflict.
+	// Archive A again while B keeps the same preserved name. Reviving A must
+	// accept the genuinely repeated live name instead of reporting a conflict.
 	if err := save([]Capability{{UpstreamModelID: "a-name", ModelID: modelB, Enabled: true}}); err != nil {
-		t.Fatal(err)
-	}
-	if err := save([]Capability{{UpstreamModelID: "item-a", ModelID: modelB, Enabled: true}}); err != nil {
 		t.Fatal(err)
 	}
 	if name, _, archived, _, _, _ = bindingRow(t, ctx, s, upstreamID, modelA); archived == nil || name != "a-name" {
@@ -524,5 +521,8 @@ func TestCatalogImportPreservesArchivedBindingNameIntegration(t *testing.T) {
 	name, _, archived, _, _, _ = bindingRow(t, ctx, s, upstreamID, modelA)
 	if archived != nil || name != "a-name" {
 		t.Fatalf("revived binding changed its name: %q archived=%v", name, archived)
+	}
+	if name, _, archived, _, _, _ = bindingRow(t, ctx, s, upstreamID, modelB); archived != nil || name != "a-name" {
+		t.Fatalf("live holder changed: %q archived=%v", name, archived)
 	}
 }

@@ -51,7 +51,7 @@
 
 ## Remaining Gaps
 
-- 多绑定布局的视觉证据已落盘到 `docs/specs/model-upstream-management/assets/upstream-multi-binding.png`；`tests/e2e/visual-evidence.sh` 仍可作为脚本化补充。
+- 多绑定布局的视觉证据已落盘到 `docs/specs/model-upstream-management/assets/upstream-multi-binding.png`：图中 `atlas-1` 组含两条系统模型行，tooltip 为「添加系统模型到 <上游模型 ID>」；`tests/e2e/visual-evidence.sh` 仍可作为脚本化补充。
 - 没有活体加权切流断言：本机无 Docker/Caddy，`tests/e2e/closure.sh` 用 SQL 预置 core 实例记录（控制面目前只有 Docker 部署路径），因此“旧 core 权重保持 0、兼容 core 应用同一 revision 后接流量”由单元测试与快照准入测试覆盖，未由真实 Caddy 权重观测证明。
 - 真库测试与 closure 在 `postgres:19.0-alpine`（与 `ops/compose.yaml` 同一镜像）上执行；CI 的 server 与 closure job 使用该镜像。升级保真已按版本验证：用 `origin/main` 的旧版 store 写入起始数据、应用本分支迁移，逐 `(上游, 系统模型)` 比对发往上游的模型名与是否接流量，结果一致；schema 1 与 schema 2 快照分别由旧版与当前 core 的 `Config::parse` 接受。
 - 仓库内已提交本次多绑定布局的 demo 截图；其余视觉证据仍由 `tests/e2e/visual-evidence.sh` 生成到外部目录，Web 组件测试是可重复证据。

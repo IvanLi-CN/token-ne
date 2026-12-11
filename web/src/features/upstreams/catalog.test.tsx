@@ -175,6 +175,24 @@ describe("upstream model catalog", () => {
     expect(within(dialog).getByText("provider-example")).toBeTruthy();
   });
 
+  it("renders every system model bound to one catalog item", async () => {
+    mock(
+      base({
+        catalog: {
+          ...catalog,
+          data: [
+            { ...catalog.data[0], bound_model_ids: ["example", "secondary"] },
+            catalog.data[1],
+          ],
+        },
+      }),
+    );
+    const dialog = await openCatalog();
+    const row = await within(dialog).findByRole("row", { name: /provider-example/ });
+    expect(within(row).getByText("example")).toBeTruthy();
+    expect(within(row).getByText("secondary")).toBeTruthy();
+  });
+
   it("initializes an absent policy as allow with empty lists and explains deny precedence", async () => {
     mock(base());
     const dialog = await openCatalog();

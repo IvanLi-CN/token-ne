@@ -320,9 +320,10 @@ describe("upstreams management", () => {
     mountUpstreams("/upstreams/new", {
       initialCapabilities: [
         { upstream_model_id: "atlas-1", model_id: "demo-scene-atlas", enabled: true },
+        { upstream_model_id: "atlas-1", model_id: "demo-scene-atlas-mini", enabled: true },
       ],
-      // Two fetched names with one local binding separates the real formula
-      // (bound-but-absent = 1) from the forbidden total-minus-bound (2).
+      // Two fetched names and two local rows sharing one upstream model
+      // separate the unique missing formula (1) from the row count (2).
       initialFetchState: {
         status: "success",
         models: ["fresh-model", "example"],
@@ -333,6 +334,7 @@ describe("upstreams management", () => {
     expect(await within(region).findByLabelText("已绑定 0，上游缺少 1，上游总数 2")).toBeTruthy();
     const bindingList = within(region).getByRole("list", { name: "已绑定的上游模型" });
     expect(within(bindingList).getByText("上游缺少")).toBeTruthy();
+    expect(bindingRows(region)).toHaveLength(2);
   });
 
   it("uses a large placeholder for an empty bound list", async () => {
@@ -755,10 +757,20 @@ describe("upstreams management", () => {
         { upstream_model_id: "shared", model_id: "beta", enabled: true },
         { upstream_model_id: "other", model_id: "gamma", enabled: true },
       ],
+      initialFetchState: {
+        status: "success",
+        models: ["shared", "other", "fresh"],
+        at: Date.now(),
+      },
     });
     const region = await screen.findByRole("region", { name: "上游模型绑定" });
     expect(bindingGroups(region)).toHaveLength(2);
     expect(bindingRows(region)).toHaveLength(3);
+    expect(within(region).queryByText("绑定冲突")).toBeNull();
+    const picker = await openUpstreamPicker(region);
+    expect(screen.queryByRole("option", { name: /shared/ })).toBeNull();
+    expect(await screen.findByRole("option", { name: /fresh/ })).toBeTruthy();
+    fireEvent.keyDown(picker.search, { key: "Escape" });
     fireEvent.click(within(region).getByRole("button", { name: "添加系统模型到 shared" }));
     expect(bindingGroups(region)).toHaveLength(2);
     const rows = bindingRows(region);
@@ -785,6 +797,25 @@ describe("upstreams management", () => {
     expect(
       fetch.mock.calls.some(([, init]) => init?.method === "PUT" || init?.method === "POST"),
     ).toBe(false);
+  });
+  it("removes the last row of a grouped upstream model", async () => {
+    modelFetch();
+    mountUpstreams("/upstreams/new", {
+      initialCapabilities: [
+        { upstream_model_id: "shared", model_id: "alpha", enabled: true },
+        { upstream_model_id: "shared", model_id: "beta", enabled: true },
+        { upstream_model_id: "other", model_id: "gamma", enabled: true },
+      ],
+    });
+    const region = await screen.findByRole("region", { name: "上游模型绑定" });
+    expect(bindingGroups(region)).toHaveLength(2);
+    fireEvent.click(within(region).getByRole("button", { name: "移除 shared / beta" }));
+    expect(bindingGroups(region)).toHaveLength(2);
+    expect(bindingRows(region)).toHaveLength(2);
+    fireEvent.click(within(region).getByRole("button", { name: "移除 shared / alpha" }));
+    expect(bindingGroups(region)).toHaveLength(1);
+    expect(bindingRows(region)).toHaveLength(1);
+    expect(within(region).getByText("other")).toBeTruthy();
   });
   it("renders a server binding error on the row its path names", async () => {
     const second = { ...model, model_id: "beta-model" };

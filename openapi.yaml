@@ -2061,7 +2061,8 @@ paths:
       - $ref: "#/components/parameters/UpstreamId"
     post:
       tags: [upstreams]
-      summary: 从目录导入或绑定模型
+      summary: 导入或绑定目录项
+      description: 导入或绑定目录项。若结果会创建重复的 `(upstream_id, upstream_model_id)`，而任一服务中 core 未声明 `upstream_multi_binding`，返回 409 `core_feature_unavailable`。
       operationId: importUpstreamModel
       security:
         - cookieAuth: []
@@ -6700,7 +6701,7 @@ components:
           description: 二次确认对已锁定全局价格的手工修改或解锁
     UpstreamCapability:
       type: object
-      description: 上游模型绑定；上游按 `upstream_model_id` 原样收到请求，`model_id` 是绑定的系统模型。同一上游内 `model_id` 唯一，`upstream_model_id` 可被多条绑定复用。
+      description: 上游模型绑定；上游按 `upstream_model_id` 原样收到请求，`model_id` 是绑定的系统模型。同一上游内 `model_id` 唯一，`upstream_model_id` 可被多条绑定复用；若写入会创建重复上游模型，而任一服务中 core 未声明 `upstream_multi_binding`，管理 API 返回 409 `core_feature_unavailable`。
       required: [upstream_model_id, model_id, enabled]
       properties:
         upstream_model_id:
