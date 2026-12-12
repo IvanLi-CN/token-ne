@@ -39,7 +39,5 @@ create unique index usage_rollup_hourly_key on usage_rollup_hourly
   (bucket_start, source, requested_model, resolved_model, upstream_id, downstream_key_id, reasoning_effort)
   nulls not distinct;
 
-create index usage_rollup_hourly_bucket on usage_rollup_hourly (bucket_start);
-
 -- +goose Down
 drop table if exists usage_rollup_hourly;
