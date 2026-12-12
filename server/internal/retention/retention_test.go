@@ -350,7 +350,7 @@ func TestRollupResumesFromDurableCursor(t *testing.T) {
 	}
 	service := &Service{Store: fake, RetentionDays: 30}
 
-	rows, err := service.rollupBeforePrune(context.Background(), now, nil)
+	rows, err := service.RollupBeforePrune(context.Background(), now, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -377,7 +377,7 @@ func TestRollupRenewsLeaseForEveryBackfillChunk(t *testing.T) {
 	service := &Service{Store: fake, RetentionDays: 30}
 
 	var renews int
-	rows, err := service.rollupBeforePrune(context.Background(), now, func() error {
+	rows, err := service.RollupBeforePrune(context.Background(), now, func() error {
 		renews++
 		return nil
 	})
@@ -411,7 +411,7 @@ func TestRollupStopsWhenLeaseRenewalFails(t *testing.T) {
 	fake := &fakeStore{rollupRows: 1}
 	service := &Service{Store: fake, RetentionDays: 30}
 
-	_, err := service.rollupBeforePrune(context.Background(), now, func() error {
+	_, err := service.RollupBeforePrune(context.Background(), now, func() error {
 		return errors.New("lease lost")
 	})
 	if err == nil || !strings.Contains(err.Error(), "renew lease") {
@@ -437,7 +437,7 @@ func TestRollupFailureKeepsCursorOnFailedHour(t *testing.T) {
 	failed := first.Add(24 * time.Hour)
 	fake.rollupFailFrom = &failed
 
-	if _, err := service.rollupBeforePrune(context.Background(), now, nil); err == nil {
+	if _, err := service.RollupBeforePrune(context.Background(), now, nil); err == nil {
 		t.Fatal("expected the second chunk to fail")
 	}
 	if len(fake.resumeCalls) != 2 || !fake.resumeCalls[1].Equal(failed) {
@@ -445,5 +445,26 @@ func TestRollupFailureKeepsCursorOnFailedHour(t *testing.T) {
 	}
 	if len(fake.clearCovered) != 0 {
 		t.Fatalf("covered cursor advanced after a failed chunk: %v", fake.clearCovered)
+	}
+}
+
+// A cursor left behind the retention cutoff must still be honoured: clamping it
+// forward would leave those hours unaggregated and the same run would prune
+// their raw events, which no rollup could ever recover.
+func TestRollupKeepsCursorBehindCutoff(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Hour)
+	cutoff := now.AddDate(0, 0, -30)
+	resume := cutoff.Add(-72 * time.Hour)
+	fake := &fakeStore{
+		rollupProgress: store.RollupProgress{ResumeFrom: &resume},
+		rollupRows:     1,
+	}
+	service := &Service{Store: fake, RetentionDays: 30}
+
+	if _, err := service.RollupBeforePrune(context.Background(), now, nil); err != nil {
+		t.Fatal(err)
+	}
+	if len(fake.rollupFrom) == 0 || !fake.rollupFrom[0].Equal(resume) {
+		t.Fatalf("first rollup start = %v, want the durable cursor %s", fake.rollupFrom, resume)
 	}
 }

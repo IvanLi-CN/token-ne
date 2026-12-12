@@ -60,13 +60,12 @@ func rollupCommand(args []string) error {
 		return errors.New("--from must be earlier than --to")
 	}
 	// The hour containing the prune cutoff is partly deleted already, so
-	// re-aggregating it would shrink a complete bucket. An explicit --from is
-	// honoured only from the first whole retained hour.
-	if *fromRaw == "" {
-		firstWhole := to.AddDate(0, 0, -days).Add(time.Hour)
-		if from.Before(firstWhole) {
-			from = firstWhole
-		}
+	// re-aggregating it would shrink a complete bucket. Every window, explicit
+	// or default, starts at the first whole retained hour: below it there are no
+	// raw rows left, and deleting the buckets would replace them with nothing.
+	firstWhole := to.AddDate(0, 0, -days).Add(time.Hour)
+	if from.Before(firstWhole) {
+		from = firstWhole
 	}
 	if !from.Before(to) {
 		return errors.New("the retained window holds no complete hour to roll up")

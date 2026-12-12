@@ -401,14 +401,14 @@ func (s *Store) rollupCutoff(now time.Time) time.Time {
 // rollup cutoff come from the rollup; imported rows stay raw because they are
 // permanent. Recent gateway rows stay raw to avoid double counting.
 //
-// The rollup branch lowers its lower bound to the hour containing r.From: a
-// bucket starts on the hour, so a mid-hour From would otherwise drop the first
-// hour of a long range entirely. The caller's window is minute-accurate for the
-// raw branch and the oldest bucket may reach slightly before From, which is the
-// same hour granularity every rollup surface already reports at.
+// The rollup branch lowers ONLY its own lower bound to the hour containing
+// r.From, because a bucket starts on the hour and a mid-hour From would
+// otherwise drop the first hour of a long range. The raw branch keeps the
+// minute-accurate From: sharing an hour-floored bound would pull in up to 59
+// minutes before the requested window.
 func (s *Store) usageFactsSQL(r UsageRange) (string, []any) {
 	cutoff := s.rollupCutoff(r.now())
-	args := []any{r.From.Truncate(time.Hour), r.To, cutoff, r.Source}
+	args := []any{r.From, r.To, cutoff, r.Source}
 	return `(
 select occurred_at, source, requested_model, resolved_model, upstream_id, downstream_key_id, reasoning_effort,
  request_count, success_count, failure_count, attempt_count as attempts, total_tokens, cost_usd,
@@ -435,7 +435,7 @@ select bucket_start, source, requested_model, resolved_model, upstream_id, downs
  image_input_tokens, cached_image_input_tokens, image_output_tokens,
  null::int, null::int
 from usage_rollup_hourly
-where bucket_start >= $1 and bucket_start < $2 and bucket_start < $3
+where bucket_start >= date_trunc('hour', $1::timestamptz) and bucket_start < $2 and bucket_start < $3
  and source = 'gateway'
  and ($4::text is null or $4 = 'gateway')
 ) facts`, args
@@ -489,7 +489,7 @@ func histogramPercentile(hist []int64, p float64) *int {
 // totals union.
 func (s *Store) rollupLatency(ctx context.Context, r UsageRange) ([]int64, []int64, int64, error) {
 	cutoff := s.rollupCutoff(r.now())
-	args := []any{r.From.Truncate(time.Hour), r.To, cutoff, r.Source}
+	args := []any{r.From, r.To, cutoff, r.Source}
 	histogram := func(valueColumn, histColumn string) ([]int64, error) {
 		query := `
 select bucket, sum(n)::bigint from (
@@ -504,7 +504,7 @@ select bucket, sum(n)::bigint from (
  select (u.ordinality - 1)::int as bucket, u.n
  from usage_rollup_latency_hourly l
  cross join lateral unnest(l.` + histColumn + `) with ordinality as u(n, ordinality)
- where l.bucket_start >= $1 and l.bucket_start < $2 and l.bucket_start < $3
+ where l.bucket_start >= date_trunc('hour', $1::timestamptz) and l.bucket_start < $2 and l.bucket_start < $3
   and l.source = 'gateway' and ($4::text is null or $4 = 'gateway')
 ) h group by bucket`
 		rows, err := s.Pool.Query(ctx, query, args...)
@@ -892,7 +892,7 @@ func (s *Store) UsageRollupBreakdown(ctx context.Context, r UsageRange, group st
 		limit = 100
 	}
 	where := "bucket_start >= $1 and bucket_start < $2"
-	args := []any{r.From, r.To}
+	args := []any{r.From.Truncate(time.Hour), r.To}
 	if r.Source != nil {
 		where += " and source = $3"
 		args = append(args, *r.Source)
@@ -1144,6 +1144,17 @@ func (s *Store) PruneUsageRollups(ctx context.Context, now time.Time, limit int)
 		days = 36500
 	}
 	cutoff := now.Add(-time.Duration(days) * 24 * time.Hour)
+	if limit < 1 || limit > 10000 {
+		return 0, errors.New("prune limit must be between 1 and 10000")
+	}
+	// Both tables are pruned in one transaction: a totals bucket without its
+	// histogram (or the reverse) would keep reporting percentiles for hours
+	// whose counts are already gone.
+	tx, err := s.Pool.Begin(ctx)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
 	var total int64
 	for _, sql := range []string{
 		`delete from usage_rollup_hourly where ctid in (
@@ -1153,11 +1164,14 @@ func (s *Store) PruneUsageRollups(ctx context.Context, now time.Time, limit int)
 		 select ctid from usage_rollup_latency_hourly where bucket_start < $1
 		 order by bucket_start limit $2 for update skip locked)`,
 	} {
-		n, err := s.prune(ctx, cutoff, limit, sql)
+		tag, err := tx.Exec(ctx, sql, cutoff, limit)
 		if err != nil {
 			return total, err
 		}
-		total += n
+		total += tag.RowsAffected()
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return total, err
 	}
 	return total, nil
 }

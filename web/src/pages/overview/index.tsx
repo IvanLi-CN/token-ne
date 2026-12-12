@@ -100,20 +100,21 @@ function HistoricalOverview() {
       setParams((current) => applyTimeRange(current, defaultRange), { replace: true });
   }, [rangeParam, setParams]);
   const [metric, setMetric] = useState<Metric>("requests");
-  const summary = useQuery({
-    queryKey: [...queryKeys.overview(range), "summary"],
-    queryFn: ({ signal }) => usageApi.overview(rangeWindow(range), signal, null, true),
-    ...polling,
-  });
   const window = rangeWindow(range);
   const hours = (Date.parse(window.to) - Date.parse(window.from)) / 3_600_000;
   const interval = hours > 72 ? "1d" : hours > 6 ? "1h" : "5m";
+  // Five-minute buckets have no rollup representation. The summary follows the
+  // series so both read the same source; otherwise the KPIs come from rollups
+  // while the trend comes from raw events and the page contradicts itself.
+  const useRollup = interval !== "5m";
+  const summary = useQuery({
+    queryKey: [...queryKeys.overview(range), "summary", useRollup],
+    queryFn: ({ signal }) => usageApi.overview(window, signal, null, useRollup),
+    ...polling,
+  });
   const series = useQuery({
-    queryKey: [...queryKeys.overview(range), "series"],
-    // Five-minute buckets have no rollup representation, so an old short
-    // window keeps reading raw events; the server rejects the combination
-    // outright rather than under-counting.
-    queryFn: ({ signal }) => usageApi.series(window, interval, signal, null, interval !== "5m"),
+    queryKey: [...queryKeys.overview(range), "series", useRollup],
+    queryFn: ({ signal }) => usageApi.series(window, interval, signal, null, useRollup),
     ...polling,
   });
   const recent = useQuery({
