@@ -91,13 +91,25 @@ export function mountDemo(rootElement: HTMLElement): DemoRuntime {
   // `/requests?request=<id>` reach the router, not just the address bar.
   const fallback = scenes[bootState.scene].path;
   const fallbackHashAt = fallback.indexOf("#");
+  const fallbackQueryAt = fallback.indexOf("?");
+  // A scene path may carry its own query (记录历史, 上游列表): keep it separate
+  // from the viewer's search instead of splicing it into `pathname`.
+  const fallbackPathname =
+    fallbackHashAt === -1
+      ? fallback.split("?")[0]
+      : fallback.slice(
+          0,
+          Math.min(fallbackQueryAt === -1 ? Infinity : fallbackQueryAt, fallbackHashAt),
+        );
+  const fallbackSearch =
+    fallbackQueryAt !== -1 && (fallbackHashAt === -1 || fallbackQueryAt < fallbackHashAt)
+      ? fallback.slice(fallbackQueryAt)
+      : "";
   const landing = {
-    pathname: matchesScene
-      ? demoRoutePath(bootPath)
-      : fallbackHashAt === -1
-        ? fallback
-        : fallback.slice(0, fallbackHashAt),
-    search: bootSearch,
+    pathname: matchesScene ? demoRoutePath(bootPath) : fallbackPathname,
+    search: matchesScene
+      ? bootSearch
+      : `${fallbackSearch}${bootSearch ? `&${bootSearch.replace(/^\?/, "")}` : ""}` || "",
     hash: matchesScene ? bootHash : fallbackHashAt === -1 ? "" : fallback.slice(fallbackHashAt),
   };
   if (bootState.scene !== "session-expired")
@@ -140,9 +152,13 @@ export function mountDemo(rootElement: HTMLElement): DemoRuntime {
       // upstream); only fall back to the scene's default path from elsewhere.
       const currentPath = router.state.location.pathname;
       const currentHash = router.state.location.hash;
+      const currentSearch = router.state.location.search;
+      // Keep page-level query state (记录历史, 上游列表) on the current route;
+      // the scene default may itself carry a query, so it is one string.
+      const scenePath = scenes[scene].path;
       const path = scenePathMatches(scene, currentPath, currentHash)
-        ? `${demoRoutePath(currentPath)}${currentHash}`
-        : scenes[scene].path;
+        ? `${demoRoutePath(currentPath)}${currentSearch}${currentHash}`
+        : scenePath;
       // Replace even when the path is unchanged: a preset switch on the same
       // scene must still reseed page-local state.
       // The baseline advances in the router subscription, after the location

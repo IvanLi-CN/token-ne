@@ -15,7 +15,13 @@ import { useHubHandoff } from "./hub-handoff";
 import { upstreamColumns } from "./upstream-columns";
 import { UpstreamEditor } from "./upstream-editor";
 
-export default function UpstreamsPage() {
+export default function UpstreamsList({
+  embedded = false,
+  onPresentationChange,
+}: {
+  embedded?: boolean;
+  onPresentationChange?: (presentation: string) => void;
+} = {}) {
   const client = useQueryClient();
   const location = useLocation();
   const navigate = useNavigate();
@@ -92,7 +98,7 @@ export default function UpstreamsPage() {
     : undefined;
   return (
     <>
-      <PageTitle title="Upstreams" />
+      {!embedded && <PageTitle title="上游" />}
       {createMatch && handoff.handoffId && !handoff.prefill ? (
         <section className="surface-card" style={{ marginBottom: 16 }}>
           <div className="panel-heading">
@@ -119,6 +125,11 @@ export default function UpstreamsPage() {
             <p className="muted">候选按上游稳定升序尝试；测试不会自动改变启用状态。</p>
           </div>
           <div className="panel-controls">
+            {onPresentationChange ? (
+              <Button variant="secondary" onClick={() => onPresentationChange("live")}>
+                实时运行态
+              </Button>
+            ) : null}
             <Link className="button button-secondary rounded-xl" to="/upstreams/trash">
               回收站
             </Link>

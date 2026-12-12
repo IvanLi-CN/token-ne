@@ -20,7 +20,7 @@ import { queryKeys } from "../../lib/query-client";
 const polling = { refetchInterval: 60_000, refetchIntervalInBackground: false };
 const defaultRange: TimeRange = { preset: "全部历史" };
 
-export default function StatsPage() {
+export default function StatsPage({ embedded = false }: { embedded?: boolean }) {
   const [range, setRange] = useState<TimeRange>(defaultRange);
   const [source, setSource] = useState("");
   const window = rangeWindow(range);
@@ -64,7 +64,7 @@ export default function StatsPage() {
 
   return (
     <>
-      <PageTitle title="统计" />
+      {!embedded && <PageTitle title="统计" />}
       <section className="surface-card" aria-labelledby="stats-summary">
         <div className="panel-heading">
           <div>

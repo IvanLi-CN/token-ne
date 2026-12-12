@@ -37,6 +37,10 @@ export type StreamRow =
     };
 
 export interface MergeStreamOptions {
+  /**
+   * Hides every in-flight row and its counters. The records page derives this
+   * from a status filter; the old independent switch is gone.
+   */
   terminalOnly: boolean;
   inflightLimit?: number;
   /** Hub-reported active records omitted from the snapshot. */

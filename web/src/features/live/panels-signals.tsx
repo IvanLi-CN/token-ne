@@ -5,6 +5,7 @@ import { Link } from "react-router";
 import type { Column } from "../../components/data-table";
 import { DataTable } from "../../components/data-table";
 import { Alert, Button, EmptyState, StatusBadge } from "../../components/primitives";
+import { SegmentedSwitch } from "../../components/segmented";
 import { Tooltip } from "../../components/tooltip";
 import { useFeature } from "../features/feature-switch";
 import { displayNumber, displayTime } from "../overview/usage";
@@ -45,8 +46,7 @@ export function ErrorsSection({
       description="范围由 outcome、error_class 与是否在提交前失败推导；客户端断开不计为服务错误。"
       controls={
         <div className="flex flex-wrap items-center gap-2">
-          <fieldset className="segmented-control range-control">
-            <legend className="visually-hidden">错误范围</legend>
+          <SegmentedSwitch label="错误范围" className="segmented-switch">
             {(Object.keys(errorScopeLabels) as ErrorScope[]).map((value) => (
               <button
                 key={value}
@@ -57,7 +57,7 @@ export function ErrorsSection({
                 {errorScopeLabels[value]}
               </button>
             ))}
-          </fieldset>
+          </SegmentedSwitch>
           <CachedSnapshotNote view={topic} state={state} />
         </div>
       }
@@ -418,8 +418,7 @@ export function RoutingSection({
         description="有记录快照时使用决策时候选顺序；重算时按上游 ID 与上游模型 ID 稳定升序；这里不包含账号池、权重或健康评分。"
         controls={
           <div className="flex flex-wrap items-center gap-2">
-            <fieldset className="segmented-control range-control">
-              <legend className="visually-hidden">路由窗口</legend>
+            <SegmentedSwitch label="路由窗口" className="segmented-switch">
               {(["15m", "1h", "6h", "24h"] as const).map((value) => (
                 <button
                   key={value}
@@ -430,7 +429,7 @@ export function RoutingSection({
                   {value}
                 </button>
               ))}
-            </fieldset>
+            </SegmentedSwitch>
             <CachedSnapshotNote view={topic} state={state} />
           </div>
         }

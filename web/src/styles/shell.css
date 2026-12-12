@@ -30,7 +30,7 @@
   width: 100%;
   max-width: 1660px;
   margin: auto;
-  padding: 10px 24px;
+  padding: 10px 32px;
   display: flex;
   gap: 20px;
   align-items: center;
@@ -41,7 +41,6 @@
   gap: 10px;
   color: var(--fg);
   text-decoration: none;
-  margin-right: auto;
   white-space: nowrap;
 }
 .brand-mark {
@@ -393,4 +392,34 @@ kbd {
    That is a programmatic focus, not a keyboard stop, so it takes no ring. */
 #page-title:focus-visible {
   outline: none;
+}
+/* A segmented switch is a control, never a layout band. `inline-flex` is
+   overridden to `flex` by the mobile `.panel-controls` and narrow-screen
+   `.range-control` rules, and by any parent that stretches its children, so the
+   geometry is locked here: hug the options, keep the natural option widths, and
+   wrap only when the options genuinely do not fit. Scoped by child combinator so
+   it outranks the mobile display rule. */
+.segmented-control.segmented-switch {
+  display: inline-flex;
+  flex: 0 0 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-start;
+  align-self: flex-start;
+  width: fit-content;
+  max-width: 100%;
+}
+.segmented-control.segmented-switch > button {
+  flex: 1 1 auto;
+  width: auto;
+  min-width: 40px;
+  max-width: 128px;
+}
+.segmented-control.segmented-switch > button:only-child {
+  max-width: none;
+}
+/* The theme control in the top bar keeps its compact icon sizing. */
+.segmented-control.segmented-switch.theme-control > button {
+  min-width: 36px;
+  max-width: 148px;
 }

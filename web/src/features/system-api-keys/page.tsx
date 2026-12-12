@@ -119,7 +119,13 @@ function StateBadge({ keyItem }: { keyItem: SystemAPIKey }) {
   return <StatusBadge tone="success">有效</StatusBadge>;
 }
 
-export default function SystemAPIKeysPage() {
+export default function SystemAPIKeysPage({
+  embedded = false,
+  anchorId,
+}: {
+  embedded?: boolean;
+  anchorId?: string;
+}) {
   const client = useQueryClient();
   const keys = useQuery({
     queryKey: queryKeys.systemAPIKeys,
@@ -133,8 +139,8 @@ export default function SystemAPIKeysPage() {
 
   return (
     <>
-      <PageTitle title="系统 API Key" />
-      <section className="surface-card">
+      {!embedded && <PageTitle title="系统 API Key" />}
+      <section id={anchorId} className={`surface-card${anchorId ? " anchor-card" : ""}`}>
         <div className="panel-heading">
           <div>
             <h2>管理 API 凭据</h2>

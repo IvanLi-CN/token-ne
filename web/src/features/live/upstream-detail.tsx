@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { type Column, DataTable } from "../../components/data-table";
 import { Alert, Button, PageHeader, StatusBadge } from "../../components/primitives";
+import { SegmentedSwitch } from "../../components/segmented";
 import { Tooltip } from "../../components/tooltip";
 import { queryKeys } from "../../lib/query-client";
 import { useFeature } from "../features/feature-switch";
@@ -59,7 +60,7 @@ function UnavailableUpstream({ message }: { message: string }) {
       <Alert title="上游不可用" tone="warning">
         <p>{message}</p>
         <p>
-          <Link to={upstreamWorkSetPath}>返回实时上游列表</Link>
+          <Link to={upstreamWorkSetPath}>返回上游运行态</Link>
         </p>
       </Alert>
     </>
@@ -609,8 +610,7 @@ function UpstreamDetailSections({
       }
       controls={
         <div className="flex flex-wrap items-center gap-2">
-          <fieldset className="segmented-control range-control">
-            <legend className="visually-hidden">每页条数</legend>
+          <SegmentedSwitch label="每页条数" className="segmented-switch">
             {([20, 50, 100] as const).map((value) => (
               <button
                 key={value}
@@ -621,7 +621,7 @@ function UpstreamDetailSections({
                 {value}
               </button>
             ))}
-          </fieldset>
+          </SegmentedSwitch>
           <StatusBadge tone="neutral">{rows} 行</StatusBadge>
           {detail.payload?.working_set_truncated ? (
             <StatusBadge tone="warning">工作集不完整</StatusBadge>

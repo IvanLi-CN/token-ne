@@ -32,7 +32,7 @@ describe("demo entry boot", () => {
     fireEvent.change(screen.getByLabelText("密码"), { target: { value: "pw" } });
     fireEvent.click(screen.getByRole("button", { name: "登录" }));
 
-    await screen.findByRole("heading", { name: "活动概览" }, { timeout: 5000 });
+    await screen.findByRole("heading", { name: "今日 KPI" }, { timeout: 5000 });
     const shell = new URLSearchParams(window.location.search);
     expect(window.location.pathname).toBe("/");
     // After login the URL names the final sub-page, not the login-flow scene.

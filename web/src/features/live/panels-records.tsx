@@ -13,6 +13,7 @@ import { ColumnSettings } from "../../components/column-settings";
 import { type Column, DataTable } from "../../components/data-table";
 import { Button, Input, StatusBadge } from "../../components/primitives";
 import { SearchSelect } from "../../components/search-select";
+import { SegmentedSwitch } from "../../components/segmented";
 import { Select } from "../../components/select";
 import { StepTrend } from "../../components/time-series-chart";
 import { queryKeys } from "../../lib/query-client";
@@ -227,9 +228,7 @@ function RecordsControls({
   onLimit,
   paused,
   onTogglePause,
-  terminalOnly,
   statusFiltered,
-  onTerminalOnly,
   inflightTotal,
   terminalCount,
   inflightHidden,
@@ -241,21 +240,18 @@ function RecordsControls({
   onLimit: (next: 20 | 50 | 100) => void;
   paused: boolean;
   onTogglePause: () => void;
-  terminalOnly: boolean;
+  /** A status filter only matches terminal rows, so it implies the terminal count. */
   statusFiltered: boolean;
-  onTerminalOnly: (next: boolean) => void;
   inflightTotal: number;
   terminalCount: number;
   inflightHidden: number;
   newCount: number;
 }) {
-  const effectiveTerminalOnly = terminalOnly || statusFiltered;
   return (
     <div className="flex flex-wrap items-center gap-2">
-      {/* 说明性文字在左，操作控件（条数、暂停、仅终态）在右端。 */}
+      {/* 说明性文字在左，操作控件（条数、暂停）在右端。 */}
       <CachedSnapshotNote view={topic} state={state} />
-      <fieldset className="segmented-control range-control">
-        <legend className="visually-hidden">终态条数</legend>
+      <SegmentedSwitch label="终态条数" className="segmented-switch">
         {([20, 50, 100] as const).map((value) => (
           <button
             key={value}
@@ -266,30 +262,19 @@ function RecordsControls({
             {value}
           </button>
         ))}
-      </fieldset>
+      </SegmentedSwitch>
       <Button variant="secondary" aria-pressed={paused} onClick={onTogglePause}>
         {paused ? <Play size={14} aria-hidden="true" /> : <Pause size={14} aria-hidden="true" />}
         {paused ? "继续" : "暂停"}
       </Button>
-      <Button
-        variant="secondary"
-        aria-pressed={effectiveTerminalOnly}
-        aria-disabled={statusFiltered || undefined}
-        title={statusFiltered ? "状态筛选仅匹配终态记录" : undefined}
-        onClick={() => {
-          if (!statusFiltered) onTerminalOnly(!terminalOnly);
-        }}
-      >
-        仅终态
-      </Button>
       <StatusBadge tone={paused ? "warning" : "neutral"}>
         {paused
           ? `已暂停 · 新增 ${newCount}`
-          : effectiveTerminalOnly
+          : statusFiltered
             ? `${terminalCount} 终态`
             : `${inflightTotal} 在途 · ${terminalCount} 终态`}
       </StatusBadge>
-      {!paused && !effectiveTerminalOnly && inflightHidden > 0 ? (
+      {!paused && !statusFiltered && inflightHidden > 0 ? (
         <span className="muted text-xs">另有 {inflightHidden} 条未显示</span>
       ) : null}
     </div>
@@ -480,15 +465,11 @@ export function RecordsSection({
   onLimit,
   filters,
   onFilters,
-  terminalOnly,
-  onTerminalOnly,
 }: {
   limit: number;
   onLimit: (next: 20 | 50 | 100) => void;
   filters: RecordsFilterState;
   onFilters: (next: RecordsFilterState) => void;
-  terminalOnly: boolean;
-  onTerminalOnly: (next: boolean) => void;
 }) {
   const state = useLive();
   const topic = useLiveTopic("live.records");
@@ -566,15 +547,16 @@ export function RecordsSection({
     for (const record of terminalRecords) identities.add(record.request_id || record.event_id);
     return identities;
   }, [activeRecords, terminalRecords]);
+  // A status filter only matches terminal outcomes, so it hides in-flight rows
+  // exactly the way the removed "terminal only" switch did (REQ-LIVE-031).
   const statusFiltered = filters.status !== "";
-  const effectiveTerminalOnly = terminalOnly || statusFiltered;
   const merged = useMemo(
     () =>
       mergeStreamRows(activeRecords, terminalRecords, filters, {
-        terminalOnly: effectiveTerminalOnly,
+        terminalOnly: statusFiltered,
         overflow,
       }),
-    [activeRecords, terminalRecords, filters, effectiveTerminalOnly, overflow],
+    [activeRecords, terminalRecords, filters, statusFiltered, overflow],
   );
   const streamRows = merged.rows;
   // Wait for both topics before the first adoption: the records and active
@@ -583,7 +565,7 @@ export function RecordsSection({
   const topicsLoading = topic.loading || activeTopic.loading;
   const hasAnyPayload = topic.payload !== undefined || activeTopic.payload !== undefined;
   const resetKey = [
-    effectiveTerminalOnly ? "terminal" : "all",
+    statusFiltered ? "terminal" : "all",
     limit,
     filters.model,
     filters.resolved_model,
@@ -604,12 +586,12 @@ export function RecordsSection({
     () =>
       paused && frozenRef.current
         ? updateFrozenStream(frozenRef.current, streamRows, {
-            dropInflight: effectiveTerminalOnly,
+            dropInflight: statusFiltered,
             liveActiveIds: activeIds,
             allIdentities,
           })
         : null,
-    [paused, streamRows, effectiveTerminalOnly, activeIds, allIdentities],
+    [paused, streamRows, statusFiltered, activeIds, allIdentities],
   );
   const visible = pausedView ? pausedView.rows : insertion.rows;
   const newCount = pausedView?.newCount ?? 0;
@@ -773,9 +755,7 @@ export function RecordsSection({
                 setPaused(true);
               }
             }}
-            terminalOnly={terminalOnly}
             statusFiltered={statusFiltered}
-            onTerminalOnly={onTerminalOnly}
             inflightTotal={merged.inflightTotal}
             terminalCount={merged.terminalCount}
             inflightHidden={merged.inflightHidden}
@@ -801,9 +781,7 @@ export function RecordsSection({
             columnPreference={columnPreference}
           />
           {statusFiltered ? (
-            <p className="muted text-xs">
-              状态筛选仅匹配终态记录；清空状态筛选后恢复“仅终态”选择。
-            </p>
+            <p className="muted text-xs">状态筛选只匹配终态记录，在途行暂时隐藏。</p>
           ) : null}
           <RecordsTrend trend={trend} metric={trendMetric} onMetric={setTrendMetric} />
           {paused && (

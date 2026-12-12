@@ -61,7 +61,7 @@ function toggleSelection(values: string[], value: string) {
   return values.includes(value) ? values.filter((item) => item !== value) : [...values, value];
 }
 
-export default function RequestsPage() {
+export default function RequestsPage({ embedded = false }: { embedded?: boolean }) {
   const client = useQueryClient();
   const [range, setRange] = useState(defaultRange);
   const [filters, setFilters] = useState<RequestFilters>(() => rangeWindow(defaultRange));
@@ -206,7 +206,7 @@ export default function RequestsPage() {
 
   return (
     <>
-      <PageTitle title="请求" />
+      {!embedded && <PageTitle title="请求" />}
       <section className="surface-card" aria-labelledby="request-summary">
         <div className="panel-heading">
           <div>

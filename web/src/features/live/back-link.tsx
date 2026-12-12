@@ -2,15 +2,11 @@ import { ChevronLeft } from "lucide-react";
 import { Link } from "react-router";
 import { Tooltip } from "../../components/tooltip";
 
-/**
- * The working-set 上游 grid lives inside the `conversations` live view; the view
- * itself is URL-addressed, and this key selects the grid the 上游 card came from
- * (REQ-LIVE-029).
- */
+/** The old working-set selector, kept for the legacy `/live` redirect mapping. */
 export const WORK_SET_PARAM = "work_set";
 export const WORK_SET_UPSTREAMS = "upstreams";
-/** `/live` on the 上游 grid of the working set. */
-export const upstreamWorkSetPath = `/live?view=conversations&${WORK_SET_PARAM}=${WORK_SET_UPSTREAMS}`;
+/** The upstream live presentation, which now owns the former working-set grid. */
+export const upstreamWorkSetPath = "/upstreams?presentation=live";
 
 /**
  * Back affordance for the live detail pages. It hangs in the gutter left of the
@@ -27,12 +23,12 @@ export function BackLink({ to, label }: { to: string; label: string }) {
   );
 }
 
-/** 会话详情 returns to the conversation grid of the working set. */
+/** 会话详情 returns to the session page. */
 export function BackToConversations() {
-  return <BackLink to="/live?view=conversations" label="返回会话列表" />;
+  return <BackLink to="/live/sessions" label="返回会话列表" />;
 }
 
-/** 上游详情 returns to the 上游 grid of the working set it was opened from. */
+/** 上游详情 returns to the upstream live presentation it was opened from. */
 export function BackToUpstreams() {
-  return <BackLink to={upstreamWorkSetPath} label="返回上游列表" />;
+  return <BackLink to={upstreamWorkSetPath} label="返回上游运行态" />;
 }

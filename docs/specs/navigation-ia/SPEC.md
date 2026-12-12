@@ -5,7 +5,7 @@
 ## Context and Scope
 
 - Context: 当前一级导航为 7 项，实时是 `/live` 单页内的五个二级视图（概览/会话/记录/分析/运行态）；请求页与实时记录、统计页与实时分析、上游管理页与实时上游网格分别维护相似界面。owner 要求把实时能力提升到一级导航，同时通过合并相似模块和降级管理模块减少导航层级，并让上游界面支持实时、列表及未来更多展示形式。
-- In scope: 一级导航、页面归属、路由与重定向、共享实时工作区与单 SSE 连接、总览/记录/分析的实时与历史范围、上游界面的实时/列表展示形式、系统 → 下游密钥、命令面板/移动抽屉/页面标题、兼容深链、测试与文档。
+- In scope: 一级导航、页面归属、路由与重定向、共享实时工作区与单 SSE 连接、总览/记录/分析的实时与历史范围、上游界面的实时/列表展示形式、系统 → 访问密钥、命令面板/移动抽屉/页面标题、兼容深链、测试与文档。
 - Out of scope: 后端 API、SSE topic 与数据契约变更；请求/响应正文；会话历史检索；上游运行态详情与配置编辑页的合并；列偏好跨模式合并；权限/RBAC；新的实时指标；移动端原生能力。
 
 ## Terms and Interfaces
@@ -16,7 +16,8 @@
 - **Records** (记录): 合并 **Live records** 与 **Request log** 的页面；不是 **Request** 的同义词。
 - **Upstream surface** (上游界面): 一级导航“上游”承载的界面；包含运行态与管理，并以 **Presentation** 区分。
 - **Presentation** (展示形式): 上游界面中可 URL 寻址的形态，当前为实时与列表；不是 **Live view**。
-- **Downstream Keys page** (下游密钥): 系统子导航中的下游 Key 管理页。
+- **Access keys page** (访问密钥): 系统子导航中的一级页面，页内依次包含系统 API Key 与下游密钥两个区块；两个子项是页内锚点。
+- **Downstream keys section** (下游密钥): **Access keys page** 中的下游 Key 管理区块；不是独立页面。
 - Interfaces:
   - `/`：总览；`scope=live|history`，历史侧使用 `range`。
   - `/live/sessions`：会话。
@@ -24,7 +25,8 @@
   - `/live/analytics`：分析；`scope=live|history`。
   - `/live/operations`：运行态。
   - `/upstreams`：上游；`presentation=live|list`。
-  - `/system/downstream-keys`：系统 → 下游密钥。
+  - `/system/access-keys`：系统 → 访问密钥（系统 API Key / 下游密钥）。
+  - `/system/downstream-keys`：旧路径，重定向到 `/system/access-keys#downstream-keys`。
   - `/live/conversations/:downstream_key_id/:prompt_cache_key`：会话详情。
   - `/live/upstreams/:upstream_id`：上游运行态详情。
   - `/live/records?mode=history&request=<request_id>`：请求详情深链。
@@ -33,11 +35,11 @@
 
 ### REQ-NAV-001
 
-- 一级导航 MUST 恰好为以下 7 项，顺序固定：总览、会话、记录、分析、运行态、上游、系统。
+- 一级导航 MUST 恰好为以下 7 项，顺序固定：总览、会话、上游、记录、分析、运行态、系统。
 - 一级导航 MUST NOT 再出现“实时”“请求”“Upstreams”“Downstream Keys”。
 - 每项 MUST 是可导航链接，active 状态按路径匹配；页面标题 MUST 与一级导航名称一致。上游项 MUST 指向 `/upstreams?presentation=live`，其余项使用无查询的 canonical 路径。
-- 移动抽屉 MUST 按同一顺序列出 7 项；系统树 MUST 包含“下游密钥”。
-- 命令面板 MUST 至少覆盖 7 个一级目的地与“系统 / 下游密钥”；记录历史模式与上游列表可作为带参数的额外目的地。
+- 移动抽屉 MUST 按同一顺序列出 7 项；系统树 MUST 包含“访问密钥”及其两个子项。
+- 命令面板 MUST 至少覆盖 7 个一级目的地与“系统 / 访问密钥”；记录历史模式与上游列表可作为带参数的额外目的地。
 - Inputs: 一级导航、路由表、视口宽度、命令面板搜索词。
 - Outputs: 稳定的 7 项导航、可访问的 active 状态、移动抽屉与命令面板目的地。
 - covers: `../../prd.md#fr-12-管理-web`
@@ -79,7 +81,7 @@
 ### REQ-NAV-005
 
 - 记录 MUST 位于 `/live/records`，模式 MUST 为 `mode=live|history`，默认 `live`。
-- 实时模式 MUST 保留在途与终态合并、暂停、仅终态、20/50/100 上限、插入动效、在途抽屉与终态请求详情。
+- 实时模式 MUST 保留在途与终态合并、暂停、20/50/100 上限、插入动效、在途抽屉与终态请求详情；MUST NOT 提供独立「仅终态」开关。
 - 历史模式 MUST 保留时间范围、模型/上游/状态筛选、游标分页、跨页选择、批量更正、更正历史与请求详情。
 - 两模式 MUST 共用列语义、列注册表与请求详情抽屉；**Column preference** MUST 仍按 `requests` 与 `live.records` 分开，MUST NOT 合并为一份偏好。
 - 实时模式 MUST NOT 显示跨页选择列或批量更正；批量更正只在历史模式可用。
@@ -130,13 +132,13 @@
 
 ### REQ-NAV-009
 
-- 系统子导航 MUST 依次为：Cores、代理、计划任务、功能、系统 API Key、下游密钥、模型、设置。
-- 下游密钥 MUST 位于 `/system/downstream-keys`，内容 MUST 保持现有 Downstream Keys 能力：列表、创建后一次性明文、轮换、启用/禁用、允许模型、并发上限、最后使用时间。
-- `/keys` MUST 重定向到 `/system/downstream-keys`。
-- 移动端系统树 MUST 同步“下游密钥”，MUST NOT 与“系统 API Key”混用名称。
-- 系统 API Key 页面与语义 MUST 保持不变。
+- 系统子导航 MUST 依次为：Cores、代理、计划任务、功能、访问密钥、模型、设置；`访问密钥` MUST 是一级页面，页内依次包含 `系统 API Key` 与 `下游密钥` 两个区块，其子项 MUST 是页内锚点，MUST NOT 作为两个独立的一级项。
+- 下游密钥 MUST 位于 `/system/access-keys#downstream-keys`，内容 MUST 保持现有 Downstream Keys 能力：列表、创建后一次性明文、轮换、启用/禁用、允许模型、并发上限、最后使用时间。
+- `/system/downstream-keys` 与 `/keys` MUST 重定向到 `/system/access-keys#downstream-keys`；`/system/api-keys` MUST 重定向到 `/system/access-keys#system-api-keys`。
+- 移动端系统树 MUST 同步“访问密钥”及其两个锚点子项，MUST NOT 与“系统 API Key”混用名称。
+- 系统 API Key 的功能与语义 MUST 保持不变。
 - Inputs: 系统子导航、`/keys` 旧路由、下游 Key API。
-- Outputs: 系统 → 下游密钥与兼容重定向。
+- Outputs: 系统 → 访问密钥与兼容重定向。
 - covers: `../../prd.md#fr-12-管理-web`
 
 ### REQ-NAV-010
@@ -152,7 +154,9 @@
   - `/requests` → `/live/records?mode=history`
   - `/requests?request=<id>` → `/live/records?mode=history&request=<id>`
   - `/stats` → `/live/analytics?scope=history`
-  - `/keys` → `/system/downstream-keys`
+  - `/system/api-keys` → `/system/access-keys#system-api-keys`
+  - `/system/downstream-keys` → `/system/access-keys#downstream-keys`
+  - `/keys` → `/system/access-keys#downstream-keys`
   - `/upstreams` → `/upstreams?presentation=list`
 - 旧深链 MUST 继续打开同一实体；`/live/conversations/:downstream_key_id/:prompt_cache_key` 与 `/live/upstreams/:upstream_id` MUST 保持可达。
 - 页面标题、返回链接、命令面板与移动抽屉 MUST 使用新目的地；旧标题 MUST NOT 继续出现。
@@ -201,7 +205,7 @@
 ### VER-NAV-005
 
 - Method: 渲染 `/live/records`，分别验证实时/历史模式；访问 `/requests` 与 `/requests?request=<id>`；切换列偏好。
-- Pass condition: 实时模式保留暂停/仅终态/插入与在途抽屉，且无选择列；历史模式保留分页/批量更正/更正历史；深链重定向并打开同一请求；两套列偏好互不影响。
+- Pass condition: 实时模式保留暂停/插入与在途抽屉，状态筛选隐式只显示终态，且无选择列；历史模式保留分页/批量更正/更正历史；深链重定向并打开同一请求；两套列偏好互不影响。
 - covers: `REQ-NAV-005`
 
 ### VER-NAV-006
@@ -224,8 +228,8 @@
 
 ### VER-NAV-009
 
-- Method: 渲染系统页，检查子导航顺序；访问 `/system/downstream-keys` 与 `/keys`；检查移动树。
-- Pass condition: 子导航顺序正确；下游密钥 CRUD 可用；`/keys` 重定向；系统 API Key 不受影响。
+- Method: 渲染系统页，检查子导航顺序；访问 `/system/access-keys`、`/system/api-keys`、`/system/downstream-keys` 与 `/keys`；检查移动树。
+- Pass condition: 子导航顺序正确；`访问密钥` 页面同时显示两个区块，子项锚点可定位；旧路径重定向到对应锚点；系统 API Key 不受影响。
 - covers: `REQ-NAV-009`
 
 ### VER-NAV-010

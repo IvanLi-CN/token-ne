@@ -47,8 +47,8 @@ export function AppShell() {
     },
   });
   useEffect(() => {
-    visit(location.pathname);
-  }, [location.pathname, visit]);
+    visit(`${location.pathname}${location.search}`);
+  }, [location.pathname, location.search, visit]);
   useEffect(() => {
     document.title = `${pageTitleFor(location.pathname)} · ${PRODUCT_NAME}`;
     document.getElementById("page-title")?.focus();
@@ -168,16 +168,23 @@ export function AppShell() {
             </span>
           </NavLink>
           <nav className="command-nav" aria-label="主导航">
-            {sections.map((section) => (
-              <NavLink
-                key={section.to}
-                to={section.to}
-                end={section.to === "/"}
-                className={({ isActive }) => (isActive ? "command-link active" : "command-link")}
-              >
-                <span>{section.label}</span>
-              </NavLink>
-            ))}
+            {sections.map((section) => {
+              const [pathname] = section.to.split("?");
+              const isActive =
+                pathname === "/"
+                  ? location.pathname === "/"
+                  : location.pathname === pathname || location.pathname.startsWith(`${pathname}/`);
+              return (
+                <NavLink
+                  key={section.to}
+                  to={section.to}
+                  end={pathname === "/"}
+                  className={isActive ? "command-link active" : "command-link"}
+                >
+                  <span>{section.label}</span>
+                </NavLink>
+              );
+            })}
           </nav>
           <div className="shell-controls">
             <CommandPanel />

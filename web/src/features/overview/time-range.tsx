@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Button, Input } from "../../components/primitives";
+import { SegmentedSwitch } from "../../components/segmented";
 import { Tooltip } from "../../components/tooltip";
 
 export const presets = [
@@ -57,8 +58,7 @@ export function RangeControl({
   const [error, setError] = useState("");
   return (
     <div className="flex min-w-0 flex-col gap-3">
-      <fieldset className="segmented-control range-control flex-wrap self-start">
-        <legend className="visually-hidden">时间范围</legend>
+      <SegmentedSwitch label="时间范围" className="segmented-switch flex-wrap self-start">
         {presets.map((preset) => (
           <Tooltip key={preset} content={preset}>
             <button
@@ -74,7 +74,7 @@ export function RangeControl({
             </button>
           </Tooltip>
         ))}
-      </fieldset>
+      </SegmentedSwitch>
       {custom && (
         <form
           className="flex flex-wrap items-end gap-2"

@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import type { FieldsetHTMLAttributes, ReactNode } from "react";
 
 export function SegmentedControl({
   label,
@@ -50,5 +50,31 @@ export function SegmentedField({
       {children}
       <small className="muted">{hint}</small>
     </div>
+  );
+}
+
+/**
+ * A switch that renders as one continuous tab strip: an inline fieldset that
+ * only grows to its options, so a column parent (`.live-page`,
+ * `.panel-controls`) cannot stretch it into a full-width bar.
+ */
+export function SegmentedSwitch({
+  label,
+  className = "",
+  children,
+  ...rest
+}: {
+  label: string;
+  className?: string;
+  children: ReactNode;
+} & Omit<FieldsetHTMLAttributes<HTMLFieldSetElement>, "className" | "aria-label">) {
+  return (
+    <fieldset
+      {...rest}
+      aria-label={label}
+      className={`segmented-control range-control segmented-switch ${className}`.trim()}
+    >
+      {children}
+    </fieldset>
   );
 }

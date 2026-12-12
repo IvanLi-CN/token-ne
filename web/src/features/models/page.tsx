@@ -5,6 +5,7 @@ import { Link } from "react-router";
 import type { Column } from "../../components/data-table";
 import { FieldFailure } from "../../components/field-errors";
 import { Button, StatusBadge, Switch } from "../../components/primitives";
+import { SegmentedSwitch } from "../../components/segmented";
 import { Tooltip } from "../../components/tooltip";
 import { type PriceRevisionState, type UpstreamPolicy, upstreamPolicyApi } from "../../lib/api";
 import { formatTime } from "../../lib/format";
@@ -408,8 +409,7 @@ export default function SystemModelList() {
             </p>
           </div>
           <div className="panel-controls">
-            <fieldset className="segmented-control range-control">
-              <legend className="visually-hidden">模型状态筛选</legend>
+            <SegmentedSwitch label="模型状态筛选" className="segmented-switch">
               {[
                 ["all", "全部"],
                 ["enabled", "启用"],
@@ -424,7 +424,7 @@ export default function SystemModelList() {
                   {label}
                 </button>
               ))}
-            </fieldset>
+            </SegmentedSwitch>
             <Button className="rounded-xl" onClick={() => setCreating(true)}>
               创建模型
             </Button>

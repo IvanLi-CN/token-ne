@@ -55,4 +55,4 @@
 |record-table-columns|active|已实现；本地检查通过，视觉证据已确认|`record-table-columns/SPEC.md`|-|记录表共享列注册表、浏览器侧列偏好、列表载荷补齐 token 维度与错误字段|
 |upstream-provider-presets|active|控制面、core 与 Web 已实现；本地测试通过，真实 PostgreSQL 与视觉证据待验证|`upstream-provider-presets/SPEC.md`|-|厂商预设目录、编辑器自动填充与替换、网关侧请求覆盖、端点路径、会话头派生与能力门禁|
 |route-trace|active|主链路已实现；全量验证与真实 PostgreSQL 迁移验证待补|`route-trace/SPEC.md`|-|逐尝试事实、决策快照、转发前拒绝与请求/会话/上游轨迹；终态记账不变|
-|navigation-ia|active|未开始；目标契约已落|`navigation-ia/SPEC.md`|-|一级导航收敛为 7 项、实时视图提升、总览/记录/分析合并、上游实时/列表展示形式、系统 → 下游密钥|
+|navigation-ia|active|Web 已实现；本地测试与构建通过，视觉证据待补|`navigation-ia/SPEC.md`|-|一级导航收敛为 7 项、实时视图提升、总览/记录/分析合并、上游实时/列表展示形式、系统 → 访问密钥|

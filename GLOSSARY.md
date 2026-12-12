@@ -750,8 +750,12 @@ _Avoid_: Upstreams page, provider page
 **Upstream surface** 中可 URL 寻址的形态，当前为实时与列表；不是 **Live view**。
 _Avoid_: View, tab, mode
 
-**Downstream Keys page** (下游密钥):
-系统子导航中的下游 Key 管理页；与系统 API Key 区分。
+**Access keys page** (访问密钥):
+系统子导航中的一级页面，页内依次包含系统 API Key 与下游密钥两个区块；两个子项是页内锚点。
+_Avoid_: Keys page, key group
+
+**Downstream keys section** (下游密钥):
+**Access keys page** 中的下游 Key 管理区块；不是独立页面，与系统 API Key 区分。
 _Avoid_: Keys page, API keys
 
 ### 请求观测
@@ -809,7 +813,7 @@ _Avoid_: Requests page, request log page
 _Avoid_: Usage list, request history page, request table
 
 **Live records** (实时记录):
-**Records** 页的实时模式；展示在途请求与最近 5 分钟的终态记录，默认两者都显示，「仅终态模式」只保留终态记录。与 **Request log** 共用列语义，但不做历史区间分析。
+**Records** 页的实时模式；展示在途请求与最近 5 分钟的终态记录，默认两者都显示；设置状态筛选时只剩终态记录（**Terminal-only mode**），没有独立开关。与 **Request log** 共用列语义，但不做历史区间分析。
 _Avoid_: realtime log, live table
 
 **Terminal record** (终态记录):
@@ -817,7 +821,7 @@ _Avoid_: realtime log, live table
 _Avoid_: Finished row, completed event
 
 **Terminal-only mode** (仅终态模式):
-**Live records**的视图开关：只显示**Terminal record**并隐藏**In-flight request**；不改变数据采集或其他视图。
+**Live records** 只显示**Terminal record**并隐藏**In-flight request**的状态；由状态筛选隐式进入，没有独立开关，也不改变数据采集或其他视图。
 _Avoid_: Filter, log mode
 
 **Paused live records** (暂停实时记录):

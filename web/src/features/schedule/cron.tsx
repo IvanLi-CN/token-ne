@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { SegmentedSwitch } from "../../components/segmented";
 import { Tooltip } from "../../components/tooltip";
 import { useBusinessTimezone, zoneLabel, zoneOffsetLabel } from "../../lib/timezone";
 
@@ -58,8 +59,7 @@ export function ScheduleControl({
   const { zone } = useBusinessTimezone();
   return (
     <div className="flex flex-col gap-2">
-      <fieldset className="segmented-control range-control schedule-presets">
-        <legend className="visually-hidden">执行频率预设</legend>
+      <SegmentedSwitch label="执行频率预设" className="segmented-switch schedule-presets">
         {cronPresets.map((item) => (
           <Tooltip key={item.value} content={item.label} side="top">
             <button
@@ -90,7 +90,7 @@ export function ScheduleControl({
         >
           自定义
         </button>
-      </fieldset>
+      </SegmentedSwitch>
       {mode === customCron && (
         <input
           className="input rounded-xl font-mono"

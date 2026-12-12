@@ -8,7 +8,11 @@ import {
   useState,
 } from "react";
 
-import { type NavigationDestination, navigationDestinations } from "./system-nav";
+import {
+  destinationPathMatches,
+  type NavigationDestination,
+  navigationDestinations,
+} from "./system-nav";
 
 export type { NavigationDestination };
 
@@ -29,7 +33,8 @@ function readState(): { pinned: string[]; recent: string[] } {
     if (typeof parsed !== "object" || parsed === null) return { pinned: [], recent: [] };
     const value = parsed as { pinned?: unknown; recent?: unknown };
     const valid = (item: unknown): item is string =>
-      destinations.some((destination) => destination.path === item);
+      typeof item === "string" &&
+      destinations.some((destination) => destinationPathMatches(destination.path, item));
     return {
       pinned: Array.isArray(value.pinned) ? [...new Set(value.pinned.filter(valid))] : [],
       recent: Array.isArray(value.recent)

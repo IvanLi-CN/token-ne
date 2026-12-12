@@ -3,6 +3,7 @@ import { Command as CommandIcon } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { NavLink, useLocation, useNavigate } from "react-router";
 import { destinations, type NavigationDestination, useAdaptiveState } from "../app/adaptive-state";
+import { destinationPathMatches } from "../app/system-nav";
 import { Button, CloseButton, Input } from "./primitives";
 
 export function CommandPanel() {
@@ -47,8 +48,9 @@ export function CommandPanel() {
       ),
     [search],
   );
-  const byPath = (path: string) => destinations.find((destination) => destination.path === path);
-  const current = byPath(location.pathname);
+  const byPath = (path: string) =>
+    destinations.find((destination) => destinationPathMatches(destination.path, path));
+  const current = byPath(`${location.pathname}${location.search}`);
   const pinnedRoutes = pinned
     .map(byPath)
     .filter((item): item is NavigationDestination => item !== undefined);

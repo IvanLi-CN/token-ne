@@ -18,7 +18,7 @@ it("keeps a request deep link through the demo boot navigation", async () => {
   window.history.replaceState(
     null,
     "",
-    "/requests?demo=requests&demo_preset=default&d_persona=operator&d_network=instant&d_data=full&request=demo-scene-request-3",
+    "/live/records?mode=history&demo=requests&demo_preset=default&d_persona=operator&d_network=instant&d_data=full&request=demo-scene-request-3",
   );
 
   // Static import would auto-mount before this test seeds the deep-link URL.

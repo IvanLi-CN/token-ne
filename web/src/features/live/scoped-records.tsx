@@ -9,6 +9,7 @@ import {
 } from "react";
 import { DataTable } from "../../components/data-table";
 import { Alert, Button, StatusBadge } from "../../components/primitives";
+import { SegmentedSwitch } from "../../components/segmented";
 import { useLive, useLiveTopic } from "./context";
 import type { LiveRecord } from "./contract";
 import { LiveRecordDrawer, liveRecordColumns } from "./panels-records";
@@ -176,8 +177,7 @@ export function ScopedRecords({
         description={description}
         controls={
           <div className="flex flex-wrap items-center gap-2">
-            <fieldset className="segmented-control range-control">
-              <legend className="visually-hidden">实时尾部条数</legend>
+            <SegmentedSwitch label="实时尾部条数" className="segmented-switch">
               {([20, 50, 100] as const).map((value) => (
                 <button
                   key={value}
@@ -188,7 +188,7 @@ export function ScopedRecords({
                   {value}
                 </button>
               ))}
-            </fieldset>
+            </SegmentedSwitch>
             <StatusBadge tone="neutral">
               历史 {historyRows.length} · 尾部 {tailRows.length}
             </StatusBadge>

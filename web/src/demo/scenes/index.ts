@@ -10,6 +10,9 @@ import { demoRoutePath } from "../base-path";
 export const sceneIds = [
   "overview",
   "live",
+  "records",
+  "analytics",
+  "operations",
   "live-conversation",
   "live-upstream",
   "requests",
@@ -19,6 +22,7 @@ export const sceneIds = [
   "upstreams-new",
   "upstreams-edit",
   "keys",
+  "access-keys",
   "cores",
   "core-deployments",
   "system-api-keys",
@@ -64,7 +68,10 @@ export const demoEgressId = "demo-scene-egress-1";
 
 export const scenes: Record<SceneId, SceneDefinition> = {
   overview: { label: "总览", path: "/", summary: "用量、趋势与最近请求" },
-  live: { label: "实时", path: "/live", summary: "实时通道、在途请求与运行态" },
+  live: { label: "会话", path: "/live/sessions", summary: "实时会话、在途请求与运行态" },
+  records: { label: "记录", path: "/live/records", summary: "实时在途与终态记录" },
+  analytics: { label: "分析", path: "/live/analytics", summary: "实时模型性能、错误与热图" },
+  operations: { label: "运行态", path: "/live/operations", summary: "新鲜度、路由、代理与核心" },
   "live-conversation": {
     label: "会话详情",
     path: "/live/conversations/demo-scene-key-1/demo-scene-cache-2",
@@ -77,7 +84,11 @@ export const scenes: Record<SceneId, SceneDefinition> = {
     match: "/live/upstreams/:upstream_id",
     summary: "上游详情：对话、模型与记录三个 URL 分区",
   },
-  requests: { label: "请求", path: "/requests", summary: "含失败样本的请求列表" },
+  requests: {
+    label: "记录历史",
+    path: "/live/records?mode=history",
+    summary: "含失败样本的请求历史",
+  },
   models: { label: "模型", path: "/system/models", summary: "系统模型清单与启停" },
   "models-edit": {
     label: "编辑模型",
@@ -85,7 +96,11 @@ export const scenes: Record<SceneId, SceneDefinition> = {
     match: "/system/models/:model_id/edit",
     summary: "模型元数据与全局价格时间轴",
   },
-  upstreams: { label: "Upstreams", path: "/upstreams", summary: "上游列表与连通性测试" },
+  upstreams: {
+    label: "上游",
+    path: "/upstreams?presentation=list",
+    summary: "上游列表与连通性测试",
+  },
   "upstreams-new": { label: "创建上游", path: "/upstreams/new", summary: "创建上游抽屉" },
   "upstreams-edit": {
     label: "编辑上游",
@@ -93,7 +108,16 @@ export const scenes: Record<SceneId, SceneDefinition> = {
     match: "/upstreams/:upstream_id/edit",
     summary: "编辑上游抽屉；默认打开 Atlas 演示上游",
   },
-  keys: { label: "Downstream Keys", path: "/keys", summary: "下游访问凭据" },
+  keys: {
+    label: "下游密钥",
+    path: "/system/access-keys#downstream-keys",
+    summary: "访问密钥页内的下游访问凭据",
+  },
+  "access-keys": {
+    label: "访问密钥",
+    path: "/system/access-keys",
+    summary: "系统 API Key 与下游密钥两个区块",
+  },
   cores: {
     label: "Cores",
     path: "/system/cores",
@@ -106,8 +130,8 @@ export const scenes: Record<SceneId, SceneDefinition> = {
   },
   "system-api-keys": {
     label: "系统 API Key",
-    path: "/system/api-keys",
-    summary: "管理面 Bearer 凭据与 scopes",
+    path: "/system/access-keys#system-api-keys",
+    summary: "访问密钥页内的管理面 Bearer 凭据与 scopes",
   },
   proxy: {
     label: "代理",
@@ -400,6 +424,9 @@ const coresThreeActive: PresetDefinition = {
 export const presets: Record<SceneId, readonly PresetDefinition[]> = {
   overview: [plain],
   live: livePresets,
+  records: livePresets,
+  analytics: livePresets,
+  operations: livePresets,
   "live-conversation": [plain],
   "live-upstream": [plain],
   requests: [plain],
@@ -416,6 +443,7 @@ export const presets: Record<SceneId, readonly PresetDefinition[]> = {
   ],
   "upstreams-edit": [modelFetch, missingUpstream, listEmpty, fetchEmpty, fetchError],
   keys: [plain],
+  "access-keys": [plain],
   cores: [plain, coresThreeActive],
   "core-deployments": [plain],
   "system-api-keys": [plain],
@@ -470,6 +498,10 @@ export function scenePathMatches(scene: SceneId, pathname: string, hash = ""): b
   // Keeping it in the Upstreams family preserves a direct /upstreams/trash link
   // while the page itself remains a production route.
   if (scene === "upstreams" && path === "/upstreams/trash") return true;
+  // The access keys page absorbed these two old paths; keep demo deep links
+  // working while the production router redirects them to the new anchors.
+  if (scene === "system-api-keys" && path === "/system/api-keys") return true;
+  if (scene === "keys" && path === "/system/downstream-keys") return true;
   const target = sceneTarget(scene);
   if (!matchPath(target.pattern, path)) return false;
   return target.hash ? hash === `#${target.hash}` : true;
