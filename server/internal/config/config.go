@@ -117,13 +117,6 @@ func Load() (Config, error) {
 		}
 		c.Timezone, c.TimezoneSet = name, true
 	}
-	if value, ok := lookup("USAGE_ROLLUP_RETENTION_DAYS"); ok {
-		n, err := strconv.Atoi(value)
-		if err != nil || n < 0 || n > 36500 {
-			return c, errors.New("USAGE_ROLLUP_RETENTION_DAYS must be an integer between 0 and 36500")
-		}
-		c.UsageRollupRetentionDays = n
-	}
 	for _, item := range []struct {
 		name string
 		dst  *int
@@ -134,6 +127,7 @@ func Load() (Config, error) {
 		{"REJECTION_BURST", &c.RejectionBurst, 1, 1200},
 		{"USAGE_RETENTION_DAYS", &c.UsageRetentionDays, 1, 3650},
 		{"ROUTE_REJECTION_RETENTION_DAYS", &c.RouteRejectionRetentionDays, 1, 3650},
+		{"USAGE_ROLLUP_RETENTION_DAYS", &c.UsageRollupRetentionDays, 0, 36500},
 	} {
 		if value, ok := lookup(item.name); ok {
 			n, err := strconv.Atoi(value)
@@ -297,24 +291,20 @@ func LoadForRetentionCLI() (Config, error) {
 	c.UsageRetentionDays = 30
 	c.RouteRejectionRetentionDays = 7
 	c.UsageRollupRetentionDays = 0
-	if value, ok := lookup("USAGE_ROLLUP_RETENTION_DAYS"); ok {
-		n, err := strconv.Atoi(value)
-		if err != nil || n < 0 || n > 36500 {
-			return c, errors.New("USAGE_ROLLUP_RETENTION_DAYS must be an integer between 0 and 36500")
-		}
-		c.UsageRollupRetentionDays = n
-	}
 	for _, item := range []struct {
 		name string
 		dst  *int
+		min  int
+		max  int
 	}{
-		{"USAGE_RETENTION_DAYS", &c.UsageRetentionDays},
-		{"ROUTE_REJECTION_RETENTION_DAYS", &c.RouteRejectionRetentionDays},
+		{"USAGE_RETENTION_DAYS", &c.UsageRetentionDays, 1, 3650},
+		{"ROUTE_REJECTION_RETENTION_DAYS", &c.RouteRejectionRetentionDays, 1, 3650},
+		{"USAGE_ROLLUP_RETENTION_DAYS", &c.UsageRollupRetentionDays, 0, 36500},
 	} {
 		if value, ok := lookup(item.name); ok {
 			n, err := strconv.Atoi(value)
-			if err != nil || n < 1 || n > 3650 {
-				return c, fmt.Errorf("%s must be an integer between 1 and 3650", item.name)
+			if err != nil || n < item.min || n > item.max {
+				return c, fmt.Errorf("%s must be an integer between %d and %d", item.name, item.min, item.max)
 			}
 			*item.dst = n
 		}

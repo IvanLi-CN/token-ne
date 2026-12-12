@@ -140,11 +140,11 @@ where bucket_start = $1 and requested_model = $2`, hour, model).Scan(&highReques
 	if overview.Requests != 9 || overview.CostKnownRequests != 5 || overview.LatencySamples != 5 || overview.P95Latency == nil || *overview.P95Latency != 512 {
 		t.Fatalf("rollup overview = %+v", overview)
 	}
-	// Four gateway events at one attempt each come from the rollup buckets, and
-	// the imported row stands for five requests with attempt_count 0. The join
-	// must count every bucket's own attempts instead of dropping the rollup
-	// side, which used to leave avg_attempts null.
-	if overview.AvgAttempts == nil || *overview.AvgAttempts != float64(4)/9 {
+	// Four gateway events at one attempt each come from the rollup buckets. The
+	// imported row stands for five requests with attempt_count 0 and must not
+	// dilute the average, matching the raw path's gateway-only filter; the
+	// join still has to read the rollup side instead of leaving it null.
+	if overview.AvgAttempts == nil || *overview.AvgAttempts != 1 {
 		t.Fatalf("rollup avg attempts = %v", overview.AvgAttempts)
 	}
 	models, err := s.UsageBreakdownRollup(ctx, UsageRange{From: hour, To: hour.Add(time.Hour)}, "model")
@@ -345,5 +345,44 @@ values ($1) on conflict (bucket_start) do update set marked_at = now()`, hour); 
 	}
 	if dirty != 0 {
 		t.Fatalf("mark that predates the pass survived: %d", dirty)
+	}
+}
+
+// The source picker must report the gateway coverage including rolled-up
+// history, or an old window looks like gateway usage simply started recently.
+func TestUsageSourcesSpanRollupsIntegration(t *testing.T) {
+	ctx, s := priceTestStore(t)
+	suffix := uuid.NewString()[:8]
+	instance, version := registerUsageSource(t, ctx, s, suffix)
+	model := "rollup-sources-" + suffix
+	hour := time.Now().UTC().Truncate(time.Hour).Add(-500 * time.Hour)
+
+	event := testEvent(instance, version, model, nil, 100, 0, 10)
+	event.OccurredAt = hour.Add(5 * time.Minute)
+	ingestOne(t, ctx, s, instance, event)
+	if _, err := s.RollupUsage(ctx, hour, hour.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	// Drop the raw row so only the rollup carries the old coverage.
+	if _, err := s.Pool.Exec(ctx, `delete from usage_events where requested_model = $1`, model); err != nil {
+		t.Fatal(err)
+	}
+
+	sources, err := s.UsageSources(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var gateway *UsageSource
+	for i := range sources {
+		if sources[i].Source == "gateway" {
+			gateway = &sources[i]
+		}
+	}
+	if gateway == nil {
+		t.Fatal("gateway source missing")
+	}
+	if gateway.FirstOccurredAt.After(hour) {
+		t.Fatalf("gateway coverage starts at %s, want at or before the rolled-up hour %s",
+			gateway.FirstOccurredAt, hour)
 	}
 }

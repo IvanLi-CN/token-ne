@@ -13,7 +13,7 @@ import (
 	"github.com/IvanLi-CN/token-ne/server/internal/store"
 )
 
-const rollupUsage = "usage: api rollup [--from RFC3339] [--to RFC3339]"
+const rollupUsage = "usage: api rollup [--from RFC3339] [--to RFC3339] [--timeout DURATION]"
 
 // rollupCommand backfills hourly gateway aggregates. The scheduled retention
 // task rolls up recent complete hours before pruning; this command is the
@@ -23,11 +23,18 @@ func rollupCommand(args []string) error {
 	fs.SetOutput(io.Discard)
 	fromRaw := fs.String("from", "", "first hour, RFC3339")
 	toRaw := fs.String("to", "", "exclusive end, RFC3339")
+	timeout := fs.Duration("timeout", 30*time.Minute, "overall deadline, e.g. 2h")
 	if e := fs.Parse(args); e != nil {
+		if errors.Is(e, flag.ErrHelp) {
+			return errors.New(rollupUsage)
+		}
 		return e
 	}
 	if fs.NArg() != 0 {
-		return errors.New("unexpected arguments: " + strings.Join(fs.Args(), " "))
+		return errors.New(rollupUsage + ": unexpected arguments: " + strings.Join(fs.Args(), " "))
+	}
+	if *timeout <= 0 {
+		return errors.New("--timeout must be positive")
 	}
 	now := time.Now().UTC()
 	to := now
@@ -77,7 +84,7 @@ func rollupCommand(args []string) error {
 		return errors.New("the retained window holds no complete hour to roll up")
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), *timeout)
 	defer cancel()
 	repo, e := store.Open(ctx, cfg.DatabaseURL)
 	if e != nil {
@@ -93,9 +100,12 @@ func rollupCommand(args []string) error {
 		}
 		n, err := repo.RollupUsage(ctx, start, end)
 		if err != nil {
-			return fmt.Errorf("rollup %s..%s: %w", start, end, err)
+			return fmt.Errorf("rollup %s..%s (completed through %s): %w", start, end, start, err)
 		}
 		rows += n
+		// Chunks commit independently, so printing each one tells the operator
+		// where a timed-out run stopped and where to resume.
+		fmt.Printf("rolled up %s..%s rows=%d\n", start.Format(time.RFC3339), end.Format(time.RFC3339), n)
 		start = end
 	}
 	fmt.Printf("usage rollup rows: %d\n", rows)

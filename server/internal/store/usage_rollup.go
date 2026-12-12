@@ -205,6 +205,14 @@ on conflict (id) do update set
 	return err
 }
 
+// DeleteDirtyHoursBefore drops marks for hours the rebuild range can no longer
+// reach. A replayed historical event marks an hour below the retention floor,
+// and no pass would ever list or clear it, so the row would leak forever.
+func (s *Store) DeleteDirtyHoursBefore(ctx context.Context, floor time.Time) error {
+	_, err := s.Pool.Exec(ctx, `delete from usage_rollup_dirty_hours where bucket_start < $1`, floor.UTC())
+	return err
+}
+
 // DirtyRollupHours lists complete hours whose raw facts changed after the
 // normal refresh window. RollupUsage clears each hour in the same transaction.
 func (s *Store) DirtyRollupHours(ctx context.Context, from, to time.Time) ([]time.Time, error) {

@@ -160,7 +160,9 @@ export default function StatsPage({ embedded = false }: { embedded?: boolean }) 
               <div className="panel-heading">
                 <div>
                   <h2 id="stats-reasoning">思考等级（网关）</h2>
-                  <p className="muted">来自长期小时汇总；只含网关来源，导入历史不计入。</p>
+                  <p className="muted">
+                    来自长期小时汇总；只含网关来源与已结束的整点，当前这一小时由上方摘要覆盖。
+                  </p>
                 </div>
               </div>
               <div className="px-6 pb-6">

@@ -603,7 +603,12 @@ func markRollupDirty(ctx context.Context, tx pgx.Tx, events []usage.AcceptedEven
 		seen[hour] = struct{}{}
 		hours = append(hours, hour)
 	}
+	// The in-progress hour is skipped: it cannot be aggregated until it ends,
+	// and the next pass refreshes the trailing window anyway. Marking it would
+	// rewrite one hot row on every ingest transaction for no benefit.
 	_, err := tx.Exec(ctx, `insert into usage_rollup_dirty_hours (bucket_start, marked_at)
-select unnest($1::timestamptz[]), now() on conflict (bucket_start) do update set marked_at = now()`, hours)
+select h, now() from unnest($1::timestamptz[]) as h
+where h < date_trunc('hour', now() at time zone 'UTC') at time zone 'UTC'
+on conflict (bucket_start) do update set marked_at = now()`, hours)
 	return err
 }

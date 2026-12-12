@@ -102,3 +102,42 @@ func TestTimeseriesFiveMinuteGuardUsesRoundedCutoff(t *testing.T) {
 		t.Fatalf("below cutoff: %d %s", w.Code, w.Body.String())
 	}
 }
+
+// include_rollup must select the rollup reader and nothing else; a handler that
+// ignored the flag would still pass a test that only inspects the payload.
+func TestIncludeRollupSelectsTheRollupReader(t *testing.T) {
+	_, repo, cfg, cookie := testAPI(t)
+	h := NewRouterWithUsage(cfg, repo, metrics.New())
+
+	cases := []struct {
+		query string
+		raw   func() int
+		roll  func() int
+	}{
+		{"/api/overview", func() int { return repo.overviewRaw }, func() int { return repo.overviewRollup }},
+		{"/api/overview?include_rollup=1", func() int { return repo.overviewRaw }, func() int { return repo.overviewRollup }},
+		{"/api/usage/timeseries?interval=1h", func() int { return repo.timeseriesRaw }, func() int { return repo.timeseriesRollup }},
+		{"/api/usage/timeseries?interval=1h&include_rollup=1", func() int { return repo.timeseriesRaw }, func() int { return repo.timeseriesRollup }},
+		{"/api/usage/breakdown?group_by=model", func() int { return repo.breakdownRaw }, func() int { return repo.breakdownRollup }},
+		{"/api/usage/breakdown?group_by=model&include_rollup=1", func() int { return repo.breakdownRaw }, func() int { return repo.breakdownRollup }},
+	}
+	for _, tc := range cases {
+		before, beforeRollup := tc.raw(), tc.roll()
+		w := request(h, cfg, cookie, "GET", tc.query, "")
+		if w.Code != 200 {
+			t.Fatalf("%s: %d %s", tc.query, w.Code, w.Body.String())
+		}
+		wantRollup := strings.Contains(tc.query, "include_rollup=1")
+		if got := tc.roll() - beforeRollup; (got == 1) != wantRollup {
+			t.Fatalf("%s: rollup reader calls = %d, want rollup=%v", tc.query, got, wantRollup)
+		}
+		if got := tc.raw() - before; (got == 1) != !wantRollup {
+			t.Fatalf("%s: raw reader calls = %d, want raw=%v", tc.query, got, !wantRollup)
+		}
+	}
+
+	w := request(h, cfg, cookie, "GET", "/api/usage/rollups?group_by=model&limit=7", "")
+	if w.Code != 200 || repo.rollupLimit != 7 {
+		t.Fatalf("rollups limit forwarded = %d (code %d), want 7", repo.rollupLimit, w.Code)
+	}
+}
