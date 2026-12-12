@@ -135,6 +135,11 @@ export function useHubHandoff(createMatch: boolean) {
         setDone({
           name: typeof payload?.name === "string" && payload.name.trim() ? payload.name.trim() : "",
         });
+        // The handoff page renders the form without the drawer's `Editor` shell,
+        // so no `beforeunload` guard is armed and closing here cannot be turned
+        // into a "离开此网站？" prompt. The completion panel stays as a fallback
+        // for a browser that refuses the close.
+        window.close();
         return;
       }
       if (data.type === "hub-companion:error") {

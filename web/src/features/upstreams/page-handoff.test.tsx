@@ -17,6 +17,9 @@ function response(body: unknown) {
 }
 
 function renderPage(path: string) {
+  // jsdom really detaches the document on window.close(); the production page
+  // closes the popup after a save, so the stub keeps this window inspectable.
+  vi.stubGlobal("close", vi.fn());
   globalThis.fetch = vi.fn(async (url: string) => {
     if (url === "/api/upstream-providers") return response({ version: 1, data: [] });
     if (url === "/api/models") return response({ data: [] });
@@ -50,7 +53,7 @@ function renderPage(path: string) {
       <RouterProvider router={router} />
     </QueryClientProvider>,
   );
-  return { router, client };
+  return { router, client, closeSpy: window.close as unknown as ReturnType<typeof vi.fn> };
 }
 
 function prefill() {
@@ -99,12 +102,14 @@ afterEach(() => {
 
 describe("handoff completion panel", () => {
   it("shows the created upstream instead of the create form", async () => {
-    renderPage(`/upstreams/new?hub_handoff=${HANDOFF}`);
+    const { closeSpy } = renderPage(`/upstreams/new?hub_handoff=${HANDOFF}`);
     prefill();
     await screen.findByRole("heading", { name: "上游模型绑定" });
     complete();
     expect(await screen.findByRole("heading", { name: "上游已创建" })).toBeTruthy();
     expect(screen.queryByRole("heading", { name: "上游模型绑定" })).toBeNull();
+    // The handoff page closes its own popup once the save is confirmed.
+    expect(closeSpy).toHaveBeenCalled();
     expect(screen.getByText(/「HUB upstream」已通过 token-ne 创建完成/)).toBeTruthy();
   });
 
@@ -118,6 +123,21 @@ describe("handoff completion panel", () => {
     // The upstream is created on the HUB side, so nothing else refreshes this list.
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ["upstreams"] });
     await waitFor(() => expect(document.activeElement).toBe(heading));
+  });
+
+  it("renders the form as a page, not a drawer, when the URL asks for it", async () => {
+    renderPage("/upstreams/new?frame=page");
+    // No handoff: the create route opens the form directly. A page frame renders
+    // it inline, so a popup can close itself after saving.
+    const heading = await screen.findByRole("heading", { name: "创建上游" });
+    expect(heading.closest("[role='dialog']")).toBeNull();
+    expect(screen.getByRole("button", { name: "取消" })).toBeTruthy();
+  });
+
+  it("keeps the drawer overlay for the plain create route", async () => {
+    renderPage("/upstreams/new");
+    await screen.findByRole("heading", { name: "创建上游" });
+    expect(document.querySelector("[role='dialog']")).not.toBeNull();
   });
 
   it("lets the create form open again once the handoff URL is left behind", async () => {
