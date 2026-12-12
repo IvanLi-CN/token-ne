@@ -10,9 +10,9 @@
 
 - 汇总只覆盖 `source = 'gateway'`；导入历史永久保存在 `usage_events`，不进入汇总，读取面继续走原始表。
 - 读取面默认不启用汇总，`include_rollup` 显式开启后才改变数据来源，既有调用方行为不变。
-- 新增三张表与 `USAGE_ROLLUP_RETENTION_DAYS`（默认 `0` 表示永久保留），未设置时不删除任何汇总。
+- 新增四张表（`usage_rollup_hourly`、`usage_rollup_latency_hourly`、`usage_rollup_progress`、`usage_rollup_dirty_hours`）与 `USAGE_ROLLUP_RETENTION_DAYS`（默认 `0` 表示永久保留），未设置时不删除任何汇总。
 
 ## 演进
 
 - 迁移版本随 `main` 上的迁移推进而重编号；汇总表结构变更一律新增迁移，不改已发布脚本。
-- 迟到事件通过 `usage_rollup_dirty_hours` 标记并在后续运行重算；一天的重算是按整小时替换，不依赖 upsert 覆盖旧维度桶。
+- 迟到事件通过 `usage_rollup_dirty_hours` 标记并在后续运行重算；重算按整小时整体替换旧桶，不依赖 upsert 覆盖旧维度组合。

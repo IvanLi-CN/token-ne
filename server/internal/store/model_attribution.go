@@ -291,6 +291,7 @@ func (s *Store) ApplyModelAttributionCorrection(ctx context.Context, a Audit, ev
 		if err != nil {
 			return err
 		}
+		correctedHours := make([]time.Time, 0, len(eventIDs))
 		events, missing, err := loadCorrectionEvents(ctx, tx, eventIDs, true)
 		if err != nil {
 			return err
@@ -322,6 +323,7 @@ set resolved_model=$2
 where event_id=$1 and source='gateway'`, e.ID, targetModel); err != nil {
 				return normalize(err)
 			}
+			correctedHours = append(correctedHours, e.OccurredAt)
 			items = append(items, ModelAttributionCorrectionItem{
 				EventID: e.ID, OldModel: e.ResolvedModel, NewModel: targetModel,
 				OldCost: e.Cost, OldRevisionID: e.PriceRevisionID,
@@ -365,6 +367,11 @@ where event_id=$1 and source='gateway'`, e.ID, targetModel); err != nil {
 		audit := a
 		audit.TargetID = &batchID
 		audit.Payload = payload
+		// The corrected hours keep their old bucket until re-aggregated, and the
+		// bucket outlives the raw rows, so the mark must land in this commit.
+		if err := markRollupHoursDirty(ctx, tx, rollupHoursOf(correctedHours)); err != nil {
+			return normalize(err)
+		}
 		return writeAudit(ctx, tx, audit)
 	})
 	return out, err
@@ -420,6 +427,7 @@ func (s *Store) UndoModelAttributionCorrection(ctx context.Context, id, actorID 
 		if batch.Status == "undone" {
 			return ErrCorrectionAlreadyUndone
 		}
+		correctedHours := make([]time.Time, 0, len(batch.Items))
 		ids := make([]string, 0, len(batch.Items))
 		for _, item := range batch.Items {
 			ids = append(ids, item.EventID)
@@ -508,6 +516,7 @@ func (s *Store) UndoModelAttributionCorrection(ctx context.Context, id, actorID 
 where event_id=$1 and source='gateway'`, e.ID, restore); err != nil {
 					return normalize(err)
 				}
+				correctedHours = append(correctedHours, e.OccurredAt)
 				continue
 			}
 			unknown++
@@ -516,6 +525,7 @@ set resolved_model=$2,cost_usd=null,price_revision_id=null
 where event_id=$1 and source='gateway'`, e.ID, restore); err != nil {
 				return normalize(err)
 			}
+			correctedHours = append(correctedHours, e.OccurredAt)
 		}
 		var recalcBatchID *string
 		if len(recalcModels) > 0 {
@@ -545,6 +555,9 @@ where id=$1 and status='applied'`, id, undoneBy, recalcBatchID); err != nil {
 		audit := a
 		audit.TargetID = &id
 		audit.Payload = payload
+		if err := markRollupHoursDirty(ctx, tx, rollupHoursOf(correctedHours)); err != nil {
+			return normalize(err)
+		}
 		return writeAudit(ctx, tx, audit)
 	})
 	return out, err

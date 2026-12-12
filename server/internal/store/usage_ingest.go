@@ -593,22 +593,44 @@ func markRollupDirty(ctx context.Context, tx pgx.Tx, events []usage.AcceptedEven
 	if len(events) == 0 {
 		return nil
 	}
-	seen := make(map[time.Time]struct{}, len(events))
-	hours := make([]time.Time, 0, len(events))
+	times := make([]time.Time, 0, len(events))
 	for _, obs := range events {
-		hour := obs.Event.OccurredAt.UTC().Truncate(time.Hour)
+		times = append(times, obs.Event.OccurredAt)
+	}
+	hours := rollupHoursOf(times)
+	return markRollupHoursDirty(ctx, tx, hours)
+}
+
+// markRollupHoursDirty marks finished hours whose gateway facts changed. Every
+// path that rewrites a historical row must call it, not just ingestion: pricing
+// recalc and attribution correction touch hours far outside the trailing
+// refresh window, and once those rows are pruned the bucket is the only source,
+// so a missed mark freezes the old totals permanently.
+func markRollupHoursDirty(ctx context.Context, tx pgx.Tx, hours []time.Time) error {
+	if len(hours) == 0 {
+		return nil
+	}
+	// The in-progress hour is skipped: it cannot be aggregated until it ends,
+	// and the next pass refreshes the trailing window anyway. Marking it would
+	// rewrite one hot row on every ingest transaction for no benefit.
+	_, err := tx.Exec(ctx, `insert into usage_rollup_dirty_hours (bucket_start, marked_at)
+select distinct h, now() from unnest($1::timestamptz[]) as h
+where h < date_trunc('hour', now() at time zone 'UTC') at time zone 'UTC'
+on conflict (bucket_start) do update set marked_at = now()`, hours)
+	return err
+}
+
+// rollupHoursOf collects the finished hours covered by the given timestamps.
+func rollupHoursOf(times []time.Time) []time.Time {
+	seen := make(map[time.Time]struct{}, len(times))
+	hours := make([]time.Time, 0, len(times))
+	for _, at := range times {
+		hour := at.UTC().Truncate(time.Hour)
 		if _, ok := seen[hour]; ok {
 			continue
 		}
 		seen[hour] = struct{}{}
 		hours = append(hours, hour)
 	}
-	// The in-progress hour is skipped: it cannot be aggregated until it ends,
-	// and the next pass refreshes the trailing window anyway. Marking it would
-	// rewrite one hot row on every ingest transaction for no benefit.
-	_, err := tx.Exec(ctx, `insert into usage_rollup_dirty_hours (bucket_start, marked_at)
-select h, now() from unnest($1::timestamptz[]) as h
-where h < date_trunc('hour', now() at time zone 'UTC') at time zone 'UTC'
-on conflict (bucket_start) do update set marked_at = now()`, hours)
-	return err
+	return hours
 }

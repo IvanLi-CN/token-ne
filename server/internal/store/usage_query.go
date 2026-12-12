@@ -914,7 +914,9 @@ func (s *Store) UsageRollupBreakdown(ctx context.Context, r UsageRange, group st
 	if limit > 100 {
 		limit = 100
 	}
-	where := "bucket_start >= $1 and bucket_start < $2"
+	// The table only ever holds gateway rows, and filtering here keeps that
+	// assumption explicit instead of relying on the writer.
+	where := "bucket_start >= $1 and bucket_start < $2 and source = 'gateway'"
 	args := []any{r.From.Truncate(time.Hour), r.To}
 	if r.Source != nil {
 		where += " and source = $3"
@@ -954,6 +956,22 @@ from usage_rollup_hourly where source = 'gateway' and `+where+` group by 1 order
 		}
 		return g, err
 	})
+}
+
+// OldestGatewayHour reports the first hour that still has raw gateway rows, or
+// the zero value when none survive. Callers use it as the floor for a rebuild:
+// an hour whose raw rows the retention task already deleted must not be
+// re-aggregated, because the rebuild would replace a complete bucket with
+// nothing and permanently drop that hour from long-term statistics.
+func (s *Store) OldestGatewayHour(ctx context.Context) (time.Time, error) {
+	var at *time.Time
+	if err := s.Pool.QueryRow(ctx, `select min(occurred_at) from usage_events where source = 'gateway'`).Scan(&at); err != nil {
+		return time.Time{}, err
+	}
+	if at == nil {
+		return time.Time{}, nil
+	}
+	return at.UTC().Truncate(time.Hour), nil
 }
 
 // UsageSources lists every source that has reported usage, with its coverage.
