@@ -33,9 +33,6 @@ export default function UpstreamsList({
     initialFetchState?: ModelFetchState;
   } | null;
   const handoff = useHubHandoff(Boolean(createMatch));
-  // `?frame=page` gives the handoff popup (and any deep link) the form as a real
-  // page instead of an overlay, so the window can close after a save.
-  const pageFrame = new URLSearchParams(location.search).get("frame") === "page";
   const draft = handoff.prefill
     ? {
         name: handoff.prefill.name,
@@ -232,7 +229,7 @@ export default function UpstreamsList({
           initialFetch={initialFetchState}
           onSubmitOverride={createMatch && handoff.handoffId ? handoff.submit : undefined}
           lockConnection={Boolean(handoff.handoffId)}
-          frame={handoff.handoffId || pageFrame ? "page" : "drawer"}
+          frame={handoff.handoffId ? "page" : "drawer"}
           onClose={
             handoff.handoffId ? handoff.close : () => void navigate("/upstreams", { replace: true })
           }
