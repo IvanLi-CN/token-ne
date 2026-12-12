@@ -14,6 +14,7 @@ create table usage_rollup_hourly (
   requests bigint not null default 0,
   success_requests bigint not null default 0,
   failure_requests bigint not null default 0,
+  attempts bigint not null default 0,
   cost_known_requests bigint not null default 0,
   total_tokens bigint not null default 0,
   input_tokens bigint not null default 0,

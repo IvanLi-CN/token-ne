@@ -50,6 +50,7 @@
 - `GET /api/overview`、`GET /api/usage/timeseries` 与 `GET /api/usage/breakdown` MUST 支持 `include_rollup=true`：保留期之前的网关小时读汇总，近期网关事件与导入历史读原始表；同一事实 MUST NOT 同时从两处计数。
 - 1h/1d 趋势 MUST 使用汇总；5m 没有汇总表示，MUST 继续读原始事件。
 - 总览延迟 MUST 由原始样本与汇总直方图合并后计算；直方图桶 MUST 为固定对数桶，分位数按桶上界返回，MUST 在文档中说明这是估算值。
+- 平均尝试次数 MUST 在汇总区间仍然可用：汇总行保存该桶自身的 attempts，读取面按 `sum(attempts)/sum(requests)` 合并原始与汇总两侧，MUST NOT 因缺少原始行而退化为空值。
 - 统计页的区间摘要与模型排名、总览页摘要/趋势/模型与上游分布 MUST 使用汇总模式。
 
 ## Verification

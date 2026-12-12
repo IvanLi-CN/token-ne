@@ -4,9 +4,9 @@
 
 ## 已实现
 
-- `00053_usage_rollup_hourly.sql`：小时汇总表、维度唯一索引与小时索引。
-- `00054_usage_rollup_latency.sql`：固定对数桶的延迟/首字节直方图与 TTFT 总和。
-- `00055_usage_rollup_progress.sql`：持久化回填游标与待重算小时。
+- `00055_usage_rollup_hourly.sql`：小时汇总表、维度唯一索引与小时索引。
+- `00056_usage_rollup_latency.sql`：固定对数桶的延迟/首字节直方图与 TTFT 总和。
+- `00057_usage_rollup_progress.sql`：持久化回填游标与待重算小时。
 - `store.RollupUsage`：按 UTC 小时聚合网关事件，整桶 upsert，包含全部 token 维度、费用、`reasoning_effort` 与延迟直方图。
 - `store.RollupProgress` / `SetRollupResume` / `ClearRollupResume`：保留期任务用持久游标续跑并判断覆盖。
 - `retention.prune`：清理前先汇总；回填游标保证失败后从断点继续，汇总失败时跳过本次清理。
@@ -15,6 +15,9 @@
 - `GET /api/usage/rollups`：按模型、上游、下游 Key、思考等级或来源读取长期汇总。
 - `GET /api/overview?include_rollup=true`、`GET /api/usage/timeseries?include_rollup=true` 与 `GET /api/usage/breakdown?include_rollup=true`：近期网关读原始事件，保留期之前读小时汇总，导入历史继续读原始事件；1h/1d 趋势使用汇总，5m 仍读原始事件。
 - 总览 P50/P95 延迟由原始样本与汇总直方图合并后按桶上界估算；统计页区间摘要/模型排名与总览页摘要/趋势/模型与上游分布已使用汇总模式。
+- 平均尝试次数：汇总行保存 `attempts`，读取面用 `sum(attempts)/sum(requests)` 合并原始与汇总，汇总区间不再退化为空值。
+- 保留期任务的汇总在分块与迟到小时重算前续租；租约丢失时立即停止，不再继续先于清理写入。
+- `UsageRange.Now` 固定读取参考时刻，rollup cutoff 不再在方法内读实时时钟；迟到小时标记按批单语句写入。
 
 ## 已知边界
 

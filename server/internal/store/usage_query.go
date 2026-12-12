@@ -23,6 +23,20 @@ type UsageRange struct {
 	// legacy UTC-aligned buckets. Other intervals stay UTC-aligned: they are
 	// rolling windows, not calendar days.
 	Timezone string
+	// Now is the reference instant the rollup cutoff is measured from. Callers
+	// that already resolved "now" pass it so the raw/rollup split cannot drift
+	// mid-request; the zero value means the wall clock.
+	Now time.Time
+}
+
+// now returns the reference instant every rollup cutoff is measured from. An
+// explicit Now keeps a read deterministic for its caller and for tests; zero
+// falls back to the wall clock so existing callers keep their behavior.
+func (r UsageRange) now() time.Time {
+	if r.Now.IsZero() {
+		return time.Now().UTC()
+	}
+	return r.Now.UTC()
 }
 
 // window renders the window predicate starting at placeholder n, plus the
@@ -364,40 +378,40 @@ func (g *UsageGroup) normalize() {
 // usageFactsSQL unions raw events with hourly rollups. Gateway rows older than
 // the retention cutoff come from the rollup; imported rows stay raw because
 // they are permanent. Recent gateway rows stay raw to avoid double counting.
-func (s *Store) rollupCutoff() time.Time {
+func (s *Store) rollupCutoff(now time.Time) time.Time {
 	days := s.UsageRetentionDays
 	if days <= 0 {
 		days = 30
 	}
-	return time.Now().UTC().AddDate(0, 0, -days)
+	return now.UTC().AddDate(0, 0, -days)
 }
 
 func (s *Store) usageFactsSQL(r UsageRange) (string, []any) {
-	cutoff := s.rollupCutoff()
+	cutoff := s.rollupCutoff(r.now())
 	args := []any{r.From, r.To, cutoff, r.Source}
 	return `(
 select occurred_at, source, requested_model, resolved_model, upstream_id, downstream_key_id, reasoning_effort,
- request_count, success_count, failure_count, total_tokens, cost_usd,
+ request_count, success_count, failure_count, attempt_count as attempts, total_tokens, cost_usd,
  input_tokens, text_input_tokens,
  case when input_tokens is not null then cached_input_tokens end as cached_input_tokens_paired,
  case when cached_input_tokens is not null then input_tokens end as input_tokens_paired,
  cached_input_tokens, cache_write_tokens, audio_input_tokens,
  output_tokens, text_output_tokens, reasoning_tokens, audio_output_tokens,
  image_input_tokens, cached_image_input_tokens, image_output_tokens,
- duration_ms, ttft_ms, attempt_count
+ duration_ms, ttft_ms
 from usage_events
 where occurred_at >= $1 and occurred_at < $2
  and (occurred_at >= $3 or source <> 'gateway')
  and ($4::text is null or source = $4)
 union all
 select bucket_start, source, requested_model, resolved_model, upstream_id, downstream_key_id, reasoning_effort,
- requests, success_requests, failure_requests, total_tokens, cost_usd,
+ requests, success_requests, failure_requests, attempts, total_tokens, cost_usd,
  input_tokens, text_input_tokens,
  cached_input_tokens_paired, input_tokens_paired,
  cached_input_tokens, cache_write_tokens, audio_input_tokens,
  output_tokens, text_output_tokens, reasoning_tokens, audio_output_tokens,
  image_input_tokens, cached_image_input_tokens, image_output_tokens,
- null::int, null::int, null::int
+ null::int, null::int
 from usage_rollup_hourly
 where bucket_start >= $1 and bucket_start < $2 and bucket_start < $3
  and source = 'gateway'
@@ -452,7 +466,7 @@ func histogramPercentile(hist []int64, p float64) *int {
 // for old gateway hours. Imported rows stay in the raw side, matching the
 // totals union.
 func (s *Store) rollupLatency(ctx context.Context, r UsageRange) ([]int64, []int64, int64, error) {
-	cutoff := s.rollupCutoff()
+	cutoff := s.rollupCutoff(r.now())
 	args := []any{r.From, r.To, cutoff, r.Source}
 	histogram := func(valueColumn, histColumn string) ([]int64, error) {
 		query := `
@@ -522,14 +536,17 @@ select coalesce(sum(n),0)::bigint from (
 // gateway hours from usage_rollup_hourly. Latency percentiles come from the
 // merged raw/rollup histograms, not from recent raw samples alone.
 func (s *Store) UsageOverviewRollup(ctx context.Context, r UsageRange) (UsageOverview, error) {
-	if !r.From.Before(s.rollupCutoff()) {
+	if !r.From.Before(s.rollupCutoff(r.now())) {
 		return s.UsageOverview(ctx, r)
 	}
 	var v UsageOverview
 	facts, args := s.usageFactsSQL(r)
 	err := s.Pool.QueryRow(ctx, `select `+usageTotalsPaired+`,
  null::int, null::int, null::int, 0::bigint, null::int, 0::bigint, null::float8,
- avg(attempt_count) filter (where source='gateway')::float8
+ -- A rollup bucket stands for its own requests as attempts; a raw row carries
+ -- its attempt_count. Both sides contribute the same quantity, so a window
+ -- that mixes them still averages every request once.
+ sum(attempts) filter (where attempts is not null)::float8 / nullif(sum(request_count),0)
  from `+facts, args...).Scan(
 		append(v.fields(), &v.P95Latency, &v.P95TTFT, &v.P50Latency, &v.LatencySamples, &v.P50TTFT, &v.TTFTSamples,
 			&v.AvgTTFT, &v.AvgAttempts)...)
@@ -613,7 +630,7 @@ core_version,count(*)::bigint
 // gateway hours. Five-minute buckets have no rollup representation and fall
 // back to the raw query; the overview page only asks for 5m on short windows.
 func (s *Store) UsageTimeseriesRollup(ctx context.Context, r UsageRange, interval string) ([]UsagePoint, error) {
-	if !r.From.Before(s.rollupCutoff()) {
+	if !r.From.Before(s.rollupCutoff(r.now())) {
 		return s.UsageTimeseries(ctx, r, interval)
 	}
 	if interval == "5m" {
@@ -793,7 +810,7 @@ func (s *Store) UsageBreakdown(ctx context.Context, r UsageRange, group string) 
 // the long-range counterpart of UsageBreakdown: old gateway hours come from the
 // rollup, imported rows stay raw.
 func (s *Store) UsageBreakdownRollup(ctx context.Context, r UsageRange, group string) ([]UsageGroup, error) {
-	if !r.From.Before(s.rollupCutoff()) {
+	if !r.From.Before(s.rollupCutoff(r.now())) {
 		return s.UsageBreakdown(ctx, r, group)
 	}
 	var column string

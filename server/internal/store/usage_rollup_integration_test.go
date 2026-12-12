@@ -12,6 +12,13 @@ func TestRollupUsageKeepsReasoningEffortAndExcludesImportedRowsIntegration(t *te
 	ctx, s := priceTestStore(t)
 	suffix := uuid.NewString()[:8]
 	instance, version := registerUsageSource(t, ctx, s, suffix)
+	// usage_rollup_progress is one global row and ClearRollupResume only moves
+	// covered_through forward. A shared test database carries the watermark of
+	// every earlier run, so the single row is reset here or this test fails on
+	// its second run against the same database.
+	if _, err := s.Pool.Exec(ctx, `update usage_rollup_progress set resume_from = null, covered_through = null, updated_at = now() where id`); err != nil {
+		t.Fatal(err)
+	}
 
 	hour := time.Now().UTC().Truncate(time.Hour).Add(-time.Duration(744+uuid.New().ID()%10000) * time.Hour)
 	if _, err := s.Pool.Exec(ctx, `delete from usage_rollup_hourly where bucket_start = $1`, hour); err != nil {
@@ -133,6 +140,13 @@ where bucket_start = $1 and requested_model = $2`, hour, model).Scan(&highReques
 	if overview.Requests != 9 || overview.CostKnownRequests != 5 || overview.LatencySamples != 5 || overview.P95Latency == nil || *overview.P95Latency != 512 {
 		t.Fatalf("rollup overview = %+v", overview)
 	}
+	// Four gateway events at one attempt each come from the rollup buckets, and
+	// the imported row stands for five requests with attempt_count 0. The join
+	// must count every bucket's own attempts instead of dropping the rollup
+	// side, which used to leave avg_attempts null.
+	if overview.AvgAttempts == nil || *overview.AvgAttempts != float64(4)/9 {
+		t.Fatalf("rollup avg attempts = %v", overview.AvgAttempts)
+	}
 	models, err := s.UsageBreakdownRollup(ctx, UsageRange{From: hour, To: hour.Add(time.Hour)}, "model")
 	if err != nil || len(models) != 1 || models[0].Key != model || models[0].Requests != 9 {
 		t.Fatalf("rollup model breakdown = %+v err=%v", models, err)
@@ -150,12 +164,89 @@ where bucket_start = $1 and requested_model = $2`, hour, model).Scan(&highReques
 		t.Fatalf("rollup series = %+v err=%v", series, err)
 	}
 	days, err := s.UsageTimeseriesRollup(ctx, UsageRange{From: hour, To: hour.Add(2 * time.Hour), Timezone: "UTC"}, "1d")
-	if err != nil || len(days) != 1 || days[0].Requests != 9 {
+	// The two-hour window can straddle a UTC day boundary, and day buckets are
+	// filled across the whole window, so the request total is the assertion.
+	var dayRequests int64
+	for _, day := range days {
+		dayRequests += day.Requests
+	}
+	if err != nil || dayRequests != 9 {
 		t.Fatalf("rollup day series = %+v err=%v", days, err)
 	}
 	s.UsageRollupRetentionDays = 1
 	pruned, err := s.PruneUsageRollups(ctx, time.Now().UTC(), 10)
 	if err != nil || pruned < 2 {
 		t.Fatalf("pruned rollups = %d err=%v", pruned, err)
+	}
+}
+
+// TestUsageOverviewRollupSplitsRawAndRollupAtReferenceTimeIntegration pins the
+// cutoff to an explicit reference instant. The same window must count an old
+// hour from the rollup and a recent hour from raw events exactly once, which
+// only stays deterministic because UsageRange.Now removes the wall-clock read.
+func TestUsageOverviewRollupSplitsRawAndRollupAtReferenceTimeIntegration(t *testing.T) {
+	ctx, s := priceTestStore(t)
+	suffix := uuid.NewString()[:8]
+	instance, version := registerUsageSource(t, ctx, s, suffix)
+	model := "rollup-split-" + suffix
+
+	// The reference instant is the wall clock, matching what the API resolves.
+	// The old hour sits past the 30-day retention cutoff so it must be read
+	// from the rollup, and the recent hour inside it so it must be read raw.
+	reference := time.Now().UTC().Truncate(time.Hour)
+	oldHour := reference.Add(-60 * 24 * time.Hour)
+	recentHour := reference.Add(-time.Hour)
+
+	if _, err := s.Pool.Exec(ctx, `delete from usage_rollup_hourly where requested_model = $1`, model); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Pool.Exec(ctx, `delete from usage_events where requested_model = $1`, model); err != nil {
+		t.Fatal(err)
+	}
+
+	old := testEvent(instance, version, model, nil, 100, 0, 10)
+	old.OccurredAt = oldHour.Add(5 * time.Minute)
+	old.Duration = intPtr(400)
+	old.TTFT = intPtr(100)
+	ingestOne(t, ctx, s, instance, old)
+	// RollupUsage aggregates every gateway row of the hour, and a shared
+	// database may already hold unrelated rows there. The assertion below is
+	// scoped to this model, so only this test's raw row may be in that hour.
+	if _, err := s.RollupUsage(ctx, oldHour, oldHour.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	// Drop the raw old hour: its usage may now only come from the rollup.
+	if _, err := s.Pool.Exec(ctx, `delete from usage_events where requested_model = $1 and occurred_at < $2`, model, oldHour.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+
+	recent := testEvent(instance, version, model, nil, 100, 0, 10)
+	recent.OccurredAt = recentHour.Add(time.Minute)
+	recent.Duration = intPtr(500)
+	recent.TTFT = intPtr(50)
+	ingestOne(t, ctx, s, instance, recent)
+
+	gateway := "gateway"
+	window := UsageRange{From: oldHour, To: recentHour.Add(time.Hour), Now: reference, Source: &gateway}
+	s.UsageRetentionDays = 30
+	groups, err := s.UsageBreakdownRollup(ctx, window, "model")
+	if err != nil {
+		t.Fatal(err)
+	}
+	byModel := map[string]UsageTotals{}
+	for _, group := range groups {
+		byModel[group.Key] = group.UsageTotals
+	}
+	// The old hour must come from the rollup and the recent hour from raw
+	// events; neither may appear twice, so both sources contribute once.
+	if got := byModel[model]; got.Requests != 2 {
+		t.Fatalf("split requests = %d, want 2 (one rollup + one raw), all = %+v", got.Requests, byModel)
+	}
+	overview, err := s.UsageOverviewRollup(ctx, window)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if overview.AvgAttempts == nil || *overview.AvgAttempts != 1 {
+		t.Fatalf("split avg attempts = %v", overview.AvgAttempts)
 	}
 }

@@ -138,10 +138,12 @@ func (s *Service) runOnce(ctx context.Context, trigger string, audit store.Audit
 		if err := s.renewLease(ctx, TaskKey, Lease, *task.LastStartedAt); err != nil {
 			rollupErr = fmt.Errorf("lease was lost before rollup: %w", err)
 		} else {
-			rollupRows, rollupErr = s.rollupBeforePrune(ctx, now)
+			rollupRows, rollupErr = s.rollupBeforePrune(ctx, now, func() error {
+				return s.renewLease(ctx, TaskKey, Lease, *task.LastStartedAt)
+			})
 		}
 	} else {
-		rollupRows, rollupErr = s.rollupBeforePrune(ctx, now)
+		rollupRows, rollupErr = s.rollupBeforePrune(ctx, now, nil)
 	}
 	var usageEvents, rollupEvents, auditEvents, rejections int64
 	batches := 0
@@ -219,7 +221,9 @@ const rollupChunk = 24 * time.Hour
 // rollupBeforePrune aggregates complete gateway hours before any raw event is
 // deleted. The first run on an existing deployment backfills the whole
 // retained window; later runs refresh the last two hours and any dirty hours.
-func (s *Service) rollupBeforePrune(ctx context.Context, now time.Time) (int64, error) {
+// renew, when set, is called before each chunk so a long first-time backfill
+// cannot outlive the retention lease it runs under.
+func (s *Service) rollupBeforePrune(ctx context.Context, now time.Time, renew func() error) (int64, error) {
 	to := now.UTC().Truncate(time.Hour)
 	days := s.RetentionDays
 	if days <= 0 {
@@ -246,6 +250,11 @@ func (s *Service) rollupBeforePrune(ctx context.Context, now time.Time) (int64, 
 		if end.After(to) {
 			end = to
 		}
+		if renew != nil {
+			if err := renew(); err != nil {
+				return rows, fmt.Errorf("renew lease before %s: %w", start, err)
+			}
+		}
 		if err := s.Store.SetRollupResume(ctx, start); err != nil {
 			return rows, fmt.Errorf("mark rollup resume %s: %w", start, err)
 		}
@@ -261,6 +270,11 @@ func (s *Service) rollupBeforePrune(ctx context.Context, now time.Time) (int64, 
 		return rows, fmt.Errorf("list dirty rollup hours: %w", err)
 	}
 	for _, hour := range dirty {
+		if renew != nil {
+			if err := renew(); err != nil {
+				return rows, fmt.Errorf("renew lease before dirty %s: %w", hour, err)
+			}
+		}
 		if err := s.Store.SetRollupResume(ctx, hour); err != nil {
 			return rows, fmt.Errorf("mark dirty rollup %s: %w", hour, err)
 		}
