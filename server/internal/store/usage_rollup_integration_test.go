@@ -385,4 +385,5 @@ func TestUsageSourcesSpanRollupsIntegration(t *testing.T) {
 		t.Fatalf("gateway coverage starts at %s, want at or before the rolled-up hour %s",
 			gateway.FirstOccurredAt, hour)
 	}
+
 }

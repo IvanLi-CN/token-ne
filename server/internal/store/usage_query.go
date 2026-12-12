@@ -442,7 +442,7 @@ select bucket_start, source, requested_model, resolved_model, upstream_id, downs
  image_input_tokens, cached_image_input_tokens, image_output_tokens,
  null::int, null::int
 from usage_rollup_hourly
-where bucket_start >= date_trunc('hour', $1::timestamptz) and bucket_start < $2 and bucket_start < $3
+where bucket_start >= date_trunc('hour', $1::timestamptz at time zone 'UTC') at time zone 'UTC' and bucket_start < $2 and bucket_start < $3
  and source = 'gateway'
  and ($4::text is null or $4 = 'gateway')
 ) facts`, args
@@ -516,7 +516,7 @@ select kind, bucket, sum(n)::bigint from (
  select 0, (u.ordinality - 1)::int, u.n
  from usage_rollup_latency_hourly l
  cross join lateral unnest(l.duration_hist) with ordinality as u(n, ordinality)
- where l.bucket_start >= date_trunc('hour', $1::timestamptz) and l.bucket_start < $2 and l.bucket_start < $3
+ where l.bucket_start >= date_trunc('hour', $1::timestamptz at time zone 'UTC') at time zone 'UTC' and l.bucket_start < $2 and l.bucket_start < $3
   and l.source = 'gateway' and ($4::text is null or $4 = 'gateway')
  union all
  select 1, width_bucket(ttft_ms, `+latencyThresholdsSQL+`)::int, count(*)::bigint
@@ -529,7 +529,7 @@ select kind, bucket, sum(n)::bigint from (
  select 1, (u.ordinality - 1)::int, u.n
  from usage_rollup_latency_hourly l
  cross join lateral unnest(l.ttft_hist) with ordinality as u(n, ordinality)
- where l.bucket_start >= date_trunc('hour', $1::timestamptz) and l.bucket_start < $2 and l.bucket_start < $3
+ where l.bucket_start >= date_trunc('hour', $1::timestamptz at time zone 'UTC') at time zone 'UTC' and l.bucket_start < $2 and l.bucket_start < $3
   and l.source = 'gateway' and ($4::text is null or $4 = 'gateway')
  union all
  select 2, 0, coalesce(sum(ttft_ms),0)::bigint
@@ -540,7 +540,7 @@ select kind, bucket, sum(n)::bigint from (
  union all
  select 2, 0, coalesce(sum(ttft_sum_ms),0)::bigint
  from usage_rollup_latency_hourly
- where bucket_start >= date_trunc('hour', $1::timestamptz) and bucket_start < $2 and bucket_start < $3
+ where bucket_start >= date_trunc('hour', $1::timestamptz at time zone 'UTC') at time zone 'UTC' and bucket_start < $2 and bucket_start < $3
   and source = 'gateway' and ($4::text is null or $4 = 'gateway')
 ) h group by 1,2`, args...)
 	if err != nil {
@@ -961,13 +961,18 @@ from usage_rollup_hourly where source = 'gateway' and `+where+` group by 1 order
 // pruned, and a picker that only read usage_events would claim gateway usage
 // starts at the retention cutoff.
 func (s *Store) UsageSources(ctx context.Context) ([]UsageSource, error) {
+	// The same boundary the read surfaces use: gateway rows below the cutoff
+	// live in the rollup, so counting both halves would double the hours that
+	// exist in both (recent ones on every refresh, the whole window after a
+	// first backfill). Imported rows are permanent and stay raw.
+	cutoff := s.rollupCutoff(time.Now())
 	rows, err := s.Pool.Query(ctx, `select source, sum(requests)::bigint, min(first), max(last) from (
  select source, coalesce(sum(request_count),0) as requests, min(occurred_at) as first, max(occurred_at) as last
- from usage_events group by 1
+ from usage_events where source <> 'gateway' or occurred_at >= $1 group by 1
  union all
  select source, coalesce(sum(requests),0), min(bucket_start), max(bucket_start + interval '1 hour')
- from usage_rollup_hourly group by 1
-) s group by 1 order by 1`)
+ from usage_rollup_hourly where bucket_start < $1 group by 1
+) s group by 1 order by 1`, cutoff)
 	if err != nil {
 		return nil, err
 	}
@@ -1174,7 +1179,10 @@ func (s *Store) PruneUsageRollups(ctx context.Context, now time.Time, limit int)
 	if days > 36500 {
 		days = 36500
 	}
-	cutoff := now.Add(-time.Duration(days) * 24 * time.Hour)
+	// Floored to the hour: the read surfaces keep every bucket at or above the
+	// rounded-up cutoff, and deleting the bucket that straddles the raw cutoff
+	// would blank the oldest hour of every long window.
+	cutoff := now.UTC().Add(-time.Duration(days) * 24 * time.Hour).Truncate(time.Hour)
 	if limit < 1 || limit > 10000 {
 		return 0, errors.New("prune limit must be between 1 and 10000")
 	}

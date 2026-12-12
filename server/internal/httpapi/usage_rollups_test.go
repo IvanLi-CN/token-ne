@@ -81,14 +81,7 @@ func TestTimeseriesFiveMinuteGuardUsesRoundedCutoff(t *testing.T) {
 	_, repo, cfg, cookie := testAPI(t)
 	h := NewRouterWithUsage(cfg, repo, metrics.New())
 
-	days := cfg.UsageRetentionDays
-	if days <= 0 {
-		days = 30
-	}
-	cutoff := time.Now().UTC().AddDate(0, 0, -days)
-	if aligned := cutoff.Truncate(time.Hour); !aligned.Equal(cutoff) {
-		cutoff = aligned.Add(time.Hour)
-	}
+	cutoff := store.RollupCutoff(time.Now(), cfg.UsageRetentionDays)
 
 	inside := cutoff.Add(time.Hour).Format(time.RFC3339)
 	w := request(h, cfg, cookie, "GET", "/api/usage/timeseries?interval=5m&include_rollup=1&from="+inside, "")
