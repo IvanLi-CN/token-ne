@@ -77,6 +77,12 @@ jobs:
             source="${tagname}"
           else
             tags=$(git tag --points-at "${RUN_SHA}" --list 'v*')
+            # A pre-release tag never publishes the demo site: the site follows
+            # final releases only (ADR 0051).
+            if grep -qE '^v[0-9]+\.[0-9]+\.[0-9]+-rc\.[0-9]+$' <<<"${tags}"; then
+              echo "release commit carries a pre-release tag; the demo site does not follow it"
+              exit 0
+            fi
             test "$(grep -cE '^v[0-9]+\.[0-9]+\.[0-9]+$' <<<"${tags}" || true)" = "1" || {
               echo "release commit ${RUN_SHA} carries no single final tag: ${tags}" >&2
               exit 1
