@@ -34,6 +34,8 @@ type fakeStore struct {
 	dirtyHours       []time.Time
 	dirtyErr         error
 	rollupFrom       []time.Time
+	rollupTo         []time.Time
+	rollupFailFrom   *time.Time
 	resumeCalls      []time.Time
 	clearCovered     []time.Time
 	started          []string
@@ -103,8 +105,12 @@ func (f *fakeStore) RenewScheduledTaskLease(context.Context, string, time.Durati
 	return f.renewErr
 }
 
-func (f *fakeStore) RollupUsage(_ context.Context, from, _ time.Time) (int64, error) {
+func (f *fakeStore) RollupUsage(_ context.Context, from, to time.Time) (int64, error) {
 	f.rollupFrom = append(f.rollupFrom, from)
+	f.rollupTo = append(f.rollupTo, to)
+	if f.rollupFailFrom != nil && from.Equal(*f.rollupFailFrom) {
+		return 0, errors.New("rollup chunk failed")
+	}
 	return f.rollupRows, f.rollupErr
 }
 
@@ -187,6 +193,9 @@ func TestScheduledRunPrunesAndSchedulesNext(t *testing.T) {
 	}
 	if fake.usageCalls != 3 || fake.auditCalls != 3 {
 		t.Fatalf("prune calls usage=%d audit=%d, want 3 each", fake.usageCalls, fake.auditCalls)
+	}
+	if fake.rollupPruneCalls != 3 {
+		t.Fatalf("rollup prune calls = %d, want 3", fake.rollupPruneCalls)
 	}
 	// One renewal before the rollup, one per rollup chunk and dirty hour, then
 	// one before each prune batch.
@@ -318,8 +327,12 @@ func TestRollupFailureSkipsPrune(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "rollup usage before prune") {
 		t.Fatalf("run error = %v", err)
 	}
-	if fake.usageCalls != 0 || fake.auditCalls != 0 {
-		t.Fatalf("prune ran after rollup failure: usage=%d audit=%d", fake.usageCalls, fake.auditCalls)
+	if fake.usageCalls != 0 || fake.auditCalls != 0 || fake.rollupPruneCalls != 0 {
+		t.Fatalf("prune ran after rollup failure: usage=%d rollups=%d audit=%d",
+			fake.usageCalls, fake.rollupPruneCalls, fake.auditCalls)
+	}
+	if len(fake.clearCovered) != 0 {
+		t.Fatalf("covered cursor advanced after a failed rollup: %v", fake.clearCovered)
 	}
 	if run.Status != "failed" || fake.finishArgs.success {
 		t.Fatalf("run=%q finish success=%v", run.Status, fake.finishArgs.success)
@@ -377,6 +390,16 @@ func TestRollupRenewsLeaseForEveryBackfillChunk(t *testing.T) {
 	if renews != len(fake.rollupFrom) {
 		t.Fatalf("renews = %d, chunks = %d: every chunk must renew first", renews, len(fake.rollupFrom))
 	}
+	// Chunks must tile the whole backfill with no gap and no overlap: a gap
+	// hour would be pruned without ever being aggregated.
+	for i := 1; i < len(fake.rollupFrom); i++ {
+		if !fake.rollupFrom[i].Equal(fake.rollupTo[i-1]) {
+			t.Fatalf("chunk %d starts at %s but the previous ended at %s", i, fake.rollupFrom[i], fake.rollupTo[i-1])
+		}
+	}
+	if !fake.rollupTo[len(fake.rollupTo)-1].Equal(now) {
+		t.Fatalf("last chunk ends at %s, want %s", fake.rollupTo[len(fake.rollupTo)-1], now)
+	}
 	if rows != int64(len(fake.rollupFrom)) {
 		t.Fatalf("rows = %d, chunks = %d", rows, len(fake.rollupFrom))
 	}
@@ -396,5 +419,31 @@ func TestRollupStopsWhenLeaseRenewalFails(t *testing.T) {
 	}
 	if len(fake.rollupFrom) != 0 {
 		t.Fatalf("aggregated %d chunks after a lost lease", len(fake.rollupFrom))
+	}
+	if len(fake.clearCovered) != 0 {
+		t.Fatalf("covered cursor advanced after a lost lease: %v", fake.clearCovered)
+	}
+}
+
+// A failed chunk must leave the durable cursor on the failed hour: the next run
+// resumes there instead of skipping the unaggregated hours and pruning them.
+func TestRollupFailureKeepsCursorOnFailedHour(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Hour)
+	fake := &fakeStore{rollupRows: 1}
+	service := &Service{Store: fake, RetentionDays: 30}
+
+	// Fail the second chunk of the first backfill.
+	first := now.AddDate(0, 0, -30)
+	failed := first.Add(24 * time.Hour)
+	fake.rollupFailFrom = &failed
+
+	if _, err := service.rollupBeforePrune(context.Background(), now, nil); err == nil {
+		t.Fatal("expected the second chunk to fail")
+	}
+	if len(fake.resumeCalls) != 2 || !fake.resumeCalls[1].Equal(failed) {
+		t.Fatalf("resume marks = %v, want the failed hour %s last", fake.resumeCalls, failed)
+	}
+	if len(fake.clearCovered) != 0 {
+		t.Fatalf("covered cursor advanced after a failed chunk: %v", fake.clearCovered)
 	}
 }

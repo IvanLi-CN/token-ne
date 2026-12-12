@@ -181,21 +181,29 @@ where bucket_start = $1 and requested_model = $2`, hour, model).Scan(&highReques
 }
 
 // TestUsageOverviewRollupSplitsRawAndRollupAtReferenceTimeIntegration pins the
-// cutoff to an explicit reference instant. The same window must count an old
-// hour from the rollup and a recent hour from raw events exactly once, which
-// only stays deterministic because UsageRange.Now removes the wall-clock read.
+// cutoff to an explicit reference instant that is deliberately not hour
+// aligned. The API passes a bare time.Now(), so the rollup cutoff lands inside
+// an hour; the raw branch and the rollup branch must still count every request
+// exactly once across that boundary.
 func TestUsageOverviewRollupSplitsRawAndRollupAtReferenceTimeIntegration(t *testing.T) {
 	ctx, s := priceTestStore(t)
 	suffix := uuid.NewString()[:8]
 	instance, version := registerUsageSource(t, ctx, s, suffix)
 	model := "rollup-split-" + suffix
 
-	// The reference instant is the wall clock, matching what the API resolves.
-	// The old hour sits past the 30-day retention cutoff so it must be read
-	// from the rollup, and the recent hour inside it so it must be read raw.
-	reference := time.Now().UTC().Truncate(time.Hour)
-	oldHour := reference.Add(-60 * 24 * time.Hour)
-	recentHour := reference.Add(-time.Hour)
+	// The reference instant is the wall clock, matching what the API resolves,
+	// and keeps its minutes so the 30-day cutoff falls inside an hour.
+	reference := time.Now().UTC().Truncate(time.Hour).Add(37 * time.Minute)
+	oldHour := reference.Add(-60 * 24 * time.Hour).Truncate(time.Hour)
+	recentHour := reference.Add(-time.Hour).Truncate(time.Hour)
+	// The cutoff hour is the hour that contains reference-30d. It ends at or
+	// below the aligned cutoff, so the rollup owns it wholly; a minute-accurate
+	// cutoff would leave its tail to the raw branch as well.
+	cutoff := reference.AddDate(0, 0, -30).Truncate(time.Hour)
+	boundaryHour := cutoff
+	// A whole hour strictly after the cutoff: raw events there are the only
+	// source, because the retention task would never have pruned them.
+	recentHour = cutoff.Add(2 * time.Hour)
 
 	if _, err := s.Pool.Exec(ctx, `delete from usage_rollup_hourly where requested_model = $1`, model); err != nil {
 		t.Fatal(err)
@@ -209,14 +217,25 @@ func TestUsageOverviewRollupSplitsRawAndRollupAtReferenceTimeIntegration(t *test
 	old.Duration = intPtr(400)
 	old.TTFT = intPtr(100)
 	ingestOne(t, ctx, s, instance, old)
-	// RollupUsage aggregates every gateway row of the hour, and a shared
-	// database may already hold unrelated rows there. The assertion below is
-	// scoped to this model, so only this test's raw row may be in that hour.
+
+	// One event in the hour the cutoff falls in. Its bucket sits entirely below
+	// the aligned cutoff, so the rollup branch owns it and the raw branch must
+	// not count it a second time.
+	boundary := testEvent(instance, version, model, nil, 100, 0, 10)
+	boundary.OccurredAt = boundaryHour.Add(50 * time.Minute)
+	boundary.Duration = intPtr(300)
+	boundary.TTFT = intPtr(60)
+	ingestOne(t, ctx, s, instance, boundary)
+
 	if _, err := s.RollupUsage(ctx, oldHour, oldHour.Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
-	// Drop the raw old hour: its usage may now only come from the rollup.
-	if _, err := s.Pool.Exec(ctx, `delete from usage_events where requested_model = $1 and occurred_at < $2`, model, oldHour.Add(time.Hour)); err != nil {
+	if _, err := s.RollupUsage(ctx, boundaryHour, boundaryHour.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	// Only the pinned rows may live in these hours; the shared database could
+	// otherwise contribute unrelated gateway rows to the same buckets.
+	if _, err := s.Pool.Exec(ctx, `delete from usage_events where requested_model = $1 and occurred_at < $2`, model, recentHour); err != nil {
 		t.Fatal(err)
 	}
 
@@ -237,14 +256,21 @@ func TestUsageOverviewRollupSplitsRawAndRollupAtReferenceTimeIntegration(t *test
 	for _, group := range groups {
 		byModel[group.Key] = group.UsageTotals
 	}
-	// The old hour must come from the rollup and the recent hour from raw
-	// events; neither may appear twice, so both sources contribute once.
-	if got := byModel[model]; got.Requests != 2 {
-		t.Fatalf("split requests = %d, want 2 (one rollup + one raw), all = %+v", got.Requests, byModel)
+	// Old hour from the rollup, the cutoff hour from the rollup once, the hour
+	// after it from raw events once. A minute-accurate cutoff would have
+	// counted the cutoff hour twice.
+	if got := byModel[model]; got.Requests != 3 {
+		t.Fatalf("split requests = %d, want 3 (old rollup + cutoff rollup + raw), all = %+v", got.Requests, byModel)
 	}
 	overview, err := s.UsageOverviewRollup(ctx, window)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if overview.Requests != 3 {
+		t.Fatalf("split overview requests = %d, want 3", overview.Requests)
+	}
+	if overview.LatencySamples != 3 {
+		t.Fatalf("split latency samples = %d, want 3 (boundary counted once)", overview.LatencySamples)
 	}
 	if overview.AvgAttempts == nil || *overview.AvgAttempts != 1 {
 		t.Fatalf("split avg attempts = %v", overview.AvgAttempts)

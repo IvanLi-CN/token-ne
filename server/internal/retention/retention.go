@@ -237,9 +237,18 @@ func (s *Service) rollupBeforePrune(ctx context.Context, now time.Time, renew fu
 	from := to.Add(-2 * time.Hour)
 	switch {
 	case progress.ResumeFrom != nil:
-		from = progress.ResumeFrom.UTC()
-	case progress.CoveredThrough == nil || progress.CoveredThrough.Before(cutoff):
+		// A durable cursor is never moved forward: the cutoff keeps advancing
+		// while the cursor waits, and clamping it to the newer cutoff would skip
+		// the unaggregated hours in between and then prune their raw rows.
+		if at := progress.ResumeFrom.UTC(); at.Before(from) {
+			from = at
+		}
+	case progress.CoveredThrough == nil:
 		from = cutoff
+	case progress.CoveredThrough.Before(from):
+		// The covered watermark, not the moving cutoff, bounds how far back a
+		// refresh has to walk; hours already covered stay covered.
+		from = progress.CoveredThrough.UTC()
 	}
 	if from.Before(cutoff) {
 		from = cutoff
@@ -265,7 +274,11 @@ func (s *Service) rollupBeforePrune(ctx context.Context, now time.Time, renew fu
 		rows += n
 		start = end
 	}
-	dirty, err := s.Store.DirtyRollupHours(ctx, cutoff, to)
+	// The hour starting at cutoff straddles the minute-accurate prune line, so
+	// re-aggregating it would replace a complete bucket with the surviving part
+	// of one. Dirty refreshes start at the first whole retained hour.
+	dirtyFrom := cutoff.Add(time.Hour)
+	dirty, err := s.Store.DirtyRollupHours(ctx, dirtyFrom, to)
 	if err != nil {
 		return rows, fmt.Errorf("list dirty rollup hours: %w", err)
 	}

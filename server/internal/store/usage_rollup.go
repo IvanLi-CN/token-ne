@@ -4,10 +4,14 @@ import (
 	"context"
 	"errors"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 )
 
 // latencyThresholdsSQL defines the fixed log-scale histogram buckets. With 21
-// thresholds width_bucket returns 0..22; bucket 0 is <1ms and 22 is >=1h.
+// thresholds width_bucket returns 0..21; bucket 0 is <1ms, bucket 20 is
+// [524288,1048576) and bucket 21 is >=1048576ms. The reader keeps a 23rd slot
+// so the array length stays fixed even if the last threshold is raised.
 const latencyThresholdsSQL = `ARRAY[1,2,4,8,16,32,64,128,256,512,1024,2048,4096,8192,16384,32768,65536,131072,262144,524288,1048576]`
 
 // RollupUsage aggregates complete gateway hours into usage_rollup_hourly.
@@ -25,6 +29,16 @@ func (s *Store) RollupUsage(ctx context.Context, from, to time.Time) (int64, err
 		return 0, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+	// Dirty hours are read before the aggregates so a mark written by an event
+	// that commits mid-run is not cleared by this transaction, and the hour is
+	// deleted before it is rebuilt so nothing stale survives.
+	dirty, err := dirtyHoursIn(ctx, tx, from, to)
+	if err != nil {
+		return 0, err
+	}
+	if err := deleteHourBuckets(ctx, tx, from, to); err != nil {
+		return 0, err
+	}
 	tag, err := tx.Exec(ctx, `
 insert into usage_rollup_hourly (
  bucket_start, source, requested_model, resolved_model, upstream_id, downstream_key_id, reasoning_effort,
@@ -128,13 +142,50 @@ on conflict (bucket_start, source) do update set
 	if _, err := tx.Exec(ctx, latencySQL, from, to); err != nil {
 		return 0, err
 	}
-	if _, err := tx.Exec(ctx, `delete from usage_rollup_dirty_hours where bucket_start >= $1 and bucket_start < $2`, from, to); err != nil {
-		return 0, err
+	if len(dirty) > 0 {
+		if _, err := tx.Exec(ctx, `delete from usage_rollup_dirty_hours where bucket_start = any($1::timestamptz[])`, dirty); err != nil {
+			return 0, err
+		}
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return 0, err
 	}
 	return tag.RowsAffected(), nil
+}
+
+// dirtyHoursIn lists the dirty marks inside [from, to) as this transaction
+// sees them. The marks are captured before the aggregates run so a mark
+// written later, by an event this pass never read, survives for the next pass.
+func dirtyHoursIn(ctx context.Context, tx pgx.Tx, from, to time.Time) ([]time.Time, error) {
+	rows, err := tx.Query(ctx, `select bucket_start from usage_rollup_dirty_hours
+where bucket_start >= $1 and bucket_start < $2`, from, to)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []time.Time
+	for rows.Next() {
+		var at time.Time
+		if err := rows.Scan(&at); err != nil {
+			return nil, err
+		}
+		out = append(out, at.UTC())
+	}
+	return out, rows.Err()
+}
+
+// deleteHourBuckets drops every bucket of [from, to) so the following inserts
+// rebuild each hour from its current raw rows. Without it a dimension
+// combination that vanished from the hour (a corrected resolved_model, a
+// deleted attempt) has no row in the aggregate and survives as a phantom
+// bucket that every later read still sums.
+func deleteHourBuckets(ctx context.Context, tx pgx.Tx, from, to time.Time) error {
+	for _, table := range []string{"usage_rollup_hourly", "usage_rollup_latency_hourly"} {
+		if _, err := tx.Exec(ctx, `delete from `+table+` where bucket_start >= $1 and bucket_start < $2`, from, to); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // RollupProgress is the durable cursor used before pruning. ResumeFrom is set

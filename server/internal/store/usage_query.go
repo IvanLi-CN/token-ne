@@ -329,7 +329,11 @@ const usageTotals = `coalesce(sum(request_count),0),
 const usageTotalsPaired = `coalesce(sum(request_count),0),
  coalesce(sum(total_tokens),0)::text,
  sum(cost_usd)::float8,
- coalesce(sum(request_count) filter (where cost_usd is not null),0),
+ -- Both sides carry an explicit count: a raw row knows its own cost, while a
+ -- rollup bucket carries the exact number of requests whose cost is known.
+ -- Deriving it from the bucket's nullable total would credit every request in
+ -- a partly priced hour.
+ coalesce(sum(cost_known_requests),0),
  coalesce(sum(success_count),0),
  coalesce(sum(failure_count),0),
  coalesce(sum(input_tokens),0),
@@ -375,23 +379,40 @@ func (g *UsageGroup) normalize() {
 	g.CostPerMillionTokens = &v
 }
 
-// usageFactsSQL unions raw events with hourly rollups. Gateway rows older than
-// the retention cutoff come from the rollup; imported rows stay raw because
-// they are permanent. Recent gateway rows stay raw to avoid double counting.
+// rollupCutoff is the first whole hour served from the rollup: the first hour
+// that starts at or after the retention cutoff. Every earlier bucket ends at
+// or before the cutoff and is complete; raw gateway rows at or after it stay
+// raw. Aligning to the next hour on purpose keeps the hour containing the
+// minute-accurate cutoff out of both halves, which would otherwise count it
+// twice.
 func (s *Store) rollupCutoff(now time.Time) time.Time {
 	days := s.UsageRetentionDays
 	if days <= 0 {
 		days = 30
 	}
-	return now.UTC().AddDate(0, 0, -days)
+	cutoff := now.UTC().AddDate(0, 0, -days)
+	if aligned := cutoff.Truncate(time.Hour); aligned.Equal(cutoff) {
+		return cutoff
+	}
+	return cutoff.Truncate(time.Hour).Add(time.Hour)
 }
 
+// usageFactsSQL unions raw events with hourly rollups. Gateway rows before the
+// rollup cutoff come from the rollup; imported rows stay raw because they are
+// permanent. Recent gateway rows stay raw to avoid double counting.
+//
+// The rollup branch lowers its lower bound to the hour containing r.From: a
+// bucket starts on the hour, so a mid-hour From would otherwise drop the first
+// hour of a long range entirely. The caller's window is minute-accurate for the
+// raw branch and the oldest bucket may reach slightly before From, which is the
+// same hour granularity every rollup surface already reports at.
 func (s *Store) usageFactsSQL(r UsageRange) (string, []any) {
 	cutoff := s.rollupCutoff(r.now())
-	args := []any{r.From, r.To, cutoff, r.Source}
+	args := []any{r.From.Truncate(time.Hour), r.To, cutoff, r.Source}
 	return `(
 select occurred_at, source, requested_model, resolved_model, upstream_id, downstream_key_id, reasoning_effort,
  request_count, success_count, failure_count, attempt_count as attempts, total_tokens, cost_usd,
+ case when cost_usd is not null then request_count else 0 end as cost_known_requests,
  input_tokens, text_input_tokens,
  case when input_tokens is not null then cached_input_tokens end as cached_input_tokens_paired,
  case when cached_input_tokens is not null then input_tokens end as input_tokens_paired,
@@ -406,6 +427,7 @@ where occurred_at >= $1 and occurred_at < $2
 union all
 select bucket_start, source, requested_model, resolved_model, upstream_id, downstream_key_id, reasoning_effort,
  requests, success_requests, failure_requests, attempts, total_tokens, cost_usd,
+ cost_known_requests,
  input_tokens, text_input_tokens,
  cached_input_tokens_paired, input_tokens_paired,
  cached_input_tokens, cache_write_tokens, audio_input_tokens,
@@ -467,7 +489,7 @@ func histogramPercentile(hist []int64, p float64) *int {
 // totals union.
 func (s *Store) rollupLatency(ctx context.Context, r UsageRange) ([]int64, []int64, int64, error) {
 	cutoff := s.rollupCutoff(r.now())
-	args := []any{r.From, r.To, cutoff, r.Source}
+	args := []any{r.From.Truncate(time.Hour), r.To, cutoff, r.Source}
 	histogram := func(valueColumn, histColumn string) ([]int64, error) {
 		query := `
 select bucket, sum(n)::bigint from (
