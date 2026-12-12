@@ -145,6 +145,9 @@ export function useHubHandoff(createMatch: boolean) {
         settled.current = true;
         setError("HUB Companion 已取消该创建流程。");
         finish(new Error("HUB Companion 已取消该创建流程。"));
+        // The parent has already abandoned the flow and stopped listening, so the
+        // window must not stay open: `close()` is a no-op once settled.
+        window.close();
         return;
       }
     };
