@@ -35,7 +35,9 @@ import RecalcTaskPage from "../pages/system/tasks/recalc";
 import SystemModelsPage from "../pages/system-models";
 import SystemModelEditPage from "../pages/system-models/edit";
 import UpstreamPage from "../pages/upstreams";
+import UpstreamHubHandoffPage from "../pages/upstreams/hub-handoff";
 import UpstreamsTrashPage from "../pages/upstreams/trash";
+import { HubHandoffLayout } from "./hub-handoff-layout";
 import { RequestsRedirect, StatsRedirect } from "./legacy-redirects";
 import { LiveRoutes } from "./live-routes";
 import { AppShell } from "./shell";
@@ -80,6 +82,26 @@ function NotFound() {
 
 export const routes: RouteObject[] = [
   { path: "/login", Component: LoginPage, ErrorBoundary: RouteError },
+  // HUB Companion opens these in its own window. They sit outside `AppShell` so
+  // the window holds the form and nothing else, and the window can close itself
+  // once the save is confirmed.
+  {
+    Component: HubHandoffLayout,
+    loader: sessionLoader,
+    ErrorBoundary: RouteError,
+    HydrateFallback: () => (
+      <main id="main-content" tabIndex={-1} className="hub-handoff-main">
+        <Spinner label="正在验证会话" />
+      </main>
+    ),
+    children: [
+      { path: "/upstreams/hub-handoff/new", Component: UpstreamHubHandoffPage },
+      {
+        path: "/upstreams/hub-handoff/:upstream_id/edit",
+        Component: UpstreamHubHandoffPage,
+      },
+    ],
+  },
   {
     id: "app",
     path: "/",

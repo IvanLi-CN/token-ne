@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { Link, useLocation, useMatch, useNavigate } from "react-router";
 import { FieldFailure } from "../../components/field-errors";
 import { Button, ErrorState, PageTitle, Spinner } from "../../components/primitives";
@@ -11,7 +11,6 @@ import { ManagementTable } from "../models/management-table";
 import { type Capability, egressApi, type Upstream, type UpstreamDraft, upstreamsApi } from "./api";
 import type { ModelFetchState } from "./binding-editor";
 import { UpstreamCatalogDialog } from "./catalog";
-import { useHubHandoff } from "./hub-handoff";
 import { upstreamColumns } from "./upstream-columns";
 import { UpstreamEditor } from "./upstream-editor";
 
@@ -32,21 +31,21 @@ export default function UpstreamsList({
     initialCapabilities?: readonly Capability[];
     initialFetchState?: ModelFetchState;
   } | null;
-  const handoff = useHubHandoff(Boolean(createMatch));
-  // `?frame=page` gives the handoff popup (and any deep link) the form as a real
-  // page instead of an overlay, so the window can close after a save.
-  const pageFrame = new URLSearchParams(location.search).get("frame") === "page";
-  const draft = handoff.prefill
-    ? {
-        name: handoff.prefill.name,
-        base_url: handoff.prefill.base_url,
-        api_key: handoff.prefill.api_key,
-      }
-    : locationState?.upstreamDraft;
-  const initialCapabilities = handoff.prefill?.capabilities ?? locationState?.initialCapabilities;
-  const initialFetchState = handoff.prefill
-    ? { status: "success" as const, models: handoff.prefill.candidates, at: Date.now() }
-    : locationState?.initialFetchState;
+  // An older HUB Companion build still opens `/upstreams/new?hub_handoff=<id>`.
+  // The handoff form has its own page now, so forward that URL there instead of
+  // rendering a form without a heading or a way to cancel.
+  const legacyHandoff = createMatch
+    ? new URLSearchParams(location.search).get("hub_handoff")
+    : null;
+  useEffect(() => {
+    if (!legacyHandoff) return;
+    void navigate(`/upstreams/hub-handoff/new?hub_handoff=${encodeURIComponent(legacyHandoff)}`, {
+      replace: true,
+    });
+  }, [legacyHandoff, navigate]);
+  const draft = locationState?.upstreamDraft;
+  const initialCapabilities = locationState?.initialCapabilities;
+  const initialFetchState = locationState?.initialFetchState;
   const upstreams = useQuery({
     queryKey: queryKeys.upstreams,
     queryFn: ({ signal }) => upstreamsApi.list(signal),
@@ -62,16 +61,8 @@ export default function UpstreamsList({
   const editing = editMatch
     ? upstreams.data?.find((upstream) => upstream.id === editMatch.params.upstream_id)
     : undefined;
-  const editorOpen = Boolean((createMatch && (!handoff.handoffId || handoff.prefill)) || editing);
+  const editorOpen = Boolean(createMatch || editing);
   const [missingNotice, setMissingNotice] = useState(false);
-  const doneHeadingRef = useRef<HTMLHeadingElement | null>(null);
-  // The handoff creates the upstream through HUB Companion, so this page never
-  // runs upstreamsApi.create and the list would still show the pre-save state.
-  useEffect(() => {
-    if (!handoff.done) return;
-    void client.invalidateQueries({ queryKey: queryKeys.upstreams });
-    doneHeadingRef.current?.focus();
-  }, [handoff.done, client]);
   // A stale or unknown edit link returns to the list once the list has loaded.
   useEffect(() => {
     if (!editMatch || !upstreams.isSuccess || editing) return;
@@ -110,25 +101,6 @@ export default function UpstreamsList({
   return (
     <>
       {!embedded && <PageTitle title="上游" />}
-      {createMatch && handoff.handoffId && !handoff.prefill ? (
-        <section className="surface-card" style={{ marginBottom: 16 }}>
-          <div className="panel-heading">
-            <div>
-              <h2>等待 HUB Companion</h2>
-              <p className="muted">正在从 HUB Companion 获取预填信息；请不要关闭本窗口。</p>
-            </div>
-          </div>
-          <div className="px-5 pb-5">
-            {handoff.error ? (
-              <p role="alert" className="field-error">
-                {handoff.error}
-              </p>
-            ) : (
-              <Spinner label="正在等待预填信息" />
-            )}
-          </div>
-        </section>
-      ) : null}
       <section className="surface-card">
         <div className="panel-heading">
           <div>
@@ -202,47 +174,15 @@ export default function UpstreamsList({
           />
         </div>
       </section>
-      {handoff.handoffId && handoff.done ? (
-        <section className="card flex flex-col gap-4 p-6" role="status">
-          <h2 ref={doneHeadingRef} className="text-lg font-semibold" tabIndex={-1}>
-            上游已创建
-          </h2>
-          <p className="text-sm text-muted-foreground">
-            {handoff.done.name
-              ? `「${handoff.done.name}」已通过 token-ne 创建完成。`
-              : "上游已通过 token-ne 创建完成。"}
-            HUB Companion 已在 HUB 侧显示结果。请手动关闭本窗口。
-          </p>
-          <div className="flex flex-wrap gap-2">
-            <Link className="button button-secondary rounded-xl" to="/upstreams">
-              查看上游列表
-            </Link>
-            <Button type="button" onClick={handoff.dismiss}>
-              关闭本窗口
-            </Button>
-          </div>
-        </section>
-      ) : null}
-      {!(createMatch && handoff.handoffId && handoff.done) && editorOpen && (
+      {editorOpen && (
         <UpstreamEditor
           key={location.key}
           upstream={createMatch ? null : (editing ?? null)}
           draft={createMatch ? draft : undefined}
           initialCapabilities={createMatch ? initialCapabilities : undefined}
           initialFetch={initialFetchState}
-          onSubmitOverride={createMatch && handoff.handoffId ? handoff.submit : undefined}
-          lockConnection={Boolean(handoff.handoffId)}
-          frame={handoff.handoffId || pageFrame ? "page" : "drawer"}
-          onClose={
-            handoff.handoffId ? handoff.close : () => void navigate("/upstreams", { replace: true })
-          }
-          onSaved={
-            handoff.handoffId
-              ? async () => {
-                  handoff.settle();
-                }
-              : refresh
-          }
+          onClose={() => void navigate("/upstreams", { replace: true })}
+          onSaved={refresh}
         />
       )}
       {editMatch && !editorOpen && !upstreams.isSuccess && (

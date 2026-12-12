@@ -423,3 +423,23 @@ kbd {
   min-width: 36px;
   max-width: 148px;
 }
+
+/* The HUB Companion window renders outside AppShell, so this layout supplies the
+   page frame the shell would otherwise provide. */
+.hub-handoff-main {
+  min-height: 100dvh;
+  width: 100%;
+  max-width: 960px;
+  margin: 0 auto;
+  padding: 32px 32px 64px;
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  box-sizing: border-box;
+}
+@media (max-width: 640px) {
+  .hub-handoff-main {
+    padding: 20px 16px 48px;
+    gap: 20px;
+  }
+}

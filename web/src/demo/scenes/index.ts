@@ -502,6 +502,10 @@ export function scenePathMatches(scene: SceneId, pathname: string, hash = ""): b
   // working while the production router redirects them to the new anchors.
   if (scene === "system-api-keys" && path === "/system/api-keys") return true;
   if (scene === "keys" && path === "/system/downstream-keys") return true;
+  // The HUB handoff page is the same form scene without the list around it.
+  if (scene === "upstreams-new" && path === "/upstreams/hub-handoff/new") return true;
+  if (scene === "upstreams-edit" && /^\/upstreams\/hub-handoff\/[^/]+\/edit$/.test(path))
+    return true;
   const target = sceneTarget(scene);
   if (!matchPath(target.pattern, path)) return false;
   return target.hash ? hash === `#${target.hash}` : true;
