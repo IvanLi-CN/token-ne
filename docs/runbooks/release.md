@@ -9,6 +9,8 @@
 - 已确认当前没有其他 release workflow 在运行；workflow 使用 `concurrency: release` 串行化。
 - GHCR 新 package 的默认可见性是 private；首次推送后必须在 GitHub package settings 中把 `token-ne-core` 与 `token-ne-api` 改为 public。控制面匿名拉取依赖 public，release workflow 会在创建 GitHub Release 前用匿名 `docker pull` 校验精确标签和 `latest`；未公开时发布会失败。
 - 当前仓库没有 tag protection；如果以后添加 `v*` ruleset，必须允许 Actions 创建 tag。
+- `main` 是 PR-only：规则集 `main-ci-gate` 要求 `pull_request`、9 个 required status checks、`required_signatures`、禁止删除与强制推送。直接 push 到 `main` 会被拒绝。
+- 仓内质量门禁真相是 `.github/quality-gates.json`；修改 required checks 后必须同步规则集，并让 `check_quality_gates.py` 报告 `status: ok`。
 
 ## 正常发布
 
@@ -77,6 +79,13 @@ curl -fsS https://$PUBLIC_DOMAIN/api/version
 - `latest` 只向前移动；恢复旧版本的同 identity 发布时，如果当前 `latest` 已是更高版本，workflow 不把通道回退。
 - GitHub Release 只在两个镜像都成功后创建；已存在时跳过重复创建。
 - 不删除 tag、不移动 tag、不重新计算 successor、不生成下一个版本。
+
+### 失败通知
+
+- 失败时 `failure-context` 会把 `release-context` 转存为 `release-failure` artifact；`notify-failure` 在 run summary 写出 metadata-only 上下文（repository、workflow、run URL、`source_sha`、`run_attempt`、`actor`、`target`、已解析或 `unresolved` 的 `version`/`tag`/`recovery`）。
+- transport 是 GitHub 原生：run 结论为 failure，由 GitHub 通知设置送达。`.github/release-failure-notification.json` 记录选择与 workflow allowlist，无 secret、无外部 notifier、不 checkout 调用方代码。
+- 通知只提供上下文，不重试、不发布、不改 identity；恢复仍按上面同一 identity 的步骤执行。
+- 新增 workflow 时必须同步 `.github/release-failure-notification.json` 的分类，否则 `ops/release/test_release_failure_notification_contract.py` 会失败。
 
 ## Web demo 站点
 
