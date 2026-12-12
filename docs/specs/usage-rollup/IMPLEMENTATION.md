@@ -2,12 +2,22 @@
 
 > 当前有效规范仍以 `./SPEC.md` 为准。
 
+## 需求覆盖
+
+| 需求 | 状态 | 落点 |
+|---|---|---|
+|REQ-ROLLUP-001|已实现|`00055_usage_rollup_hourly.sql`、`store.RollupUsage`、`retention.RollupBeforePrune` 的清理前汇总|
+|REQ-ROLLUP-002|已实现|`reasoning_effort` 维度列、`group_by=reasoning_effort` 与统计页思考等级区|
+|REQ-ROLLUP-003|已实现|整小时删除重建、`usage_rollup_progress` 游标、`usage_rollup_dirty_hours` 迟到重算|
+|REQ-ROLLUP-004|已实现|`RollupBeforePrune` 先于任何 `PruneUsage`、`api retention prune` 走同一入口、失败即停止|
+|REQ-ROLLUP-005|已实现|`RollupCutoff` 统一分界、`include_rollup` 读面、`/api/usage/rollups` 长期查询、`USAGE_ROLLUP_RETENTION_DAYS`|
+
 ## 已实现
 
 - `00055_usage_rollup_hourly.sql`：小时汇总表、维度唯一索引与小时索引。
 - `00056_usage_rollup_latency.sql`：固定对数桶的延迟/首字节直方图与 TTFT 总和。
 - `00057_usage_rollup_progress.sql`：持久化回填游标与待重算小时。
-- `store.RollupUsage`：按 UTC 小时聚合网关事件，整桶 upsert，包含全部 token 维度、费用、`reasoning_effort` 与延迟直方图。
+- `store.RollupUsage`：按 UTC 小时聚合网关事件，先删该小时旧桶再重建，包含全部 token 维度、费用、`cost_known_requests`、`attempts`、`reasoning_effort` 与延迟直方图。
 - `store.RollupProgress` / `SetRollupResume` / `ClearRollupResume`：保留期任务用持久游标续跑并判断覆盖。
 - `retention.prune`：清理前先汇总；回填游标保证失败后从断点继续，汇总失败时跳过本次清理。
 - `IngestUsage`：插入后标记事件小时，迟到事件由后续汇总重算。
@@ -16,10 +26,10 @@
 - `GET /api/overview?include_rollup=true`、`GET /api/usage/timeseries?include_rollup=true` 与 `GET /api/usage/breakdown?include_rollup=true`：近期网关读原始事件，保留期之前读小时汇总，导入历史继续读原始事件；1h/1d 趋势使用汇总，5m 仍读原始事件。
 - 总览 P50/P95 延迟由原始样本与汇总直方图合并后按桶上界估算；统计页区间摘要/模型排名与总览页摘要/趋势/模型与上游分布已使用汇总模式。
 - 平均尝试次数：汇总行保存 `attempts`，读取面用 `sum(attempts)/sum(requests)` 合并原始与汇总，汇总区间不再退化为空值。
-- 保留期任务的汇总在分块与迟到小时重算前续租；租约丢失时立即停止，不再继续先于清理写入。
+- 保留期任务的汇总在每个分块与迟到小时重算前续租；租约丢失时立即停止，不再继续先于清理写入。
 - `UsageRange.Now` 固定读取参考时刻，rollup cutoff 不再在方法内读实时时钟；迟到小时标记按批单语句写入。
 - 重算按整小时替换：先删该小时旧桶再重建，维度组合消失时不残留幽灵桶。
-- 原始/汇总分界按小时对齐；迟到标记在聚合前捕获并仅清除本次已覆盖的小时。
+- 原始/汇总分界按小时对齐；迟到标记用事务可见性判定清除，聚合期间提交的事件不会被误清。
 - 汇总行保存的 `cost_known_requests` 由读取面显式取用，部分计价小时不再被当作全部已知成本。
 - 断点游标不向前 clamp，失败窗口内的未汇总小时不会被跳过；脏小时刷新从第一个完整保留小时开始。
 
@@ -31,6 +41,8 @@
 - 导入历史不进入汇总，避免与永久保留的原始行重复计数。
 
 ## 验证记录
+
+- 合并前经四轮独立审查，阻断项与建议项均已修复；本轮同时移除了记录旧 HEAD 结论的阶段性审查文档。
 
 - PostgreSQL 19.0（`postgres:19.0-alpine`）上以 CI 相同的 `TEST_DATABASE_URL` 执行 `go test -p 1 -count=1 ./...`，全部包通过。
 - 集成用例覆盖断点游标、迟到小时标记、延迟直方图合并、1h/1d 趋势、来源过滤与汇总保留清理。

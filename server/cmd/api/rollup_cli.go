@@ -76,14 +76,6 @@ func rollupCommand(args []string) error {
 	if to.After(now) {
 		to = now
 	}
-	firstWhole := now.AddDate(0, 0, -days).Add(time.Hour)
-	if from.Before(firstWhole) {
-		from = firstWhole
-	}
-	if !from.Before(to) {
-		return errors.New("the retained window holds no complete hour to roll up")
-	}
-
 	ctx, cancel := context.WithTimeout(context.Background(), *timeout)
 	defer cancel()
 	repo, e := store.Open(ctx, cfg.DatabaseURL)
@@ -91,6 +83,25 @@ func rollupCommand(args []string) error {
 		return e
 	}
 	defer repo.Close()
+
+	// The floor is the oldest hour whose raw gateway rows still exist, not the
+	// configured window: USAGE_RETENTION_DAYS may have been smaller before (or
+	// this process may read a different value than the server), and rebuilding
+	// an hour whose rows are already pruned would delete a complete bucket and
+	// insert nothing.
+	floor, e := repo.OldestGatewayHour(ctx)
+	if e != nil {
+		return e
+	}
+	if floor.IsZero() {
+		return errors.New("no raw gateway rows survive to re-aggregate")
+	}
+	if from.Before(floor) {
+		from = floor
+	}
+	if !from.Before(to) {
+		return errors.New("the requested range holds no hour with surviving raw rows")
+	}
 
 	var rows int64
 	for start := from; start.Before(to); {

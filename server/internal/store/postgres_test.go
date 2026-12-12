@@ -377,6 +377,12 @@ func TestUsageTransactionReturnsOnlyCommittedRows(t *testing.T) {
 	if result.Inserted[0].Cost == nil || *result.Inserted[0].Cost != "0.000000" {
 		t.Fatal("free model should be stored as zero cost")
 	}
+	if tx.dirtyExecs != 1 || len(tx.dirtyHours) != 1 {
+		t.Fatalf("dirty marks = %d execs of %v, want one hour", tx.dirtyExecs, tx.dirtyHours)
+	}
+	if want := result.Inserted[0].Event.OccurredAt.UTC().Truncate(time.Hour); !tx.dirtyHours[0].Equal(want) {
+		t.Fatalf("dirty hour = %s, want %s", tx.dirtyHours[0], want)
+	}
 	tx = &usageTxFake{existing: true}
 	inserter = NewUsageInserter(usagePoolFake{tx})
 	result, err = inserter.IngestUsage(context.Background(), validUsageBatch())

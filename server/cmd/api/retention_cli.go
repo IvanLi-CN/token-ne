@@ -51,7 +51,10 @@ func retentionCommand(args []string) error {
 	// window, which is far more work than the prune passes that follow, so it
 	// gets its own deadline instead of sharing the short prune budget.
 	service := &retention.Service{Store: repo, RetentionDays: cfg.UsageRetentionDays}
-	rollupCtx, rollupCancel := context.WithTimeout(ctx, 30*time.Minute)
+	// A child deadline never extends its parent, so this must NOT derive from
+	// the ten-minute prune budget: nesting would cap the backfill at ten
+	// minutes and fail the whole command before a single prune batch runs.
+	rollupCtx, rollupCancel := context.WithTimeout(context.Background(), 30*time.Minute)
 	_, e = service.RollupBeforePrune(rollupCtx, now, nil)
 	rollupCancel()
 	if e != nil {
