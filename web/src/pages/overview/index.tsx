@@ -110,7 +110,10 @@ function HistoricalOverview() {
   const interval = hours > 72 ? "1d" : hours > 6 ? "1h" : "5m";
   const series = useQuery({
     queryKey: [...queryKeys.overview(range), "series"],
-    queryFn: ({ signal }) => usageApi.series(window, interval, signal, null, true),
+    // Five-minute buckets have no rollup representation, so an old short
+    // window keeps reading raw events; the server rejects the combination
+    // outright rather than under-counting.
+    queryFn: ({ signal }) => usageApi.series(window, interval, signal, null, interval !== "5m"),
     ...polling,
   });
   const recent = useQuery({
