@@ -59,7 +59,6 @@ export default function UpstreamHubHandoffPage() {
     return <ErrorState message="未知的上游表单路由。" />;
   }
   if (editMatch && upstreams.isError) {
-    return <ErrorState message="上游加载失败。" />;
     return <ErrorState message="上游加载失败。" onRetry={() => void upstreams.refetch()} />;
   }
   if (createMatch && handoff.handoffId && !handoff.prefill) {
@@ -67,9 +66,6 @@ export default function UpstreamHubHandoffPage() {
       <>
         <PageTitle title="上游配置" />
         {handoff.error ? (
-          <p role="alert" className="field-error">
-            {handoff.error}
-          </p>
           <PageHeader eyebrow="Upstreams" title="无法获取上游配置" description={handoff.error} />
         ) : (
           <Spinner label="正在等待 HUB Companion 预填信息" />
