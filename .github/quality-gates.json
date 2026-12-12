@@ -1,0 +1,45 @@
+{
+  "schema_version": 1,
+  "policy": {
+    "baseline_policy": "explicit-waiver-required",
+    "require_signed_commits": true,
+    "branch_protection": {
+      "protected_branches": [
+        "main"
+      ],
+      "require_pull_request": true,
+      "disallow_direct_pushes": true
+    }
+  },
+  "required_checks": [
+    "core",
+    "core-smoke",
+    "server",
+    "e2e-tools",
+    "closure",
+    "web",
+    "userscript",
+    "contracts",
+    "release-policy"
+  ],
+  "informational_checks": [
+    "web-e2e"
+  ],
+  "waivers": [],
+  "expected_pr_workflows": [
+    {
+      "workflow": "ci",
+      "jobs": [
+        "core",
+        "core-smoke",
+        "server",
+        "e2e-tools",
+        "closure",
+        "web",
+        "userscript",
+        "contracts",
+        "release-policy"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,33 @@
+{
+  "schema_version": 1,
+  "transport_selection": {
+    "selection_evidence": "explicit-owner-decision",
+    "transport": "github-native",
+    "transport_owner": "IvanLi-CN",
+    "configuration_owner": "IvanLi-CN",
+    "required_secrets": [],
+    "external_notifier": false,
+    "delivery": "workflow-run-failure-annotation",
+    "dispatch_surface": "workflow_dispatch"
+  },
+  "expected_success_workflows": [
+    {
+      "workflow": "release",
+      "class": "release-identity"
+    },
+    {
+      "workflow": "deploy-demo",
+      "class": "generic"
+    },
+    {
+      "workflow": "ci",
+      "class": "excluded"
+    }
+  ],
+  "excluded_workflows": [
+    "ci"
+  ],
+  "notifier_workflows": [
+    "release"
+  ]
+}

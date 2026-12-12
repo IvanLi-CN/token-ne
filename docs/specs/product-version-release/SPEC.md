@@ -6,6 +6,7 @@
 
 - Context: token-ne 需要一个可审计、可恢复的产品版本发布能力，使 core、控制面 API 和内嵌 Web 使用同一个发布版本，同时保持核心控制协议版本独立。
 - In scope: release target 选择、canonical version 解析、tag/Release/镜像身份、构建注入、UI 版本展示、发布失败恢复、控制面按自身运行版本自动部署同版本 core。
+- In scope: `main` 的 PR-only 质量门禁对齐、发布失败通知的 metadata-only sidecar 与 transport 选择记录。
 - Out of scope: PR label release、发布队列、SemVer 兼容性自动分类、数据库迁移版本管理、core 控制协议版本管理。
 
 ## Terms and Interfaces
@@ -92,6 +93,22 @@
 - Inputs: 控制面构建版本与 commit、核心镜像仓库、已登记版本/实例/部署状态。
 - Outputs: 通过兼容检查的同版本精确镜像动态 core 部署；控制面启动或更新失败时 Caddy 的空核心池保持 503。
 
+### REQ-PVR-012
+
+- `main` MUST 是 PR-only 分支：直接 push MUST 被拒绝，required checks MUST 覆盖 `.github/quality-gates.json` 声明的全部 required checks。
+- 发布 MUST 校验同一 SHA 的**全部** required checks，MUST NOT 只校验其中一个子集。
+- `main` MUST 要求签名提交；受保护分支、required checks 与 GitHub 规则集 MUST 与仓内声明保持一致。
+- Inputs: `.github/quality-gates.json`、`.github/workflows/ci.yml` 的 job 集合、GitHub ruleset。
+- Outputs: PR-only 的 `main`、required checks 与声明一致的 GitHub 状态。
+
+### REQ-PVR-013
+
+- 预期成功的 workflow MUST 在失败时产生 metadata-only 的失败上下文，MUST NOT 依赖人工轮询 Actions。
+- 通知 MUST 是可核验的 sidecar：MUST NOT 在 notifier job 中 checkout 或执行调用方代码，MUST NOT 读取 secret（除非项目已选定带 secret 的 transport）。
+- transport MUST 通过已检入的选择记录声明；未选定或配置缺失时 MUST 显式暴露，MUST NOT 静默跳过。
+- Inputs: `.github/release-failure-notification.json`、release identity snapshot、失败的 `workflow_run`。
+- Outputs: 带 repository、workflow、run URL、head SHA、run attempt、actor 与已解析 release identity 的失败记录。
+
 ## Verification
 
 ### VER-PVR-001
@@ -159,6 +176,18 @@
 - Method: 核心运行时测试覆盖首次按 API 版本登记并部署、API 重启后同版本部署去重、已有旧版本活动时保留零停机升级、空核心池 Caddy 配置返回 503。
 - covers: `REQ-PVR-011`
 - Pass condition: 启动引导创建的 core 产品版本与 API 运行时版本完全相同；新 core 未完成配置确认前不能进入 Caddy；同版本重复 reconcile 不创建第二个 deployment。
+
+### VER-PVR-012
+
+- Method: `quality-gates` checker 对仓内声明、workflow inventory 与 GitHub 快照三方对比。
+- covers: `REQ-PVR-012`
+- Pass condition: checker 报告 `status: ok`，且 `github_alignment` 与 `branch_protection_alignment` 无 drift。
+
+### VER-PVR-013
+
+- Method: `ops/release/test_release_failure_notification_contract.py` 校验 workflow 分类完整性、notifier 无 secret 且不 checkout 调用方代码。
+- covers: `REQ-PVR-013`
+- Pass condition: 每个 workflow 只被分类一次；被排除的 workflow 不在通知集合中；notifier job 不含 `secrets.` 与 `actions/checkout@`。
 
 ## Related ADRs
 

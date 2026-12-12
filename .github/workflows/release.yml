@@ -63,10 +63,40 @@ jobs:
             test "$(git rev-parse origin/main)" = "${SOURCE}"
           fi
           runs=$(gh api --paginate --slurp "repos/${GITHUB_REPOSITORY}/commits/${GITHUB_SHA}/check-runs?per_page=100")
-          for name in core core-smoke server e2e-tools web contracts release-policy; do
+          for name in core core-smoke server e2e-tools closure web userscript contracts release-policy; do
             state=$(jq -r --arg name "$name" '[.[].check_runs[] | select(.name == $name)] | sort_by(.started_at) | last | if . == null then "missing" else "\(.status):\(.conclusion // "")" end' <<<"$runs")
             test "$state" = "completed:success" || { echo "CI check ${name}: ${state}" >&2; exit 1; }
           done
+      - name: Write release identity snapshot
+        if: always()
+        run: |
+          set -euo pipefail
+          mkdir -p release-context
+          {
+            echo "repository=${GITHUB_REPOSITORY}"
+            echo "workflow=release"
+            echo "run_id=${GITHUB_RUN_ID}"
+            echo "run_attempt=${GITHUB_RUN_ATTEMPT}"
+            echo "run_url=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+            echo "actor=${GITHUB_ACTOR}"
+            echo "event=${GITHUB_EVENT_NAME}"
+            echo "target=${TARGET:-unknown}"
+            echo "source_sha=${GITHUB_SHA}"
+            echo "version=${RESOLVED_VERSION:-unresolved}"
+            echo "tag=${RESOLVED_TAG:-unresolved}"
+            echo "recovery=${RESOLVED_RECOVERY:-unknown}"
+          } > release-context/context.env
+        env:
+          TARGET: ${{ inputs.target }}
+          RESOLVED_VERSION: ${{ steps.version.outputs.version }}
+          RESOLVED_TAG: ${{ steps.version.outputs.tag }}
+          RESOLVED_RECOVERY: ${{ steps.version.outputs.recovery }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: release-context
+          path: release-context
+          retention-days: 1
 
   tag:
     needs: resolve
@@ -435,3 +465,45 @@ jobs:
           EOF
           )
           gh release create "$TAG" -R "$GITHUB_REPOSITORY" --verify-tag --title "token-ne ${VERSION}" --notes "$notes"
+
+  failure-context:
+    # Runs when any stage of the release fails. It only records verified context
+    # for the notifier; it never retries, publishes, or changes the identity.
+    needs: [resolve, tag, web, userscript, core-image, api-image, publish]
+    if: always() && contains(needs.*.result, 'failure')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: release-context
+          path: release-context
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-failure
+          path: release-context
+          retention-days: 7
+
+  notify-failure:
+    needs: [failure-context]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-failure
+          path: release-failure
+      - name: Emit metadata-only failure notice
+        run: |
+          set -euo pipefail
+          context=release-failure/context.env
+          test -f "$context"
+          # Notification transport is not selected yet; see
+          # docs/specs/product-version-release/IMPLEMENTATION.md.
+          {
+            echo '### Release failed'
+            echo
+            echo '```'
+            sort "$context"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          cat "$context"
