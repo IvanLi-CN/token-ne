@@ -188,7 +188,7 @@ export default function UpstreamsPage() {
           />
         </div>
       </section>
-      {handoff.done ? (
+      {handoff.handoffId && handoff.done ? (
         <section className="card flex flex-col gap-4 p-6" role="status">
           <h2 ref={doneHeadingRef} className="text-lg font-semibold" tabIndex={-1}>
             上游已创建
@@ -209,7 +209,7 @@ export default function UpstreamsPage() {
           </div>
         </section>
       ) : null}
-      {!(createMatch && handoff.done) && editorOpen && (
+      {!(createMatch && handoff.handoffId && handoff.done) && editorOpen && (
         <UpstreamEditor
           key={location.key}
           upstream={createMatch ? null : (editing ?? null)}

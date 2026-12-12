@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, renderHook } from "@testing-library/react";
+import { act, cleanup, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useHubHandoff } from "./hub-handoff";
 
@@ -33,6 +33,9 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  // RTL only self-registers cleanup when a global afterEach exists; without this
+  // each test leaks a ready interval and the 15s timeout.
+  cleanup();
   vi.unstubAllGlobals();
   Reflect.deleteProperty(window, "opener");
 });
@@ -95,12 +98,15 @@ describe("HUB handoff window lifecycle", () => {
     expect(closeSpy).not.toHaveBeenCalled();
   });
 
-  it("clears the completion state when the handoff ends", () => {
-    const { hook, closeSpy } = setup();
+  it("does not tell HUB Companion that a saved handoff was canceled", () => {
+    const { hook, opener } = setup();
     act(() => send("hub-companion:created", { id: "u1", name: "HUB upstream" }));
-    expect(hook.result.current.done).toEqual({ name: "HUB upstream" });
     act(() => hook.result.current.dismiss());
-    expect(closeSpy).toHaveBeenCalledTimes(1);
+    // Dismissing a finished handoff must not archive the Key on the HUB side.
+    expect(opener.postMessage).not.toHaveBeenCalledWith(
+      expect.objectContaining({ type: "token-ne:hub-cancel" }),
+      HUB,
+    );
   });
 
   it("closes the window only when the user asks to", () => {

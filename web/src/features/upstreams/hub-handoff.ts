@@ -66,6 +66,9 @@ export function useHubHandoff(createMatch: boolean) {
   const pending = useRef<HandoffPending | null>(null);
   useEffect(() => {
     if (!handoffId || !createMatch) return;
+    // Browsing back to the handoff URL after completion must not re-arm the ready
+    // ping: the parent already consumed the ack and is not driving the handshake.
+    if (settled.current) return;
     const currentRun = ++run.current;
     const opener = window.opener;
     if (!opener) {
