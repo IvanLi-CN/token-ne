@@ -988,7 +988,9 @@ func (s *Store) UsageSources(ctx context.Context) ([]UsageSource, error) {
  select source, coalesce(sum(request_count),0) as requests, min(occurred_at) as first, max(occurred_at) as last
  from usage_events where source <> 'gateway' or occurred_at >= $1 group by 1
  union all
- select source, coalesce(sum(requests),0), min(bucket_start), max(bucket_start + interval '1 hour')
+ -- A bucket only knows the hour it covers, so report its start: adding an hour
+ -- would claim coverage past the newest event the bucket actually holds.
+ select source, coalesce(sum(requests),0), min(bucket_start), max(bucket_start)
  from usage_rollup_hourly where bucket_start < $1 group by 1
 ) s group by 1 order by 1`, cutoff)
 	if err != nil {

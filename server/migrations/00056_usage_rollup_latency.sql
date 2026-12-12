@@ -18,7 +18,5 @@ create table usage_rollup_latency_hourly (
   check (cardinality(ttft_hist) = 23)
 );
 
-create index usage_rollup_latency_hourly_bucket on usage_rollup_latency_hourly (bucket_start);
-
 -- +goose Down
 drop table if exists usage_rollup_latency_hourly;
