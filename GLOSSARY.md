@@ -645,12 +645,20 @@ _Avoid_: Sync job, migration run
 _Avoid_: Last heartbeat, assumed empty spool
 
 **Live view** (实时视图):
-展示在途请求、近期完成事件与运行态的实时管理页面；不承担历史区间分析。
+**Live workspace** 中的一个实时页面或实时范围；不再是一个独立的 `/live` 单页或二级视图容器。
 _Avoid_: Dashboard, real-time report
 
 **Live channel** (实时通道):
 已认证的单一 SSE 连接，按 topic 下发 snapshot、SSE replay 帧与 live 更新；SSE replay 复用有界内存环，不是**Replay**。
 _Avoid_: WebSocket, polling stream, spool replay
+
+**Live workspace** (实时工作区):
+承载总览、会话、记录、分析、运行态与上游的共享外壳与单一 **Live channel**；不是导航项，也不是独立页面。
+_Avoid_: Live page, realtime app
+
+**Live scope** (实时范围):
+同时具有实时与历史两侧的页面中的实时侧；用于总览与分析。
+_Avoid_: Live mode, realtime tab
 
 **In-flight request** (在途请求):
 已进入**Core**、尚未到达终态的下游请求；注册发生在认证与路由之后，本地拒绝不属于在途请求。
@@ -661,7 +669,7 @@ _Avoid_: Active call, running request
 _Avoid_: Live table, dump
 
 **Working set** (工作集):
-**Live view**默认展示的在途请求与最近 5 分钟完成事件集合。
+会话页与总览实时范围展示的在途请求与最近 5 分钟完成事件集合；上游运行态网格不进入这两个页面的工作集展示，但上游详情页的 5 分钟对话/模型列表仍来自工作集。
 _Avoid_: Cache, retention window
 
 **Live conversation** (实时会话):
@@ -673,7 +681,7 @@ _Avoid_: Session, chat history
 _Avoid_: Conversation ID, generic session ID
 
 **Data freshness** (数据新鲜度):
-事件发生到出现在**Live view**之间的时效；以最后事件时间、摄入延迟和连接状态表达。
+事件发生到出现在**Live workspace**页面之间的时效；以最后事件时间、摄入延迟和连接状态表达。
 _Avoid_: Latency, freshness score
 
 **Web demo**:
@@ -728,6 +736,28 @@ _Avoid_: Archive, delete, soft delete
 由 **Price revision**、**Price timeline**、**Price timeline version** 和 **Price segment** 组成的只追加、不可删除集合；**Price ledger scope** 的当前价格缓存（`models.billing` 与 `billing_revision_id`）不属于该历史。
 _Avoid_: Price version history, price cache, editable history
 
+### 导航与页面归属
+
+**Top-level navigation** (一级导航):
+应用外壳中顺序稳定的七个目标页；不包含页面内的范围、模式或展示形式。
+_Avoid_: Main menu, top tabs
+
+**Upstream surface** (上游界面):
+一级导航“上游”承载的界面；同时提供运行态与管理，并以 **Presentation** 区分。
+_Avoid_: Upstreams page, provider page
+
+**Presentation** (展示形式):
+**Upstream surface** 中可 URL 寻址的形态，当前为实时与列表；不是 **Live view**。
+_Avoid_: View, tab, mode
+
+**Access keys page** (访问密钥):
+系统子导航中的一级页面，页内依次包含系统 API Key 与下游密钥两个区块；两个子项是页内锚点。
+_Avoid_: Keys page, key group
+
+**Downstream keys section** (下游密钥):
+**Access keys page** 中的下游 Key 管理区块；不是独立页面，与系统 API Key 区分。
+_Avoid_: Keys page, API keys
+
 ### 请求观测
 
 **Request detail** (请求详情):
@@ -774,12 +804,16 @@ _Avoid_: Alternative note, comparison prose
 由失败尝试的 `http_status` 与 `error_class` 推导的封闭代码；必须与这些字段及下一候选顺序一起展示。
 _Avoid_: Retry explanation, retry narrative
 
+**Records** (记录):
+合并 **Live records** 与 **Request log** 的页面；用实时/历史模式切换，不是 **Request** 的同义词。
+_Avoid_: Requests page, request log page
+
 **Request log** (请求记录):
-按时间区间检索历史用量记录的控制面页面；每行是一条可打开的 **Request detail**，记录既包含网关事件，也包含 **Imported usage bucket**。
+**Records** 页的历史模式；按时间区间检索历史用量记录，每行是一条可打开的 **Request detail**，记录既包含网关事件，也包含 **Imported usage bucket**。
 _Avoid_: Usage list, request history page, request table
 
 **Live records** (实时记录):
-**Live view** 中的「记录」视图，展示在途请求与最近 5 分钟的终态记录；默认两者都显示，「仅终态模式」只保留终态记录。与 **Request log** 共用列语义，但不做历史区间分析。
+**Records** 页的实时模式；展示在途请求与最近 5 分钟的终态记录，默认两者都显示；设置状态筛选时只剩终态记录（**Terminal-only mode**），没有独立开关。与 **Request log** 共用列语义，但不做历史区间分析。
 _Avoid_: realtime log, live table
 
 **Terminal record** (终态记录):
@@ -787,7 +821,7 @@ _Avoid_: realtime log, live table
 _Avoid_: Finished row, completed event
 
 **Terminal-only mode** (仅终态模式):
-**Live records**的视图开关：只显示**Terminal record**并隐藏**In-flight request**；不改变数据采集或其他视图。
+**Live records** 只显示**Terminal record**并隐藏**In-flight request**的状态；由状态筛选隐式进入，没有独立开关，也不改变数据采集或其他视图。
 _Avoid_: Filter, log mode
 
 **Paused live records** (暂停实时记录):
@@ -795,7 +829,7 @@ _Avoid_: Filter, log mode
 _Avoid_: Frozen list, stopped stream
 
 **Live render tick** (实时渲染节拍):
-**Live view** 中统一推进计时字段的渲染节拍；已耗时、年龄、倒计时与窗口读数在同一节拍更新，SSE 帧到达本身不推进它。
+**Live workspace** 中统一推进计时字段的渲染节拍；已耗时、年龄、倒计时与窗口读数在同一节拍更新，SSE 帧到达本身不推进它。
 _Avoid_: Frame, SSE frame, polling tick
 
 **Insertion damping** (插入阻尼):
@@ -823,11 +857,11 @@ _Avoid_: Error sections, error group
 _Avoid_: Rewritten status, downstream error
 
 **Request detail deep link** (请求详情深链):
-`/requests?request=<request_id>` 形式的 URL 状态；打开时直接展示对应 **Request detail** 抽屉，不要求请求位于当前列表页或时间窗。
+`/live/records?mode=history&request=<request_id>` 形式的 URL 状态；打开时直接展示对应 **Request detail** 抽屉，不要求请求位于当前列表页或时间窗。旧 `/requests?request=` 重定向到该形式。
 _Avoid_: Request permalink, share link
 
 **Column preference** (列偏好):
-**Request log** 与 **Live records** 的列可见性与列顺序；保存在浏览器侧、按表独立，不写入分享链接，也不随账号同步。
+**Records** 两种模式的列可见性与列顺序；保存在浏览器侧、按 `requests` 与 `live.records` 独立分区，不写入分享链接，也不随账号同步。
 _Avoid_: Column config, table settings, 自定义列, user layout
 
 ### HUB Companion

@@ -1,12 +1,19 @@
 import { useQuery } from "@tanstack/react-query";
 import { Activity } from "lucide-react";
-import { type CSSProperties, lazy, Suspense, useRef, useState } from "react";
-import { Link } from "react-router";
+import { type CSSProperties, lazy, Suspense, useEffect, useRef, useState } from "react";
+import { Link, useSearchParams } from "react-router";
 import { type Column, DataTable } from "../../components/data-table";
 import { EmptyState, ErrorState, PageTitle, Spinner } from "../../components/primitives";
+import { LiveView } from "../../features/live/page";
 import { MetricControl } from "../../features/overview/metric-control";
 import type { Metric } from "../../features/overview/metrics";
-import { RangeControl, rangeWindow, type TimeRange } from "../../features/overview/time-range";
+import {
+  applyTimeRange,
+  RangeControl,
+  rangeWindow,
+  type TimeRange,
+  timeRangeFromParams,
+} from "../../features/overview/time-range";
 import {
   displayMoney,
   displayMs,
@@ -18,9 +25,11 @@ import { requestsApi } from "../../features/requests/api";
 import { fixedRecordColumns } from "../../features/requests/record-columns";
 import { queryKeys } from "../../lib/query-client";
 import { useBusinessTimezone } from "../../lib/timezone";
+import { LiveModeSwitch } from "../live/controls";
 
 const UsageTrend = lazy(() => import("../../features/overview/trend"));
 const polling = { refetchInterval: 60_000, refetchIntervalInBackground: false };
+const defaultRange: TimeRange = { preset: "今天" };
 const groupColumns: Column<UsageGroup>[] = [
   { key: "key", header: "标识", cell: (row) => row.key },
   { key: "requests", header: "请求", cell: (row) => displayNumber(row.requests) },
@@ -79,9 +88,17 @@ function Breakdown({ range, group }: { range: TimeRange; group: "model" | "upstr
   );
 }
 
-export default function OverviewPage() {
+function HistoricalOverview() {
   const { zone } = useBusinessTimezone();
-  const [range, setRange] = useState<TimeRange>({ preset: "今天" });
+  const [params, setParams] = useSearchParams();
+  const rangeParam = params.get("range");
+  const range = timeRangeFromParams(params, defaultRange);
+  const setRange = (next: TimeRange) =>
+    setParams((current) => applyTimeRange(current, next), { replace: true });
+  useEffect(() => {
+    if (!rangeParam)
+      setParams((current) => applyTimeRange(current, defaultRange), { replace: true });
+  }, [rangeParam, setParams]);
   const [metric, setMetric] = useState<Metric>("requests");
   const summary = useQuery({
     queryKey: [...queryKeys.overview(range), "summary"],
@@ -115,7 +132,6 @@ export default function OverviewPage() {
   ];
   return (
     <>
-      <PageTitle title="总览" />
       <section className="surface-card" aria-labelledby="overview-activity">
         <div className="panel-heading">
           <h2 id="overview-activity">活动概览</h2>
@@ -193,7 +209,7 @@ export default function OverviewPage() {
       <section className="surface-card" aria-labelledby="overview-recent">
         <div className="panel-heading">
           <h2 id="overview-recent">最近请求</h2>
-          <Link className="button button-secondary" to="/requests">
+          <Link className="button button-secondary" to="/live/records?mode=history">
             查看请求
           </Link>
         </div>
@@ -211,6 +227,39 @@ export default function OverviewPage() {
           />
         </div>
       </section>
+    </>
+  );
+}
+
+export default function OverviewPage() {
+  const [params, setParams] = useSearchParams();
+  const scope = params.get("scope") === "history" ? "history" : "live";
+  const setScope = (next: string) => {
+    setParams(
+      (current) => {
+        const nextParams = new URLSearchParams(current);
+        if (next === "live") nextParams.delete("scope");
+        else nextParams.set("scope", "history");
+        return nextParams;
+      },
+      { replace: true },
+    );
+  };
+  return (
+    <>
+      <PageTitle title="总览" />
+      <div className="live-page">
+        <LiveModeSwitch
+          label="总览范围"
+          value={scope}
+          options={[
+            { value: "live", label: "实时" },
+            { value: "history", label: "历史" },
+          ]}
+          onChange={setScope}
+        />
+        {scope === "live" ? <LiveView view="overview" /> : <HistoricalOverview />}
+      </div>
     </>
   );
 }

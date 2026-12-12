@@ -14,7 +14,7 @@ const FAILED_REQUEST_ID = "demo-scene-request-3";
 
 async function openDrawer(page: Page, width: number, height: number, id = FAILED_REQUEST_ID) {
   await page.setViewportSize({ width, height });
-  await page.goto("/requests?request=" + id);
+  await page.goto("/live/records?mode=history&request=" + id);
   const drawer = page.locator(".request-detail-drawer");
   await expect(drawer).toBeVisible();
   // The shell renders with a spinner while the detail query is pending, so wait

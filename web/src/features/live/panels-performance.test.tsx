@@ -1,10 +1,15 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { LiveProvider } from "./context";
 import type { LiveConversation, LiveFrame, LiveTopicSpec, LiveUpstreamCard } from "./contract";
-import { ConversationCard, WorkingSetSection } from "./panels-performance";
+import {
+  ConversationCard,
+  type SortKey,
+  UpstreamLiveSection,
+  WorkingSetSection,
+} from "./panels-performance";
 import {
   type LiveStreamOptions,
   type OpenLiveStream,
@@ -118,12 +123,16 @@ function workingSet(conversationsTick: string | null, upstreamsTick: string | nu
   };
 }
 
-function renderWorkSet(live: MockLive, initialEntries?: string[]) {
+function renderWorkSet(
+  live: MockLive,
+  initialEntries?: string[],
+  sort: SortKey = "last_invocation",
+) {
   setLiveTransport(live.open);
   return render(
     <MemoryRouter initialEntries={initialEntries}>
       <LiveProvider topics={topics}>
-        <WorkingSetSection sort="last_invocation" onSort={() => {}} limit={20} onLimit={() => {}} />
+        <WorkingSetSection sort={sort} onSort={() => {}} limit={20} onLimit={() => {}} />
       </LiveProvider>
     </MemoryRouter>,
   );
@@ -135,9 +144,17 @@ function affinityFact() {
 }
 
 async function openUpstreamGrid(live: MockLive) {
-  renderWorkSet(live);
-  fireEvent.click(await screen.findByRole("button", { name: "上游" }));
-  await screen.findByText("上游一号");
+  setLiveTransport(live.open);
+  render(
+    <MemoryRouter>
+      <LiveProvider topics={topics}>
+        <UpstreamLiveSection />
+      </LiveProvider>
+    </MemoryRouter>,
+  );
+  const list = await screen.findByRole("list", { name: "上游" });
+  vi.spyOn(list, "clientWidth", "get").mockReturnValue(960);
+  return list;
 }
 
 afterEach(() => {
@@ -241,11 +258,16 @@ describe("conversation card structure", () => {
     expect(document.getElementById(described[0])?.textContent).toBe("atlas-1 · 上游一号");
   });
 
-  it("keeps the whole card addressable through the working-set query", async () => {
-    // `/live?work_set=upstreams` is the grid 上游详情 returns to (REQ-LIVE-029).
-    renderWorkSet(mockLive(workingSet(TICK, TICK)), ["/live?work_set=upstreams"]);
-    expect(await screen.findByText("上游一号")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "上游" }).getAttribute("aria-pressed")).toBe("true");
+  it("keeps the conversation grid addressable without the upstream toggle", async () => {
+    renderWorkSet(mockLive(workingSet(TICK, TICK)));
+    expect(await screen.findByText("demo-cache-1")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "上游" })).toBeNull();
+  });
+
+  it("carries the session sort into the conversation detail link", async () => {
+    renderWorkSet(mockLive(workingSet(TICK, TICK)), ["/live/sessions?sort=cost"], "cost");
+    const link = await screen.findByRole("link", { name: /打开会话 .* 详情/ });
+    expect(link.getAttribute("href")).toContain("?sort=cost");
   });
 });
 
@@ -256,7 +278,7 @@ describe("upstream grid windowing", () => {
     const upstreams = Array.from({ length: 60 }, (_, index) =>
       upstream({ id: `up-${index}`, name: `上游 ${index}` }),
     );
-    renderWorkSet(
+    await openUpstreamGrid(
       mockLive({
         "live.conversations": {
           conversations: [conversation()],
@@ -265,7 +287,6 @@ describe("upstream grid windowing", () => {
         },
         "live.upstreams": { upstreams, captured_at: TICK },
       }),
-      ["/live?work_set=upstreams"],
     );
     const list = await screen.findByRole("list", { name: "上游" });
     const mounted = within(list).getAllByRole("listitem");
@@ -281,7 +302,7 @@ describe("working-set truncation", () => {
   it("renders 未知 while the read of the window was cut", async () => {
     // A truncated read means the counters cover part of the window: they are
     // unknown, not a smaller true number (REQ-LIVE-025, REQ-LIVE-026).
-    renderWorkSet(
+    await openUpstreamGrid(
       mockLive({
         "live.conversations": {
           conversations: [conversation()],
@@ -294,7 +315,6 @@ describe("working-set truncation", () => {
           working_set_truncated: true,
         },
       }),
-      ["/live?work_set=upstreams"],
     );
     expect(await screen.findByRole("list", { name: "上游" })).toBeTruthy();
     expect(affinityFact()).toBe("亲和对话未知");

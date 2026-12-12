@@ -2,6 +2,7 @@ import { Activity } from "lucide-react";
 import { type CSSProperties, type PointerEvent as ReactPointerEvent, useState } from "react";
 import { createPortal } from "react-dom";
 import { Button } from "../../components/primitives";
+import { SegmentedSwitch } from "../../components/segmented";
 import { TimeSeriesChart } from "../../components/time-series-chart";
 import { Tooltip } from "../../components/tooltip";
 import { displayMoney, displayMs, displayNumber, displayTime } from "../overview/usage";
@@ -178,8 +179,7 @@ function Timeline({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 className="text-sm font-semibold">在途时间线</h3>
         <div className="flex flex-wrap items-center gap-2">
-          <fieldset className="segmented-control range-control">
-            <legend className="visually-hidden">泳道</legend>
+          <SegmentedSwitch label="泳道" className="segmented-switch">
             {(["model", "session"] as const).map((mode) => (
               <button
                 key={mode}
@@ -190,7 +190,7 @@ function Timeline({
                 {mode === "model" ? "按模型" : "按会话"}
               </button>
             ))}
-          </fieldset>
+          </SegmentedSwitch>
           <Button
             variant="secondary"
             onClick={() => setEnd((value) => Math.min(now, value + windowMs / 2))}
@@ -319,8 +319,7 @@ export function ActivitySection({
       description={`活动图与 KPI 范围（${kpiRanges.find((entry) => entry.value === range)?.label}）同步；时间线缩放只影响在途视图。`}
       controls={
         <div className="flex flex-wrap items-center gap-2">
-          <fieldset className="segmented-control range-control">
-            <legend className="visually-hidden">活动图指标</legend>
+          <SegmentedSwitch label="活动图指标" className="segmented-switch">
             {activityMetrics.map((entry) => (
               <button
                 key={entry.value}
@@ -337,9 +336,8 @@ export function ActivitySection({
                 {entry.label}
               </button>
             ))}
-          </fieldset>
-          <fieldset className="segmented-control range-control">
-            <legend className="visually-hidden">时间线缩放</legend>
+          </SegmentedSwitch>
+          <SegmentedSwitch label="时间线缩放" className="segmented-switch">
             {(["5m", "15m", "1h"] as const).map((entry) => (
               <button
                 key={entry}
@@ -350,7 +348,7 @@ export function ActivitySection({
                 {entry === "5m" ? "5 分钟" : entry === "15m" ? "15 分钟" : "1 小时"}
               </button>
             ))}
-          </fieldset>
+          </SegmentedSwitch>
         </div>
       }
     >
@@ -397,8 +395,7 @@ export function HeatmapSection({
       title="热图"
       description="24 小时 × 10 分钟与 7 天 × 1 小时；深色表示更高数值，旁边始终有可读数值表。"
       controls={
-        <fieldset className="segmented-control range-control">
-          <legend className="visually-hidden">热图指标</legend>
+        <SegmentedSwitch label="热图指标" className="segmented-switch">
           {heatmapMetrics.map((entry) => (
             <button
               key={entry.value}
@@ -415,7 +412,7 @@ export function HeatmapSection({
               {entry.label}
             </button>
           ))}
-        </fieldset>
+        </SegmentedSwitch>
       }
     >
       <TopicGate view={series} label="正在等待热图数据">

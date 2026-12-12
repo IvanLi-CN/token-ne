@@ -1,13 +1,12 @@
 // @vitest-environment jsdom
 import { QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
-import { useState } from "react";
 import { MemoryRouter } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createQueryClient } from "../../lib/query-client";
 import { LiveProvider } from "./context";
 import type { ActiveRecord, LiveFrame, LiveRecord } from "./contract";
-import { emptyRecordFilters, RecordsSection } from "./panels-records";
+import { emptyRecordFilters, type RecordsFilterState, RecordsSection } from "./panels-records";
 import type { LiveStreamOptions, OpenLiveStream } from "./transport";
 import { resetLiveTransport, setLiveTransport } from "./transport";
 
@@ -139,24 +138,16 @@ function splitTransport(records: LiveRecord[], active: ActiveRecord[]): MockTran
 }
 
 interface RecordsRenderOptions {
-  terminalOnly?: boolean;
-  onTerminalOnly?: (next: boolean) => void;
+  /** A status filter only matches terminal outcomes, so it hides in-flight rows. */
+  status?: string;
 }
 
-function RecordsHarness({ options }: { options?: RecordsRenderOptions }) {
-  const [terminalOnly, setTerminalOnly] = useState(options?.terminalOnly ?? false);
+function RecordsHarness({ filters }: { filters: RecordsFilterState }) {
   return (
     <MemoryRouter>
       <QueryClientProvider client={createQueryClient()}>
         <LiveProvider topics={[{ name: "live.records" }, { name: "live.active" }]}>
-          <RecordsSection
-            limit={100}
-            onLimit={() => {}}
-            terminalOnly={terminalOnly}
-            onTerminalOnly={options?.onTerminalOnly ?? setTerminalOnly}
-            filters={emptyRecordFilters}
-            onFilters={() => {}}
-          />
+          <RecordsSection limit={100} onLimit={() => {}} filters={filters} onFilters={() => {}} />
         </LiveProvider>
       </QueryClientProvider>
     </MemoryRouter>
@@ -169,7 +160,8 @@ function renderRecords(transport: MockTransport, options?: RecordsRenderOptions)
     "fetch",
     vi.fn(async () => Response.json({ error: { code: "not_found" } }, { status: 404 })),
   );
-  return render(<RecordsHarness options={options} />);
+  const filters: RecordsFilterState = { ...emptyRecordFilters, status: options?.status ?? "" };
+  return render(<RecordsHarness filters={filters} />);
 }
 
 describe("live records table", () => {
@@ -325,37 +317,47 @@ describe("in-flight rows", () => {
     expect(screen.queryByLabelText("查看在途请求 demo-active-1")).toBeNull();
   });
 
-  it("hides active rows when the terminal-only control is used", async () => {
-    const onTerminalOnly = vi.fn();
+  it("no longer renders an independent terminal-only control", async () => {
     const transport = mockTransport([record(0)], [activeRecord("demo-active-1")]);
-    renderRecords(transport, { onTerminalOnly });
+    renderRecords(transport);
 
     await screen.findByLabelText("查看在途请求 demo-active-1");
-    act(() => {
-      screen.getByRole("button", { name: "仅终态" }).click();
-    });
-    expect(onTerminalOnly).toHaveBeenCalledWith(true);
+    expect(screen.queryByRole("button", { name: "仅终态" })).toBeNull();
+    expect(screen.getByText("1 在途 · 1 终态")).toBeTruthy();
   });
 
-  it("renders only terminal rows when terminal-only is active", async () => {
+  it("renders only terminal rows when a status filter is active", async () => {
+    // Every terminal status filter implies working-set terminal rows only; the
+    // removed switch had no other effect (REQ-LIVE-031).
     const transport = mockTransport([record(0)], [activeRecord("demo-active-1")]);
-    renderRecords(transport, { terminalOnly: true });
+    renderRecords(transport, { status: "success" });
 
     expect(await screen.findByLabelText("查看实时记录 demo-event-0")).toBeTruthy();
     expect(screen.queryByLabelText("查看在途请求 demo-active-1")).toBeNull();
+    expect(screen.getByText("状态筛选只匹配终态记录，在途行暂时隐藏。")).toBeTruthy();
   });
 
-  it("removes frozen in-flight rows when terminal-only is enabled while paused", async () => {
+  it("keeps paused in-flight rows frozen while a terminal row arrives", async () => {
     const transport = mockTransport([record(0)], [activeRecord("demo-active-1")]);
     renderRecords(transport);
 
     await screen.findByLabelText("查看在途请求 demo-active-1");
     act(() => screen.getByRole("button", { name: "暂停" }).click());
-    act(() => screen.getByRole("button", { name: "仅终态" }).click());
+    act(() => {
+      transport.push({
+        type: "live",
+        topic: "live.records",
+        cursor: "live.records:3",
+        payload: {
+          records: [record(0), record(1, { event_id: "demo-event-paused" })],
+        },
+      });
+    });
 
-    await waitFor(() => expect(screen.queryByLabelText("查看在途请求 demo-active-1")).toBeNull());
-    expect(screen.getByLabelText("查看实时记录 demo-event-0")).toBeTruthy();
-    expect(screen.queryByText("状态未知")).toBeNull();
+    // The frozen set does not gain the new row, and the live row keeps updating.
+    expect(screen.queryByLabelText("查看实时记录 demo-event-paused")).toBeNull();
+    expect(screen.getByLabelText("查看在途请求 demo-active-1")).toBeTruthy();
+    expect(screen.getByText(/已暂停 · 新增 1/)).toBeTruthy();
   });
 
   it("shows hub unknown and terminal duration in the in-flight drawer", async () => {
@@ -400,19 +402,6 @@ describe("in-flight rows", () => {
     expect(
       within(drawer).getByText("已耗时").closest(".request-detail-fact")?.textContent,
     ).toContain("1,200 ms");
-  });
-
-  it("does not announce rows that only reappear after terminal-only is turned off", async () => {
-    const transport = mockTransport([record(0)], [activeRecord("demo-active-1")]);
-    renderRecords(transport);
-
-    await screen.findByLabelText("查看在途请求 demo-active-1");
-    expect(screen.queryByText(/新增 \d+ 条实时请求/)).toBeNull();
-    act(() => screen.getByRole("button", { name: "仅终态" }).click());
-    await waitFor(() => expect(screen.queryByLabelText("查看在途请求 demo-active-1")).toBeNull());
-    act(() => screen.getByRole("button", { name: "仅终态" }).click());
-    expect(await screen.findByLabelText("查看在途请求 demo-active-1")).toBeTruthy();
-    expect(screen.queryByText(/新增 \d+ 条实时请求/)).toBeNull();
   });
 
   it("restores focus to the terminal row after the in-flight row is replaced", async () => {

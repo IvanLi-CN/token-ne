@@ -61,7 +61,7 @@ describe("demo session boundary", () => {
     });
     fireEvent.click(screen.getByRole("button", { name: "登录" }));
 
-    await screen.findByRole("heading", { name: "活动概览" }, { timeout: 5000 });
+    await screen.findByRole("heading", { name: "今日 KPI" }, { timeout: 5000 });
     expect(demoRoutePath(router.state.location.pathname)).toBe("/");
     expect(window.location.pathname).toBe(addressBar("/"));
     expect(runtime?.state.authenticated).toBe(true);
@@ -70,7 +70,7 @@ describe("demo session boundary", () => {
 
   it("boots the admin shell directly for every non-expired scene", async () => {
     const router = bootDemo("overview");
-    await screen.findByRole("heading", { name: "活动概览" }, { timeout: 5000 });
+    await screen.findByRole("heading", { name: "今日 KPI" }, { timeout: 5000 });
     expect(demoRoutePath(router.state.location.pathname)).toBe("/");
     expect(runtime?.state.authenticated).toBe(true);
   });
@@ -87,8 +87,13 @@ describe("demo share state", () => {
     expect(readUrlState("https://demo.invalid/?demo=unknown").scene).toBe("overview");
     // A deep link without ?demo= still names its scene.
     expect(readUrlState("https://demo.invalid/system/settings").scene).toBe("settings");
-    expect(readUrlState("https://demo.invalid/keys").scene).toBe("keys");
-    expect(readUrlState("https://demo.invalid/system/api-keys").scene).toBe("system-api-keys");
+    expect(readUrlState("https://demo.invalid/system/access-keys").scene).toBe("access-keys");
+    expect(readUrlState("https://demo.invalid/system/access-keys#downstream-keys").scene).toBe(
+      "keys",
+    );
+    expect(readUrlState("https://demo.invalid/system/access-keys#system-api-keys").scene).toBe(
+      "system-api-keys",
+    );
     expect(readUrlState("https://demo.invalid/requests?demo=cores").scene).toBe("cores");
     expect(readUrlState("https://demo.invalid/?d_persona=nope").share.persona).toBe("operator");
     // Scenes are routes; presets are their child data/mock selections.

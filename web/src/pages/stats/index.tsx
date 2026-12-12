@@ -1,11 +1,14 @@
 import { useQuery } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { useSearchParams } from "react-router";
 import { Button, ErrorState, PageTitle, Spinner } from "../../components/primitives";
 import { Select } from "../../components/select";
 import {
+  applyTimeRange,
   RangeControl,
   rangeWindow,
   type TimeRange,
+  timeRangeFromParams,
   type Window,
 } from "../../features/overview/time-range";
 import { usageApi } from "../../features/overview/usage";
@@ -20,8 +23,16 @@ import { queryKeys } from "../../lib/query-client";
 const polling = { refetchInterval: 60_000, refetchIntervalInBackground: false };
 const defaultRange: TimeRange = { preset: "全部历史" };
 
-export default function StatsPage() {
-  const [range, setRange] = useState<TimeRange>(defaultRange);
+export default function StatsPage({ embedded = false }: { embedded?: boolean }) {
+  const [params, setParams] = useSearchParams();
+  const rangeParam = params.get("range");
+  const range = timeRangeFromParams(params, defaultRange);
+  const setRange = (next: TimeRange) =>
+    setParams((current) => applyTimeRange(current, next), { replace: true });
+  useEffect(() => {
+    if (!rangeParam)
+      setParams((current) => applyTimeRange(current, defaultRange), { replace: true });
+  }, [rangeParam, setParams]);
   const [source, setSource] = useState("");
   const window = rangeWindow(range);
   // The equal-length window immediately before the selected one.
@@ -64,7 +75,7 @@ export default function StatsPage() {
 
   return (
     <>
-      <PageTitle title="统计" />
+      {!embedded && <PageTitle title="统计" />}
       <section className="surface-card" aria-labelledby="stats-summary">
         <div className="panel-heading">
           <div>

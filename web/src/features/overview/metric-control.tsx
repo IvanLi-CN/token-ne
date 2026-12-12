@@ -1,4 +1,5 @@
 import type { CSSProperties } from "react";
+import { SegmentedSwitch } from "../../components/segmented";
 import { type Metric, metricColor, metricKeys, metrics } from "./metrics";
 
 export function MetricControl({
@@ -9,8 +10,7 @@ export function MetricControl({
   onChange: (metric: Metric) => void;
 }) {
   return (
-    <fieldset className="segmented-control range-control">
-      <legend className="visually-hidden">趋势指标</legend>
+    <SegmentedSwitch label="趋势指标" className="segmented-switch">
       {metricKeys.map((key) => (
         <button
           type="button"
@@ -27,6 +27,6 @@ export function MetricControl({
           {metrics[key]}
         </button>
       ))}
-    </fieldset>
+    </SegmentedSwitch>
   );
 }

@@ -12,6 +12,7 @@ import {
 } from "../../lib/api";
 import { useFeature } from "../features/feature-switch";
 import { displayMoney, displayNumber, displayTime } from "../overview/usage";
+import { requestDetailPath } from "../requests/detail-path";
 import {
   type RouteTraceRequest,
   routeTraceApi,
@@ -125,7 +126,7 @@ function UnavailableConversation({ message, children }: { message: string; child
         <p>{message}</p>
         {children ?? (
           <p>
-            <Link to="/live?view=conversations">返回实时会话列表</Link>
+            <Link to="/live/sessions">返回实时会话列表</Link>
           </p>
         )}
       </Alert>
@@ -461,10 +462,7 @@ function ConversationRouteSection({ affinityKey }: { affinityKey: ConversationAf
               <p>{historyError}</p>
             </Alert>
           ) : null}
-          <RouteTraceList
-            traces={merged}
-            onOpenRequest={(id) => navigate(`/requests?request=${encodeURIComponent(id)}`)}
-          />
+          <RouteTraceList traces={merged} onOpenRequest={(id) => navigate(requestDetailPath(id))} />
         </>
       )}
     </LiveSection>

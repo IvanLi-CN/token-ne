@@ -224,8 +224,8 @@ describe("upstream detail page", () => {
     expect(await screen.findByRole("link", { name: "demo-scene-cache-9" })).toBeTruthy();
     // Back returns to the 上游 grid the card came from, and the label names that
     // destination instead of the conversation grid (REQ-LIVE-029).
-    const back = screen.getByRole("link", { name: "返回上游列表" });
-    expect(back.getAttribute("href")).toBe("/live?view=conversations&work_set=upstreams");
+    const back = screen.getByRole("link", { name: "返回上游运行态" });
+    expect(back.getAttribute("href")).toBe("/upstreams?presentation=live");
     expect(screen.getByRole("link", { name: "demo-scene-cache-9" }).getAttribute("href")).toBe(
       "/live/conversations/demo-scene-key-2/demo-scene-cache-9",
     );

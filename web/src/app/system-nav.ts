@@ -7,6 +7,7 @@ export interface MainSection {
 }
 
 export interface SystemChild {
+  /** The page path, or that path plus a `#section` anchor inside it. */
   href: string;
   label: string;
 }
@@ -19,17 +20,16 @@ export interface SystemSection {
 
 /**
  * Navigation truth for the shell, the command panel and the document title.
- * Models and Prices live at the top level; the system tree owns Cores, the
- * feature center, and settings, so a page never has two names or two active
- * destinations.
+ * The live workspace's former tabs are the top-level pages now; 上游 addresses
+ * its live presentation, while the historical entries keep their own names.
  */
 export const mainSections: readonly MainSection[] = [
   { to: "/", label: "总览" },
-  { to: "/live", label: "实时" },
-  { to: "/stats", label: "统计" },
-  { to: "/requests", label: "请求" },
-  { to: "/upstreams", label: "Upstreams" },
-  { to: "/keys", label: "Downstream Keys" },
+  { to: "/live/sessions", label: "会话" },
+  { to: "/upstreams?presentation=live", label: "上游" },
+  { to: "/live/records", label: "记录" },
+  { to: "/live/analytics", label: "分析" },
+  { to: "/live/operations", label: "运行态" },
   { to: "/system", label: "系统" },
 ];
 
@@ -55,7 +55,14 @@ export const systemSections: readonly SystemSection[] = [
   },
   { to: "/system/tasks", label: "计划任务", children: [] },
   { to: "/system/features", label: "功能", children: [] },
-  { to: "/system/api-keys", label: "系统 API Key", children: [] },
+  {
+    to: "/system/access-keys",
+    label: "访问密钥",
+    children: [
+      { href: "/system/access-keys#system-api-keys", label: "系统 API Key" },
+      { href: "/system/access-keys#downstream-keys", label: "下游密钥" },
+    ],
+  },
   {
     to: "/system/models",
     label: "模型",
@@ -70,17 +77,23 @@ export const systemSections: readonly SystemSection[] = [
 
 const pageTitles: Record<string, string> = {
   "/": "总览",
-  "/live": "实时",
-  "/stats": "统计",
-  "/requests": "请求",
-  "/upstreams": "Upstreams",
+  "/live": "会话",
+  "/live/sessions": "会话",
+  "/live/records": "记录",
+  "/live/analytics": "分析",
+  "/live/operations": "运行态",
+  "/stats": "分析",
+  "/requests": "记录",
+  "/upstreams": "上游",
   "/upstreams/trash": "上游回收站",
-  "/keys": "Downstream Keys",
+  "/keys": "下游密钥",
   "/system": "系统",
   "/system/models": "模型",
   "/system/cores": "Cores",
   "/system/cores/deployments": "部署记录",
-  "/system/api-keys": "系统 API Key",
+  "/system/access-keys": "访问密钥",
+  "/system/api-keys": "访问密钥",
+  "/system/downstream-keys": "访问密钥",
   "/system/proxy": "代理",
   "/system/tasks": "计划任务",
   "/system/features": "功能",
@@ -92,18 +105,36 @@ export function pageTitleFor(pathname: string): string {
   const exact = pageTitles[normalized];
   if (exact) return exact;
   // A known subroute still belongs to its section: /upstreams/new and the edit
-  // route must name Upstreams. Unknown paths stay "页面未找到" so the title never
+  // route must name 上游. Unknown paths stay "页面未找到" so the title never
   // claims a page the router renders as not found.
   const known = deployedRoutePaths.some((path) => matchPath(path, normalized));
   if (!known) return "页面未找到";
   const systemParent = systemSections.find(
-    (section) => section.to !== "/system" && normalized.startsWith(`${section.to}/`),
+    (section) => section.to !== undefined && normalized.startsWith(`${section.to}/`),
   );
   if (systemParent) return systemParent.label;
-  const parent = mainSections.find(
-    (section) => section.to !== "/" && normalized.startsWith(`${section.to}/`),
-  );
-  return parent?.label ?? "页面未找到";
+  return mainSectionForPath(normalized)?.label ?? "页面未找到";
+}
+
+/**
+ * The top-level section that owns a path, including detail routes whose URL
+ * does not share the section prefix (会话详情, 上游运行态详情).
+ */
+export function mainSectionForPath(pathname: string): MainSection | undefined {
+  const normalized = pathname.length > 1 ? pathname.replace(/\/+$/, "") : pathname;
+  const known = deployedRoutePaths.some((path) => matchPath(path, normalized));
+  if (!known) return undefined;
+  if (normalized === "/") return mainSections[0];
+  if (normalized.startsWith("/live/conversations/")) {
+    return mainSections.find((section) => section.to === "/live/sessions");
+  }
+  if (normalized.startsWith("/live/upstreams/")) {
+    return mainSections.find((section) => section.to.startsWith("/upstreams"));
+  }
+  return mainSections.find((section) => {
+    const path = section.to.split("?")[0];
+    return path !== "/" && (normalized === path || normalized.startsWith(`${path}/`));
+  });
 }
 
 export interface NavigationDestination {
@@ -112,7 +143,7 @@ export interface NavigationDestination {
 }
 
 /**
- * 系统子导航的 active 规则：锚点同时接受正常 hash 匹配和订阅编辑路由前缀，
+ * 系统子导航的 active 规则：锚点同时接受正常 hash 匹配和订阅编辑路由前缀,
  * 桌面树与移动树共用同一事实来源。
  */
 export function systemChildActive(href: string, rawPathname: string, hash: string): boolean {
@@ -132,9 +163,19 @@ export function systemChildActive(href: string, rawPathname: string, hash: strin
   return hashMatch;
 }
 
+/**
+ * The nav path for an exact location. Query-bearing destinations (上游) compare
+ * by pathname, so the shell and the command panel agree while a presentation
+ * query is present.
+ */
+export function destinationPathMatches(destination: string, location: string): boolean {
+  return destination.split("?")[0] === location.split("?")[0];
+}
+
 /** Flat page list used by the command panel and the adaptive pin/recent state. */
 export const navigationDestinations: readonly NavigationDestination[] = [
   ...mainSections.map(({ to, label }) => ({ path: to, label })),
+  { path: "/upstreams?presentation=list", label: "上游 / 列表" },
   ...systemSections.flatMap((section) => [
     { path: section.to, label: `系统 / ${section.label}` },
     ...section.children

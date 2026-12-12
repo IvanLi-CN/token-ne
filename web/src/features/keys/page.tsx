@@ -124,7 +124,13 @@ function KeyEditor({
     </Editor>
   );
 }
-export default function KeysPage() {
+export default function KeysPage({
+  embedded = false,
+  anchorId,
+}: {
+  embedded?: boolean;
+  anchorId?: string;
+}) {
   const client = useQueryClient();
   const keys = useQuery({
     queryKey: queryKeys.keys,
@@ -139,8 +145,8 @@ export default function KeysPage() {
   };
   return (
     <>
-      <PageTitle title="Downstream Keys" />
-      <section className="surface-card">
+      {!embedded && <PageTitle title="下游密钥" />}
+      <section id={anchorId} className={`surface-card${anchorId ? " anchor-card" : ""}`}>
         <div className="panel-heading">
           <div>
             <h2>访问凭据</h2>

@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { SegmentedSwitch } from "../../components/segmented";
 import { Tooltip } from "../../components/tooltip";
 import { zoneLabel } from "../../lib/timezone";
 import { displayMoney, displayNumber } from "../overview/usage";
@@ -24,8 +25,7 @@ function RangeButtons({
   onChange: (next: KpiRange) => void;
 }) {
   return (
-    <fieldset className="segmented-control range-control">
-      <legend className="visually-hidden">KPI 范围</legend>
+    <SegmentedSwitch label="KPI 范围" className="segmented-switch">
       {kpiRanges.map((range) => (
         <button
           key={range.value}
@@ -36,7 +36,7 @@ function RangeButtons({
           <span className="segmented-label">{range.label}</span>
         </button>
       ))}
-    </fieldset>
+    </SegmentedSwitch>
   );
 }
 

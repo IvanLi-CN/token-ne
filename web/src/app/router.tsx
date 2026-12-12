@@ -9,32 +9,35 @@ import {
   useRouteError,
 } from "react-router";
 import { ErrorState, PageHeader, Spinner } from "../components/primitives";
+import UpstreamsList from "../features/upstreams/page";
 import { ApiError, authApi, onUnauthorized } from "../lib/api";
 import { loginPath } from "../lib/guards";
 import { queryClient } from "../lib/query-client";
 import CoresPage from "../pages/cores";
 import CoreDeploymentsPage from "../pages/cores/deployments";
 import FeaturesPage from "../pages/features";
-import KeysPage from "../pages/keys";
-import LivePage from "../pages/live";
+import AnalyticsPage from "../pages/live/analytics";
 import LiveConversationPage from "../pages/live/conversation";
+import OperationsPage from "../pages/live/operations";
+import RecordsPage from "../pages/live/records";
+import SessionsPage from "../pages/live/sessions";
 import LiveUpstreamPage from "../pages/live/upstream";
 import LoginPage from "../pages/login";
 import OverviewPage from "../pages/overview";
-import RequestsPage from "../pages/requests";
 import SettingsPage from "../pages/settings";
-import StatsPage from "../pages/stats";
+import AccessKeysPage from "../pages/system/access-keys";
 import SystemProxyPage from "../pages/system/proxy";
 import SystemProxyEgressPage from "../pages/system/proxy/egress";
 import SystemProxyImportPage from "../pages/system/proxy/import";
 import SystemProxySubscriptionPage from "../pages/system/proxy/subscription";
 import SystemTasksPage from "../pages/system/tasks";
 import RecalcTaskPage from "../pages/system/tasks/recalc";
-import SystemAPIKeysPage from "../pages/system-api-keys";
 import SystemModelsPage from "../pages/system-models";
 import SystemModelEditPage from "../pages/system-models/edit";
-import UpstreamsPage from "../pages/upstreams";
+import UpstreamPage from "../pages/upstreams";
 import UpstreamsTrashPage from "../pages/upstreams/trash";
+import { RequestsRedirect, StatsRedirect } from "./legacy-redirects";
+import { LiveRoutes } from "./live-routes";
 import { AppShell } from "./shell";
 import { SystemLayout } from "./system-layout";
 
@@ -50,6 +53,7 @@ export async function sessionLoader({ request }: LoaderFunctionArgs) {
     throw error;
   }
 }
+
 function RouteError() {
   const error = useRouteError();
   const revalidator = useRevalidator();
@@ -64,6 +68,7 @@ function RouteError() {
     </main>
   );
 }
+
 function NotFound() {
   return (
     <>
@@ -72,6 +77,7 @@ function NotFound() {
     </>
   );
 }
+
 export const routes: RouteObject[] = [
   { path: "/login", Component: LoginPage, ErrorBoundary: RouteError },
   {
@@ -87,23 +93,32 @@ export const routes: RouteObject[] = [
       </main>
     ),
     children: [
-      { index: true, Component: OverviewPage },
-      { path: "live", Component: LivePage },
       {
-        path: "live/conversations/:downstream_key_id/:prompt_cache_key",
-        Component: LiveConversationPage,
+        Component: LiveRoutes,
+        children: [
+          { index: true, Component: OverviewPage },
+          { path: "live", element: null },
+          { path: "live/sessions", Component: SessionsPage },
+          { path: "live/records", Component: RecordsPage },
+          { path: "live/analytics", Component: AnalyticsPage },
+          { path: "live/operations", Component: OperationsPage },
+          {
+            path: "live/conversations/:downstream_key_id/:prompt_cache_key",
+            Component: LiveConversationPage,
+          },
+          { path: "live/upstreams/:upstream_id", Component: LiveUpstreamPage },
+          { path: "upstreams", Component: UpstreamPage },
+        ],
       },
-      { path: "live/upstreams/:upstream_id", Component: LiveUpstreamPage },
-      { path: "stats", Component: StatsPage },
-      { path: "requests", Component: RequestsPage },
+      { path: "stats", Component: StatsRedirect },
+      { path: "requests", Component: RequestsRedirect },
       { path: "models", element: <Navigate to="/system/models" replace /> },
-      { path: "upstreams", Component: UpstreamsPage },
       { path: "upstreams/trash", Component: UpstreamsTrashPage },
-      { path: "upstreams/new", Component: UpstreamsPage },
-      { path: "upstreams/:upstream_id/edit", Component: UpstreamsPage },
+      { path: "upstreams/new", Component: UpstreamsList },
+      { path: "upstreams/:upstream_id/edit", Component: UpstreamsList },
       { path: "prices", element: <Navigate to="/system/models#prices" replace /> },
       { path: "price-sync", element: <Navigate to="/system/models#prices" replace /> },
-      { path: "keys", Component: KeysPage },
+      { path: "keys", element: <Navigate to="/system/access-keys#downstream-keys" replace /> },
       { path: "system/prices", element: <Navigate to="/system/models#prices" replace /> },
       {
         path: "system",
@@ -112,7 +127,15 @@ export const routes: RouteObject[] = [
           { index: true, Component: () => <Navigate to="cores" replace /> },
           { path: "cores", Component: CoresPage },
           { path: "cores/deployments", Component: CoreDeploymentsPage },
-          { path: "api-keys", Component: SystemAPIKeysPage },
+          { path: "access-keys", Component: AccessKeysPage },
+          {
+            path: "api-keys",
+            element: <Navigate to="/system/access-keys#system-api-keys" replace />,
+          },
+          {
+            path: "downstream-keys",
+            element: <Navigate to="/system/access-keys#downstream-keys" replace />,
+          },
           { path: "proxy", Component: SystemProxyPage },
           { path: "proxy/subscriptions/new", Component: SystemProxySubscriptionPage },
           {
@@ -134,6 +157,7 @@ export const routes: RouteObject[] = [
     ],
   },
 ];
+
 export function createAppRouter() {
   const router = createBrowserRouter(routes);
   onUnauthorized(() => {

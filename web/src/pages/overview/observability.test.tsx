@@ -4,6 +4,7 @@ import { createMemoryRouter, RouterProvider } from "react-router";
 import { afterEach, expect, it, vi } from "vitest";
 import { AppProviders } from "../../app/providers";
 import { createAppRouter, routes } from "../../app/router";
+import { resetLiveTransport, setLiveTransport } from "../../features/live/transport";
 import { createQueryClient } from "../../lib/query-client";
 
 function json(body: unknown, status = 200) {
@@ -59,6 +60,7 @@ function mock(
   return fetcher;
 }
 function mount(path: string, browser = false) {
+  setLiveTransport(() => ({ close() {} }));
   if (browser) window.history.replaceState(null, "", path);
   const router = browser
     ? createAppRouter()
@@ -72,13 +74,14 @@ function mount(path: string, browser = false) {
 }
 afterEach(() => {
   cleanup();
+  resetLiveTransport();
   window.history.replaceState(null, "", "/");
   vi.unstubAllGlobals();
 });
 
 it("keeps the empty overview free of zero success or latency claims", async () => {
   mock();
-  mount("/");
+  mount("/?scope=history");
   const activity = await screen.findByRole("region", { name: "活动概览" });
   expect(await within(activity).findByText("当前范围没有请求")).toBeTruthy();
   expect(within(activity).queryByText("0%")).toBeNull();
@@ -92,7 +95,7 @@ it("shows and retries an overview API error", async () => {
       ? json({ error: { message: "数据库暂不可用" } }, 422)
       : undefined,
   );
-  mount("/");
+  mount("/?scope=history");
   const activity = await screen.findByRole("region", { name: "活动概览" });
   expect(await within(activity).findByText("数据库暂不可用")).toBeTruthy();
   broken = false;
@@ -122,7 +125,7 @@ it("uses opaque cursors, returns to page one on filter change, and separates gat
     }
     if (url.pathname === "/api/models") return json({ data: [{ model_id: "filtered" }] });
   });
-  mount("/requests");
+  mount("/live/records?mode=history");
   fireEvent.click(await screen.findByRole("button", { name: "查看请求 req-1" }));
   const dialog = await screen.findByRole("dialog", { name: "请求详情" });
   const chain = await within(dialog).findByLabelText("失败因果链");
@@ -394,11 +397,16 @@ it("redirects a page query 401 after session validation and preserves the page p
       ? json({ error: { code: "unauthorized", message: "会话失效" } }, 401)
       : undefined,
   );
-  const router = mount("/requests?model=example", true);
+  mock((url) =>
+    url.pathname === "/api/auth/me"
+      ? json({ error: { code: "unauthorized", message: "会话失效" } }, 401)
+      : undefined,
+  );
+  const router = mount("/live/records?model=example", true);
   await screen.findByRole("heading", { name: "管理员登录" });
   await waitFor(() => expect(router.state.location.pathname).toBe("/login"));
   expect(new URLSearchParams(router.state.location.search).get("returnTo")).toBe(
-    "/requests?model=example",
+    "/live/records?model=example",
   );
   router.dispose();
 });

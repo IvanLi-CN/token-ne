@@ -1,5 +1,6 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Button, Input } from "../../components/primitives";
+import { SegmentedSwitch } from "../../components/segmented";
 import { Tooltip } from "../../components/tooltip";
 
 export const presets = [
@@ -46,6 +47,45 @@ export function rangeWindow(range: TimeRange, now = new Date()): Window {
   return { from: from.toISOString(), to: now.toISOString() };
 }
 
+const presetSlugs: Record<Preset, string> = {
+  今天: "today",
+  昨天: "yesterday",
+  "近 24 小时": "24h",
+  "近 7 天": "7d",
+  "近 30 天": "30d",
+  "近 90 天": "90d",
+  "近 1 年": "1y",
+  全部历史: "all",
+  自定义: "custom",
+};
+
+/** Read the historical range from the URL, falling back to the page default. */
+export function timeRangeFromParams(params: URLSearchParams, fallback: TimeRange): TimeRange {
+  const raw = params.get("range");
+  if (!raw) return fallback;
+  const preset = presets.find((value) => presetSlugs[value] === raw || value === raw);
+  if (!preset) return fallback;
+  if (preset !== "自定义") return { preset };
+  const from = params.get("from");
+  const to = params.get("to");
+  if (!from || !to || !(Date.parse(from) < Date.parse(to))) return fallback;
+  return { preset, from, to };
+}
+
+/** Apply a range to an existing query string without dropping unrelated params. */
+export function applyTimeRange(current: URLSearchParams, range: TimeRange): URLSearchParams {
+  const params = new URLSearchParams(current);
+  params.set("range", presetSlugs[range.preset]);
+  if (range.preset === "自定义") {
+    params.set("from", range.from);
+    params.set("to", range.to);
+  } else {
+    params.delete("from");
+    params.delete("to");
+  }
+  return params;
+}
+
 export function RangeControl({
   range,
   onChange,
@@ -55,10 +95,12 @@ export function RangeControl({
 }) {
   const [custom, setCustom] = useState(range.preset === "自定义");
   const [error, setError] = useState("");
+  useEffect(() => {
+    setCustom(range.preset === "自定义");
+  }, [range.preset]);
   return (
     <div className="flex min-w-0 flex-col gap-3">
-      <fieldset className="segmented-control range-control flex-wrap self-start">
-        <legend className="visually-hidden">时间范围</legend>
+      <SegmentedSwitch label="时间范围" className="segmented-switch flex-wrap self-start">
         {presets.map((preset) => (
           <Tooltip key={preset} content={preset}>
             <button
@@ -74,7 +116,7 @@ export function RangeControl({
             </button>
           </Tooltip>
         ))}
-      </fieldset>
+      </SegmentedSwitch>
       {custom && (
         <form
           className="flex flex-wrap items-end gap-2"

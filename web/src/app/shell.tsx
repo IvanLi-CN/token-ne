@@ -20,7 +20,13 @@ import { VersionBadge } from "../components/version-badge";
 import { type AdminUser, authApi } from "../lib/api";
 import { useAdaptiveState } from "./adaptive-state";
 import { PRODUCT_NAME } from "./brand";
-import { mainSections, pageTitleFor, systemChildActive, systemSections } from "./system-nav";
+import {
+  mainSectionForPath,
+  mainSections,
+  pageTitleFor,
+  systemChildActive,
+  systemSections,
+} from "./system-nav";
 import { useTheme } from "./theme";
 
 const themeModes = [
@@ -38,6 +44,7 @@ export function AppShell() {
   const location = useLocation();
   const navigationState = useNavigation();
   const sections = mainSections;
+  const activeSection = mainSectionForPath(location.pathname);
   const primarySections = sections.filter((section) => section.to !== "/system");
   const logout = useMutation({
     mutationFn: authApi.logout,
@@ -47,8 +54,8 @@ export function AppShell() {
     },
   });
   useEffect(() => {
-    visit(location.pathname);
-  }, [location.pathname, visit]);
+    visit(`${location.pathname}${location.search}`);
+  }, [location.pathname, location.search, visit]);
   useEffect(() => {
     document.title = `${pageTitleFor(location.pathname)} · ${PRODUCT_NAME}`;
     document.getElementById("page-title")?.focus();
@@ -168,16 +175,19 @@ export function AppShell() {
             </span>
           </NavLink>
           <nav className="command-nav" aria-label="主导航">
-            {sections.map((section) => (
-              <NavLink
-                key={section.to}
-                to={section.to}
-                end={section.to === "/"}
-                className={({ isActive }) => (isActive ? "command-link active" : "command-link")}
-              >
-                <span>{section.label}</span>
-              </NavLink>
-            ))}
+            {sections.map((section) => {
+              const isActive = activeSection?.to === section.to;
+              return (
+                <NavLink
+                  key={section.to}
+                  to={section.to}
+                  end={section.to === "/"}
+                  className={isActive ? "command-link active" : "command-link"}
+                >
+                  <span>{section.label}</span>
+                </NavLink>
+              );
+            })}
           </nav>
           <div className="shell-controls">
             <CommandPanel />

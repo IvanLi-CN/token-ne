@@ -2,19 +2,18 @@ import * as Popover from "@radix-ui/react-popover";
 import { useWindowVirtualizer } from "@tanstack/react-virtual";
 import { ChevronDown, ChevronRight, Copy, MoreVertical, Network } from "lucide-react";
 import { type KeyboardEvent, useLayoutEffect, useRef, useState } from "react";
-import { Link, useNavigate, useSearchParams } from "react-router";
+import { Link, useNavigate } from "react-router";
 import { type Column, DataTable } from "../../components/data-table";
 import { PanelPopover } from "../../components/panel-popover";
 import { Button, EmptyState, StatusBadge } from "../../components/primitives";
+import { SegmentedSwitch } from "../../components/segmented";
 import { Select } from "../../components/select";
 import { Tooltip } from "../../components/tooltip";
 import { displayMoney, displayMs, displayNumber, displayTime } from "../overview/usage";
 import { outcomeLabel, outcomeTone } from "../requests/api";
 import { AdaptiveValue } from "./adaptive-value";
-import { WORK_SET_PARAM, WORK_SET_UPSTREAMS } from "./back-link";
 import { useLive, useLiveTopic } from "./context";
 import type { LiveConversation, LiveModelMetric, LiveUpstreamCard } from "./contract";
-
 import { ConversationAffinitySummary, targetLabel } from "./conversation-affinity-summary";
 import { ConversationList } from "./conversation-list";
 import { conversationDetailPath, upstreamDetailPath } from "./detail-paths";
@@ -154,15 +153,14 @@ export function ModelsSection() {
       description={`按解析后模型分组，只统计成功且 Token 用量可用的请求。墙钟是全局活跃时间并集；跨模型重叠时各行之和可能超过全局值。`}
       controls={
         <div className="flex flex-wrap items-center gap-2">
-          <fieldset className="segmented-control range-control">
-            <legend className="visually-hidden">模型性能模式</legend>
+          <SegmentedSwitch label="模型性能模式" className="segmented-switch">
             <button type="button" aria-pressed={!detailed} onClick={() => setDetailed(false)}>
               简单
             </button>
             <button type="button" aria-pressed={detailed} onClick={() => setDetailed(true)}>
               详细
             </button>
-          </fieldset>
+          </SegmentedSwitch>
           <CachedSnapshotNote view={topic} state={state} />
         </div>
       }
@@ -233,7 +231,13 @@ function TokenBreakdown({ conversation }: { conversation: LiveConversation }) {
   );
 }
 
-export function ConversationCard({ conversation }: { conversation: LiveConversation }) {
+export function ConversationCard({
+  conversation,
+  detailSearch = "",
+}: {
+  conversation: LiveConversation;
+  detailSearch?: string;
+}) {
   const navigate = useNavigate();
   const [expanded, setExpanded] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
@@ -241,10 +245,11 @@ export function ConversationCard({ conversation }: { conversation: LiveConversat
   const moreRef = useRef<HTMLButtonElement>(null);
   const recent = conversation.recent ?? [];
   const detailPath = conversationDetailPath(conversation);
+  const detailHref = detailPath ? `${detailPath}${detailSearch}` : null;
   const promptCacheKey = conversation.prompt_cache_key ?? null;
 
   const openDetail = () => {
-    if (detailPath) navigate(detailPath);
+    if (detailHref) navigate(detailHref);
   };
   // The card is one link plus its controls: the link is the whole-card hit
   // target and the chips row, the menu and the expander live outside it, so no
@@ -274,9 +279,9 @@ export function ConversationCard({ conversation }: { conversation: LiveConversat
     // `relative` is the containing block of the stretched link below: without
     // it the link would cover whatever ancestor happens to be positioned.
     <article className={`live-conversation${detailPath ? " is-navigable" : ""} relative`}>
-      {detailPath && (
+      {detailHref && (
         <Link
-          to={detailPath}
+          to={detailHref}
           className="absolute inset-0 rounded-[14px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[color:var(--accent)]"
           aria-label={`打开会话 ${promptCacheKey} 详情`}
           onKeyDown={openFromKey}
@@ -489,41 +494,10 @@ export function WorkingSetSection({
 }) {
   const state = useLive();
   const conversations = useLiveTopic("live.conversations");
-  const liveUpstreams = useLiveTopic("live.upstreams");
-  // The 会话/上游 grid is part of the address, so 上游详情 can return to the grid
-  // its card came from and a shared `/live` URL restores it (REQ-LIVE-029).
-  const [searchParams, setSearchParams] = useSearchParams();
-  const view =
-    searchParams.get(WORK_SET_PARAM) === WORK_SET_UPSTREAMS ? "upstreams" : "conversations";
-  const setView = (next: "conversations" | "upstreams") => {
-    setSearchParams(
-      (current) => {
-        const params = new URLSearchParams(current);
-        if (next === "conversations") params.delete(WORK_SET_PARAM);
-        else params.set(WORK_SET_PARAM, next);
-        return params;
-      },
-      { replace: true },
-    );
-  };
-  const activeView = preview ? "conversations" : view;
-
-  // REQ-LIVE-026: both topics publish the same hub tick. A number from one tick
-  // must not be shown beside a number from another, and a tick missing on
-  // either side is 未知 too.
-  const conversationsTick = conversations.payload?.captured_at ?? null;
-  const upstreamsTick = liveUpstreams.payload?.captured_at ?? null;
-  const affinityAligned = conversationsTick !== null && conversationsTick === upstreamsTick;
-  // A cut working set makes the counters describe part of the window: they are
-  // unknown, not a smaller true number (REQ-LIVE-025, REQ-LIVE-026).
-  const countsSettled = affinityAligned && liveUpstreams.payload?.working_set_truncated !== true;
-  // REQ-LIVE-030: the upstream grid mounts only the rows in view. The host is
-  // measured like the conversation list, so the 1/2/3/4-card contract holds.
-  const upstreams = liveUpstreams.payload?.upstreams ?? [];
-
   const allConversations = conversations.payload?.conversations ?? [];
   const shownConversations = preview ? allConversations.slice(0, 4) : allConversations;
   const conversationCount = allConversations.length;
+  const detailSearch = sort === "last_invocation" ? "" : `?sort=${encodeURIComponent(sort)}`;
   return (
     <LiveSection
       id="live-working-set"
@@ -545,75 +519,89 @@ export function WorkingSetSection({
           </div>
         ) : (
           <div className="flex flex-wrap items-center gap-2">
-            <fieldset className="segmented-control range-control">
-              <legend className="visually-hidden">工作集视图</legend>
-              <button
-                type="button"
-                aria-pressed={view === "conversations"}
-                onClick={() => setView("conversations")}
-              >
-                会话
-              </button>
-              <button
-                type="button"
-                aria-pressed={view === "upstreams"}
-                onClick={() => setView("upstreams")}
-              >
-                上游
-              </button>
-            </fieldset>
-            {view === "conversations" && (
-              <div className="flex items-center gap-2">
-                <span className="muted text-xs">排序</span>
-                <Select
-                  label="会话排序"
-                  value={sort}
-                  options={sortOptions}
-                  onValueChange={(value) => onSort(value as SortKey)}
-                />
-                <CachedSnapshotNote view={conversations} state={state} />
-              </div>
-            )}
+            <span className="muted text-xs">排序</span>
+            <Select
+              label="会话排序"
+              value={sort}
+              options={sortOptions}
+              onValueChange={(value) => onSort(value as SortKey)}
+            />
+            <CachedSnapshotNote view={conversations} state={state} />
           </div>
         )
       }
     >
-      {activeView === "conversations" ? (
-        <TopicGate view={conversations} label="正在等待会话数据">
-          {conversationCount === 0 ? (
-            <EmptyState title="当前没有实时会话" compact>
-              会话来自在途请求与最近 5 分钟完成事件；等待新请求或调整实时记录筛选。
-            </EmptyState>
-          ) : (
-            <div className="space-y-4">
-              {preview ? (
-                <div className="live-conversation-grid">
-                  {shownConversations.map((conversation) => (
-                    <ConversationCard key={conversation.key} conversation={conversation} />
-                  ))}
-                </div>
-              ) : (
-                <ConversationList
-                  conversations={shownConversations}
-                  hasMore={conversations.payload?.has_more ?? false}
-                  limit={limit}
-                  onLoadMore={() => onLimit(Math.min(100, limit + 20))}
-                />
-              )}
-            </div>
-          )}
-        </TopicGate>
-      ) : (
-        <TopicGate view={liveUpstreams} label="正在等待上游与代理状态">
-          {(liveUpstreams.payload?.upstreams ?? []).length === 0 ? (
-            <EmptyState title="还没有上游" compact>
-              在 Upstreams 中创建上游后，这里会显示启用状态、代理运行态与最近流量。
-            </EmptyState>
-          ) : (
-            <UpstreamGrid upstreams={upstreams} countsSettled={countsSettled} />
-          )}
-        </TopicGate>
-      )}
+      <TopicGate view={conversations} label="正在等待会话数据">
+        {conversationCount === 0 ? (
+          <EmptyState title="当前没有实时会话" compact>
+            会话来自在途请求与最近 5 分钟完成事件；等待新请求或调整实时记录筛选。
+          </EmptyState>
+        ) : (
+          <div className="space-y-4">
+            {preview ? (
+              <div className="live-conversation-grid">
+                {shownConversations.map((conversation) => (
+                  <ConversationCard
+                    key={conversation.key}
+                    conversation={conversation}
+                    detailSearch={detailSearch}
+                  />
+                ))}
+              </div>
+            ) : (
+              <ConversationList
+                conversations={shownConversations}
+                hasMore={conversations.payload?.has_more ?? false}
+                limit={limit}
+                onLoadMore={() => onLimit(Math.min(100, limit + 20))}
+                detailSearch={detailSearch}
+              />
+            )}
+          </div>
+        )}
+      </TopicGate>
+    </LiveSection>
+  );
+}
+
+/** The upstream live grid now belongs to the top-level 上游 surface. */
+export function UpstreamLiveSection() {
+  const state = useLive();
+  const liveUpstreams = useLiveTopic("live.upstreams");
+  const navigate = useNavigate();
+  const upstreams = liveUpstreams.payload?.upstreams ?? [];
+  const conversations = useLiveTopic("live.conversations");
+  // REQ-LIVE-026: the affinity counter comes from the conversation topic, so it
+  // must be tied to the same hub tick as the card beside it.
+  const conversationsTick = conversations.payload?.captured_at ?? null;
+  const upstreamsTick = liveUpstreams.payload?.captured_at ?? null;
+  const countsSettled =
+    conversationsTick !== null &&
+    conversationsTick === upstreamsTick &&
+    liveUpstreams.payload?.working_set_truncated !== true;
+  return (
+    <LiveSection
+      id="live-upstreams"
+      title="上游运行态"
+      description="启用状态、代理运行态与最近 5m/1h 流量；点击卡片打开上游详情。"
+      controls={
+        <div className="flex flex-wrap items-center gap-2">
+          <CachedSnapshotNote view={liveUpstreams} state={state} />
+          <Button variant="secondary" onClick={() => navigate("/upstreams?presentation=list")}>
+            管理上游
+          </Button>
+        </div>
+      }
+    >
+      <TopicGate view={liveUpstreams} label="正在等待上游与代理状态">
+        {upstreams.length === 0 ? (
+          <EmptyState title="还没有上游" compact>
+            在上游列表中创建上游后，这里会显示启用状态、代理运行态与最近流量。
+          </EmptyState>
+        ) : (
+          <UpstreamGrid upstreams={upstreams} countsSettled={countsSettled} />
+        )}
+      </TopicGate>
     </LiveSection>
   );
 }

@@ -12,7 +12,7 @@
 
 | 需求 | 状态 | 实现与证据 |
 | --- | --- | --- |
-| REQ-LIVE-001 | 已实现 | `/live` 路由、主导航顺序“总览 → 实时 → 统计”、概览/会话/记录/分析/运行态五个二级视图（`view` 查询参数）；概览只保留 KPI/活动与工作集/记录预览；`page.test.tsx` 覆盖默认视图、切换与完整列表。 |
+| REQ-LIVE-001 | 导航由 navigation-ia 取代 | 原 `/live` 单页与五个二级视图已由 [`../navigation-ia/SPEC.md`](../navigation-ia/SPEC.md) 取代；实时通道、面板、时效与降级行为仍按本 spec 实现；共享 layout 与跨一级导航连接已由 navigation-ia 的 `LiveWorkspace` 落地。 |
 | REQ-LIVE-002 | 已实现 | `server/internal/live/hub.go` 单一 SSE、`parseStream` topic/resume、15s 心跳、topic 级 `unavailable`；服务端帧顺序与客户端解析均有测试。 |
 | REQ-LIVE-003 | 已实现 | 每 topic 60s/512 帧/1MB replay 环、游标回放与缺口回 snapshot；2s→30s 退避、10 分钟停止、10s stale、2 分钟 offline、缓存快照由 `engine.test.ts` 覆盖。 |
 | REQ-LIVE-004 | 部分实现 | `core/src/live.rs` 200 条有界快照、溢出计数、guard 终态移除；控制面按 `request_id` 去重并在 5s 宽限后移除未知记录。在途记录的首次尝试亲和字段（`affinity_source`、`affinity_upstream_id`、`affinity_previous_upstream_id`）尚未落地。 |
@@ -45,7 +45,7 @@
 | REQ-LIVE-031 | 已实现 | Web 组合 `live.active` + `live.records`：按收到请求时间倒序合并（在途 `started_at`、终态 `occurred_at - duration_ms`）、时间列显示收到时间、阶段与实时耗时、`terminal_only=1` 仅终态、状态筛选强制仅终态、20/50/100 只限终态与在途 100 条上限、暂停冻结行集合但更新已有行、暂停期间仅终态/状态筛选隐藏在途行、未过滤身份集计数、在途抽屉的 hub `unknown` 与终态耗时、终态交接焦点回退；`records-stream.test.ts`、`panels-records.test.tsx`、`page.test.tsx` 覆盖合并/去重/排序/暂停/筛选/URL/抽屉；视觉证据见 `docs/specs/realtime-dashboard/assets/live-records-{inflight-dark,inflight-light,slow-dark}.png`。 |
 | REQ-LIVE-032 | 已实现 | `records-insertion.ts` 以 300ms 间隔逐条放行新行，积压超过 10 条或最旧待放行行等待 1s 时一次性补齐；在途转终态在原位置替换（保留旧行占位到替换行放行），避免闪烁或跳位。`panels-records.tsx` 用 WAAPI FLIP 播放入场与下移，页面滚动补偿、筛选/条数/仅终态切换、暂停恢复、重连快照与 `prefers-reduced-motion` 下瞬时采纳。`DataTable` 的 `stableColumns` 测量表头与可见行内容宽度，变宽立即生效、变窄延迟 1.5s 并以 180ms 过渡完成；状态/来源/TTFT/Token/费用列有宽度下限，总和超出容器时整表横向滚动且不再使用 sticky 操作列，避免压缩或覆盖内容。`engine.ts` 改为墙钟对齐的 500ms 渲染节拍，SSE 帧只更新 payload、不推进 `now`。`records-insertion.test.ts`、`engine.test.ts`、`panels-records.test.tsx` 覆盖；demo `fast`/`slow` preset 与在途生命周期见 `web/src/demo/mock/live.ts`。 |
 
-- Requirement coverage: 26 / 32 已实现；6 部分实现（REQ-LIVE-004、REQ-LIVE-013、REQ-LIVE-026、REQ-LIVE-027、REQ-LIVE-029、REQ-LIVE-030）；0 未实现；0 阻塞。
+- Requirement coverage: 25 / 32 已实现；6 部分实现（REQ-LIVE-004、REQ-LIVE-013、REQ-LIVE-026、REQ-LIVE-027、REQ-LIVE-029、REQ-LIVE-030）；1 由 navigation-ia 取代（REQ-LIVE-001）；0 未实现；0 阻塞。
 - Verification commands（本次 REQ-LIVE-032 只触及 Web 与文档）：
   - `cd web && bun run test` — 74 个测试文件、581 个测试通过。
   - `cd web && bun run typecheck` — 通过。

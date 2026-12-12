@@ -13,6 +13,7 @@ import {
   StatusBadge,
   Switch,
 } from "../../components/primitives";
+import { SegmentedSwitch } from "../../components/segmented";
 import { Tooltip } from "../../components/tooltip";
 import { formatTime } from "../../lib/format";
 import { queryKeys } from "../../lib/query-client";
@@ -279,15 +280,14 @@ function SubscriptionForm({
         }
         actions={<BackLink />}
       />
-      <fieldset className="segmented-control range-control editor-tabs">
-        <legend className="visually-hidden">订阅编辑视图</legend>
+      <SegmentedSwitch label="订阅编辑视图" className="segmented-switch editor-tabs">
         <button type="button" aria-pressed={tab === "edit"} onClick={() => setTab("edit")}>
           编辑
         </button>
         <button type="button" aria-pressed={tab === "preview"} onClick={() => setTab("preview")}>
           节点预览
         </button>
-      </fieldset>
+      </SegmentedSwitch>
       <form onSubmit={submit} className="grid gap-6">
         <fieldset disabled={pending} className="flex flex-col gap-6">
           <section

@@ -1,404 +1,17 @@
 // @vitest-environment jsdom
-import { QueryClientProvider } from "@tanstack/react-query";
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { createMemoryRouter, RouterProvider } from "react-router";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { mainSections, pageTitleFor } from "../../app/system-nav";
-import { createQueryClient } from "../../lib/query-client";
 import type { DownstreamKey } from "../keys/api";
 import type { Upstream } from "../upstreams/api";
-import type { LiveFrame, LiveRecord, LiveTopicName } from "./contract";
-import LivePage from "./page";
-import type { LiveStreamOptions, OpenLiveStream } from "./transport";
-import { resetLiveTransport, setLiveTransport } from "./transport";
-
-function record(index: number): LiveRecord {
-  return {
-    event_id: `demo-event-${index}`,
-    request_id: `demo-record-${index}`,
-    occurred_at: new Date(Date.now() - index * 5_000).toISOString(),
-    endpoint: "/v1/chat/completions",
-    requested_model: "atlas-1",
-    resolved_model: "atlas-1",
-    upstream_model: "atlas-1",
-    upstream_id: "demo-upstream-1",
-    upstream_name: "演示上游",
-    downstream_key_id: "demo-key-1",
-    prompt_cache_key: `demo-cache-${index}`,
-    source: "demo-core-1",
-    egress_mode: "direct",
-    http_status: 200,
-    outcome: "success",
-    attempt_count: 1,
-    ttft_ms: 180,
-    duration_ms: 1_200,
-    total_tokens: 420,
-    input_tokens: 240,
-    cached_input_tokens: 100,
-    output_tokens: 180,
-    cost_usd: 0.0009,
-  };
-}
-
-function basePayloads(): Partial<Record<LiveTopicName, unknown>> {
-  // One tick feeds both topics, so their `captured_at` must agree
-  // (contracts/live-events.md:43).
-  const capturedAt = new Date().toISOString();
-  return {
-    "live.summary": {
-      range: "today",
-      totals: {
-        requests: 1840,
-        success_requests: 1760,
-        failure_requests: 80,
-        success_rate: 0.956,
-        total_tokens: 240_000,
-        input_tokens: 140_000,
-        cached_input_tokens: 60_000,
-        output_tokens: 100_000,
-        cost_usd: 0.92,
-        cost_known_requests: 1700,
-        cost_unknown_requests: 140,
-        p50_ttft_ms: 210,
-        p95_ttft_ms: 950,
-        p50_latency_ms: 1_400,
-        p95_latency_ms: 5_200,
-        avg_attempts: 1.06,
-      },
-      rates: { tpm: 8_400, spend_per_min: 0.4 },
-      active: { inflight: 2, queued: 0, parallel_conversations: 2 },
-      comparisons: {
-        requests: 0.04,
-        total_tokens: null,
-        cost_usd: 0.02,
-        p95_ttft_ms: null,
-        p95_latency_ms: 0.08,
-      },
-    },
-    "live.active": {
-      captured_at: new Date().toISOString(),
-      overflow: 0,
-      records: [
-        {
-          request_id: "demo-active-1",
-          instance_id: "demo-core-1",
-          resolved_model: "atlas-1",
-          phase: "responding",
-          started_at: new Date(Date.now() - 12_000).toISOString(),
-          ttft_ms: 180,
-          attempt_count: 1,
-        },
-      ],
-    },
-    "live.records": { records: [record(0), record(1)], next_cursor: null },
-    "live.conversations": {
-      conversations: [
-        {
-          key: "demo-key-1|demo-cache-0",
-          downstream_key_id: "demo-key-1",
-          prompt_cache_key: "demo-cache-0",
-          models: ["atlas-1"],
-          requests: 2,
-          success_requests: 2,
-          failure_requests: 0,
-          total_tokens: 840,
-          cost_usd: 0.0018,
-          first_at: new Date(Date.now() - 60_000).toISOString(),
-          last_at: new Date().toISOString(),
-          recent: [record(0)],
-          sparkline: [{ bucket: new Date().toISOString(), requests: 2 }],
-          affinity: [
-            {
-              model: "atlas-1",
-              effective_upstream_id: "demo-upstream-1",
-              effective_upstream_name: "演示上游",
-              source: "exact",
-              generation: 4,
-            },
-          ],
-        },
-      ],
-      has_more: false,
-      captured_at: capturedAt,
-    },
-    "live.models": {
-      models: [
-        {
-          model: "atlas-1",
-          requests: 120,
-          tpm: 8_400,
-          streaming_requests: 90,
-          avg_response_ms: 1_200,
-          avg_ttft_ms: 210,
-          wall_clock_ms: 60_000,
-          cumulative_ms: 144_000,
-          parallelism: 3,
-        },
-      ],
-    },
-    "live.errors": {
-      scope: "service",
-      total_failures: 80,
-      actionable_failure_rate: 0.75,
-      attempt_count: 92,
-      rewritten_count: 12,
-      top: [
-        { reason: "upstream_http_error", count: 60 },
-        { reason: "upstream_timeout", count: 20 },
-      ],
-    },
-    "live.routing": {
-      decisions: [
-        {
-          at: new Date().toISOString(),
-          request_id: "demo-record-0",
-          model: "atlas-1",
-          upstream_id: "demo-upstream-1",
-          upstream_name: "演示上游",
-          upstream_model: "atlas-1",
-          attempt: 1,
-          retry_reason: null,
-          status_rewritten_from: null,
-          egress_mode: "direct",
-          result: "success",
-          candidates: [
-            {
-              upstream_id: "demo-upstream-1",
-              upstream_name: "演示上游",
-              upstream_model: "atlas-1",
-              state: "available",
-              selected: true,
-              reason: null,
-            },
-            {
-              upstream_id: "demo-upstream-2",
-              upstream_model: "atlas-1",
-              state: "proxy_unavailable",
-              selected: false,
-              reason: "proxy_unavailable",
-            },
-          ],
-        },
-      ],
-      lanes: [
-        {
-          model: "atlas-1",
-          upstream_id: "demo-upstream-1",
-          upstream_name: "演示上游",
-          upstream_model: "atlas-1",
-          decisions: 1,
-          successes: 1,
-          failures: 0,
-          first_at: new Date().toISOString(),
-          last_at: new Date().toISOString(),
-        },
-      ],
-    },
-    "live.egress": {
-      profiles: [
-        {
-          id: "demo-proxy-1",
-          name: "演示代理",
-          runtime_state: "ready",
-          effective_enabled: true,
-          bound_upstreams: 1,
-          last_test: { ok: true, at: new Date().toISOString() },
-          last_error: null,
-          affected_upstreams: [],
-          windows: {
-            m5: { direct: 1, proxy: 12 },
-            h1: { direct: 3, proxy: 140 },
-            h24: { direct: 9, proxy: 2_600 },
-          },
-          trend: [],
-        },
-      ],
-    },
-    "live.system": {
-      last_event_at: new Date().toISOString(),
-      ingest_lag_ms: 240,
-      spool: {
-        attached: true,
-        unacked_events: 3,
-        bytes: 2_048,
-        oldest_unacked_at: new Date(Date.now() - 20_000).toISOString(),
-      },
-      instances: [
-        {
-          instance_id: "demo-core-1",
-          state: "running",
-          weight: 100,
-          inflight: 2,
-          config_revision: 12,
-          heartbeat_age_ms: 1_500,
-          live_supported: true,
-          spool_attached: true,
-        },
-      ],
-      connection: { status: "live", last_message_at: new Date().toISOString(), skipped: 0 },
-      active_overflow: 0,
-    },
-    "live.upstreams": {
-      upstreams: [
-        {
-          id: "demo-upstream-1",
-          name: "演示上游",
-          enabled: true,
-          egress_proxy_id: "demo-proxy-1",
-          runtime_state: "ready",
-          bound_models: 2,
-          windows: {
-            m5: { requests: 12, success: 11, failure: 1 },
-            h1: { requests: 140, success: 131, failure: 9 },
-          },
-          affinity_conversations: 3,
-          affinity_models: ["atlas-1"],
-          affinity_targets: [
-            {
-              model: "atlas-1",
-              effective_upstream_id: "demo-upstream-1",
-              effective_upstream_name: "演示上游",
-              conversation_count: 3,
-            },
-          ],
-          last_error: "upstream_http_error",
-          last_test: { ok: true, at: new Date().toISOString(), error_class: null },
-        },
-      ],
-      captured_at: capturedAt,
-    },
-    "live.timeseries": {
-      metric: "requests",
-      points: Array.from({ length: 24 * 6 }, (_, index) => ({
-        bucket: new Date(Date.now() - (24 * 6 - index) * 10 * 60_000).toISOString(),
-        requests: 10 + (index % 7),
-        total_tokens: 4_200 + index,
-        cost_usd: 0.01,
-        upload_bytes: 20_480,
-        download_bytes: 819_200,
-      })),
-    },
-  };
-}
-
-interface MockTransport {
-  open: OpenLiveStream;
-  calls: LiveStreamOptions[];
-  push: (frame: LiveFrame) => void;
-}
-
-function mockTransport(
-  payloads: Partial<Record<LiveTopicName, unknown>>,
-  unavailable: string[] = [],
-): MockTransport {
-  const calls: LiveStreamOptions[] = [];
-  let current: LiveStreamOptions | null = null;
-  const open: OpenLiveStream = (options) => {
-    calls.push(options);
-    current = options;
-    queueMicrotask(() => {
-      options.onOpen?.();
-      for (const spec of options.topics) {
-        if (unavailable.includes(spec.name)) {
-          options.onFrame({
-            type: "unavailable",
-            topic: spec.name,
-            cursor: `${spec.name}:0`,
-            payload: {},
-            error_code: "unavailable",
-            message: "该 topic 不可用",
-          });
-          continue;
-        }
-        if (spec.name in payloads)
-          options.onFrame({
-            type: "snapshot",
-            topic: spec.name,
-            cursor: `${spec.name}:1`,
-            payload: payloads[spec.name],
-          });
-      }
-    });
-    return { close() {} };
-  };
-  return {
-    open,
-    calls,
-    push(frame: LiveFrame) {
-      current?.onFrame(frame);
-    },
-  };
-}
-
-function demoUpstream(id: string, name: string): Upstream {
-  return {
-    id,
-    name,
-    kind: "api_key",
-    base_url: "https://upstream.invalid/v1",
-    auth_style: "bearer",
-    enabled: true,
-    models: [],
-    created_at: new Date().toISOString(),
-    updated_at: new Date().toISOString(),
-  };
-}
-
-function renderLivePage(
-  transport: MockTransport,
-  entryOrAffinity: string | string[] | ((method: string, url: string) => Response) = "/live",
-  lists?: { upstreams?: Upstream[]; keys?: DownstreamKey[]; models?: Array<{ model_id: string }> },
-) {
-  const affinity = typeof entryOrAffinity === "function" ? entryOrAffinity : undefined;
-  const initialEntry = typeof entryOrAffinity === "function" ? "/live" : entryOrAffinity;
-  const entries = Array.isArray(initialEntry) ? initialEntry : [initialEntry];
-  window.history.replaceState(null, "", entries[entries.length - 1]);
-  setLiveTransport(transport.open);
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = String(input);
-      const method = (init?.method ?? "GET").toUpperCase();
-      if (url.includes("/api/affinity-bindings"))
-        return (
-          affinity?.(method, url) ??
-          Response.json(
-            { error: { code: "not_found", message: "conversation affinity not found" } },
-            { status: 404 },
-          )
-        );
-      if (url.includes("/api/upstreams") || url.includes("/api/egress-proxies"))
-        return Response.json({
-          data: url.includes("/api/upstreams") ? (lists?.upstreams ?? []) : [],
-        });
-      if (url.includes("/api/downstream-keys")) return Response.json({ data: lists?.keys ?? [] });
-      if (url.includes("/api/models")) return Response.json({ data: lists?.models ?? [] });
-      return Response.json({ data: [] });
-    }),
-  );
-  // The detail pages are separate routes: a card navigates to them instead of
-  // opening a component-local dialog (REQ-LIVE-025/027). The router is returned
-  // so a case can read the address bar the page shares its state through.
-  const router = createMemoryRouter(
-    [
-      { path: "/live", element: <LivePage /> },
-      {
-        path: "/live/conversations/:downstream_key_id/:prompt_cache_key",
-        element: <p>会话详情页</p>,
-      },
-      { path: "/live/upstreams/:upstream_id", element: <p>上游详情页</p> },
-    ],
-    { initialEntries: entries },
-  );
-  return {
-    router,
-    ...render(
-      <QueryClientProvider client={createQueryClient()}>
-        <RouterProvider router={router} />
-      </QueryClientProvider>,
-    ),
-  };
-}
+import {
+  basePayloads,
+  demoUpstream,
+  mockTransport,
+  record,
+  renderLivePage,
+} from "./live-page-harness";
+import { resetLiveTransport } from "./transport";
 
 afterEach(() => {
   cleanup();
@@ -407,40 +20,74 @@ afterEach(() => {
 });
 
 describe("live navigation", () => {
-  it("places 实时 after 总览 and titles the page", () => {
-    expect(mainSections.slice(0, 3).map((section) => section.label)).toEqual([
+  it("promotes the live views to top-level pages and keeps 7 stable entries", () => {
+    expect(mainSections.map((section) => section.label)).toEqual([
       "总览",
-      "实时",
-      "统计",
+      "会话",
+      "上游",
+      "记录",
+      "分析",
+      "运行态",
+      "系统",
     ]);
-    expect(mainSections.find((section) => section.label === "实时")?.to).toBe("/live");
-    expect(pageTitleFor("/live")).toBe("实时");
+    expect(mainSections.find((section) => section.label === "会话")?.to).toBe("/live/sessions");
+    expect(pageTitleFor("/live/sessions")).toBe("会话");
+    expect(pageTitleFor("/live/records")).toBe("记录");
   });
 });
 
 describe("live page", () => {
   it("keeps the primary view short and exposes secondary views", async () => {
     const transport = mockTransport(basePayloads());
-    renderLivePage(transport);
+    const { router } = renderLivePage(transport);
     expect(await screen.findByText("1,840")).toBeTruthy();
     for (const title of ["今日 KPI", "活动图与在途时间线", "工作集", "实时记录"])
       expect(screen.getByRole("heading", { name: title })).toBeTruthy();
     expect(screen.queryByRole("heading", { name: "模型性能" })).toBeNull();
-    fireEvent.click(screen.getByRole("tab", { name: "分析" }));
+    await act(async () => {
+      await router.navigate(`/live/analytics${router.state.location.search}`);
+    });
+    await act(async () => {
+      await router.navigate("/live/analytics");
+    });
     for (const title of ["模型性能", "错误原因", "热图"])
       expect(await screen.findByRole("heading", { name: title })).toBeTruthy();
-    fireEvent.click(screen.getByRole("tab", { name: "运行态" }));
+    await act(async () => {
+      await router.navigate("/live/operations");
+    });
     for (const title of ["数据新鲜度", "路由与尝试", "出站代理运行态", "核心状态"])
       expect(await screen.findByRole("heading", { name: title })).toBeTruthy();
     expect(screen.queryByText("加载中")).toBeNull();
     expect(screen.getAllByText("实时").length).toBeGreaterThan(0);
   });
 
+  it("keeps one live connection while switching top-level live pages", async () => {
+    const transport = mockTransport(basePayloads());
+    const { router } = renderLivePage(transport);
+    await screen.findByText("1,840");
+    expect(transport.calls.length).toBe(1);
+    for (const path of [
+      "/live/sessions",
+      "/live/records",
+      "/live/analytics",
+      "/live/operations",
+      "/upstreams",
+    ]) {
+      await act(async () => {
+        await router.navigate(path);
+      });
+      await waitFor(() => expect(router.state.location.pathname).toBe(path));
+    }
+    expect(transport.calls.length).toBe(1);
+  });
+
   it("shows one delegated tooltip for heatmap cells without native titles", async () => {
     const transport = mockTransport(basePayloads());
-    const { container } = renderLivePage(transport);
+    const { container, router } = renderLivePage(transport);
     await screen.findByText("1,840");
-    fireEvent.click(screen.getByRole("tab", { name: "分析" }));
+    await act(async () => {
+      await router.navigate("/live/analytics");
+    });
     await screen.findByRole("heading", { name: "热图" });
     const cell = container.querySelector<HTMLElement>(".heatmap-grid td[data-tip]");
     expect(cell).not.toBeNull();
@@ -455,9 +102,11 @@ describe("live page", () => {
 
   it("freezes the list on pause, counts new records and keeps them after resume", async () => {
     const transport = mockTransport(basePayloads());
-    renderLivePage(transport);
+    const { router } = renderLivePage(transport);
     await screen.findByText("1,840");
-    fireEvent.click(screen.getByRole("tab", { name: "记录" }));
+    await act(async () => {
+      await router.navigate("/live/records");
+    });
     fireEvent.click(screen.getByRole("button", { name: "暂停" }));
     act(() => {
       transport.push({
@@ -473,55 +122,50 @@ describe("live page", () => {
     expect(screen.getByRole("button", { name: "查看实时记录 demo-event-3" })).toBeTruthy();
   });
 
-  it("shows in-flight rows by default and persists terminal-only in the URL", async () => {
+  it("shows in-flight rows by default and hides them behind a status filter", async () => {
     const transport = mockTransport(basePayloads());
     const { router } = renderLivePage(transport);
     await screen.findByText("1,840");
-    fireEvent.click(screen.getByRole("tab", { name: "记录" }));
+    await act(async () => {
+      await router.navigate(`/live/records${router.state.location.search}`);
+    });
 
     expect(await screen.findByLabelText("查看在途请求 demo-active-1")).toBeTruthy();
     expect(screen.queryByText(/新增 \d+ 条实时请求/)).toBeNull();
-    expect(screen.getByRole("button", { name: "仅终态" }).getAttribute("aria-pressed")).toBe(
-      "false",
-    );
+    // The old standalone switch is gone; a status filter is the only way to a
+    // terminal-only view, and it alone hides in-flight rows (REQ-LIVE-031).
+    expect(screen.queryByRole("button", { name: "仅终态" })).toBeNull();
 
-    fireEvent.click(screen.getByRole("button", { name: "仅终态" }));
+    fireEvent.click(await screen.findByRole("combobox", { name: "状态筛选" }));
+    fireEvent.click(await screen.findByRole("option", { name: "成功" }));
+    fireEvent.click(screen.getByRole("button", { name: "应用筛选" }));
     await waitFor(() =>
-      expect(screen.getByRole("button", { name: "仅终态" }).getAttribute("aria-pressed")).toBe(
-        "true",
-      ),
+      expect(new URLSearchParams(router.state.location.search).get("status")).not.toBeNull(),
     );
-    expect(router.state.location.search).toContain("terminal_only=1");
     expect(screen.queryByLabelText("查看在途请求 demo-active-1")).toBeNull();
     expect(await screen.findByLabelText("查看实时记录 demo-event-0")).toBeTruthy();
-
-    fireEvent.click(screen.getByRole("button", { name: "仅终态" }));
-    await waitFor(() =>
-      expect(screen.getByRole("button", { name: "仅终态" }).getAttribute("aria-pressed")).toBe(
-        "false",
-      ),
-    );
-    expect(router.state.location.search).not.toContain("terminal_only=1");
-    expect(await screen.findByLabelText("查看在途请求 demo-active-1")).toBeTruthy();
-    expect(screen.queryByText(/新增 \d+ 条实时请求/)).toBeNull();
+    expect(screen.getByText("状态筛选只匹配终态记录，在途行暂时隐藏。")).toBeTruthy();
   });
 
-  it("restores terminal-only from the URL on first render", async () => {
+  it("restores the in-flight rows when the status filter is cleared", async () => {
     const transport = mockTransport(basePayloads());
-    renderLivePage(transport, "/live?view=records&terminal_only=1");
+    renderLivePage(transport, "/live/records?status=success");
 
-    expect(
-      (await screen.findByRole("button", { name: "仅终态" })).getAttribute("aria-pressed"),
-    ).toBe("true");
     expect(await screen.findByLabelText("查看实时记录 demo-event-0")).toBeTruthy();
     expect(screen.queryByLabelText("查看在途请求 demo-active-1")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "清空" }));
+    expect(await screen.findByLabelText("查看在途请求 demo-active-1")).toBeTruthy();
   });
 
   it("resubscribes with record filters", async () => {
     const transport = mockTransport(basePayloads());
-    renderLivePage(transport, undefined, { models: [{ model_id: "atlas-1" }] });
+    const { router } = renderLivePage(transport, undefined, {
+      models: [{ model_id: "atlas-1" }],
+    });
     await screen.findByText("1,840");
-    fireEvent.click(screen.getByRole("tab", { name: "记录" }));
+    await act(async () => {
+      await router.navigate(`/live/records${router.state.location.search}`);
+    });
     // 模型筛选也是带面板内搜索的下拉。
     fireEvent.click(await screen.findByRole("combobox", { name: "模型" }));
     fireEvent.click(await screen.findByRole("option", { name: "atlas-1" }));
@@ -568,9 +212,14 @@ describe("live page", () => {
       max_inflight: 8,
       created_at: new Date().toISOString(),
     };
-    renderLivePage(transport, undefined, { upstreams: [upstream], keys: [key, otherKey] });
+    const { router } = renderLivePage(transport, undefined, {
+      upstreams: [upstream],
+      keys: [key, otherKey],
+    });
     await screen.findByText("1,840");
-    fireEvent.click(screen.getByRole("tab", { name: "记录" }));
+    await act(async () => {
+      await router.navigate(`/live/records${router.state.location.search}`);
+    });
     // 用 key 值（key_prefix）搜索，命中的是 demo-scene-review。
     const keyField = await screen.findByRole("combobox", { name: "下游 Key" });
     fireEvent.click(keyField);
@@ -629,13 +278,15 @@ describe("live page", () => {
     payloads["live.active"] = { records: [] };
     payloads["live.timeseries"] = { points: [] };
     const transport = mockTransport(payloads);
-    renderLivePage(transport);
+    const { router } = renderLivePage(transport);
     expect(
       await screen.findByText("当前范围没有请求；新的终态事件到达后会绘制活动图。"),
     ).toBeTruthy();
     expect(screen.getByText("当前筛选没有实时记录")).toBeTruthy();
     expect(screen.getByText("当前没有实时会话")).toBeTruthy();
-    fireEvent.click(screen.getByRole("tab", { name: "运行态" }));
+    await act(async () => {
+      await router.navigate(`/live/operations${router.state.location.search}`);
+    });
     expect(await screen.findByText("尚无出站代理档案")).toBeTruthy();
   });
 
@@ -659,10 +310,12 @@ describe("live page", () => {
 
   it("keeps other regions updating when one topic is unavailable", async () => {
     const transport = mockTransport(basePayloads(), ["live.errors"]);
-    renderLivePage(transport);
+    const { router } = renderLivePage(transport);
     expect(await screen.findByText("1,840")).toBeTruthy();
     expect(screen.getByRole("heading", { name: "今日 KPI" })).toBeTruthy();
-    fireEvent.click(screen.getByRole("tab", { name: "分析" }));
+    await act(async () => {
+      await router.navigate(`/live/analytics${router.state.location.search}`);
+    });
     expect(await screen.findByText("该数据区域暂不可用")).toBeTruthy();
     expect(screen.getAllByRole("button", { name: "重试该区域" }).length).toBeGreaterThan(0);
     expect(screen.getByRole("heading", { name: "模型性能" })).toBeTruthy();
@@ -670,15 +323,17 @@ describe("live page", () => {
 
   it("renders routing candidates, lanes and upstream usage aggregates", async () => {
     const transport = mockTransport(basePayloads());
-    renderLivePage(transport);
+    const { router } = renderLivePage(transport);
     await screen.findByText("1,840");
-    fireEvent.click(screen.getByRole("tab", { name: "运行态" }));
+    await act(async () => {
+      await router.navigate(`/live/operations${router.state.location.search}`);
+    });
     expect(await screen.findByText(/演示上游 · 可用/)).toBeTruthy();
     expect(screen.getByText(/代理不可用/)).toBeTruthy();
     expect(screen.getByText(/决策 1 · 成功 1 · 失败 0/)).toBeTruthy();
-    fireEvent.click(screen.getByRole("tab", { name: "会话" }));
-    expect(await screen.findByText("demo-cache-0")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "上游" }));
+    await act(async () => {
+      await router.navigate("/upstreams");
+    });
     expect(await screen.findByText("演示上游")).toBeTruthy();
     expect(screen.getByText(/12 次 · 成功 11 · 失败 1/)).toBeTruthy();
     // The affinity counter names the conversations and their models; the value
@@ -693,21 +348,22 @@ describe("live page", () => {
   });
 
   // The routing decision opens its own drawer, and its only way out is the
-  // request page. It used to point at the removed `/requests?model=` filter, so
-  // this pins the deep link and the context the drawer keeps.
+  // record history. This pins the deep link and the context the drawer keeps.
   it("opens the routing decision drawer with its request deep link", async () => {
     const transport = mockTransport(basePayloads());
-    renderLivePage(transport);
+    const { router } = renderLivePage(transport);
     await screen.findByText("1,840");
-    fireEvent.click(screen.getByRole("tab", { name: "运行态" }));
+    await act(async () => {
+      await router.navigate(`/live/operations${router.state.location.search}`);
+    });
     fireEvent.click(await screen.findByRole("button", { name: "查看路由决策 demo-record-0" }));
     const drawer = await screen.findByRole("dialog");
     expect(within(drawer).getByRole("heading", { name: "路由决策" })).toBeTruthy();
     // The decision's own context survives in the drawer.
     expect(within(drawer).getByText("候选上游")).toBeTruthy();
     expect(
-      within(drawer).getByRole("link", { name: "在“请求”页继续查看" }).getAttribute("href"),
-    ).toBe("/requests?request=demo-record-0");
+      within(drawer).getByRole("link", { name: "在记录历史中查看" }).getAttribute("href"),
+    ).toBe("/live/records?mode=history&request=demo-record-0");
   });
 
   it("shows an unavailable affinity counter as unknown instead of zero", async () => {
@@ -719,10 +375,11 @@ describe("live page", () => {
       affinity_models: null,
       affinity_targets: null,
     };
-    renderLivePage(mockTransport(payloads));
+    const { router } = renderLivePage(mockTransport(payloads));
     await screen.findByText("1,840");
-    fireEvent.click(screen.getByRole("tab", { name: "会话" }));
-    fireEvent.click(screen.getByRole("button", { name: "上游" }));
+    await act(async () => {
+      await router.navigate("/upstreams");
+    });
     expect(await screen.findByText("演示上游")).toBeTruthy();
     const facts = screen.getByText("亲和对话").parentElement;
     expect(facts?.textContent).toContain("未知");
@@ -776,9 +433,11 @@ describe("live page", () => {
         spool_attached: true,
       },
     ];
-    renderLivePage(mockTransport(payloads));
+    const { router } = renderLivePage(mockTransport(payloads));
     await screen.findByText("1,840");
-    fireEvent.click(screen.getByRole("tab", { name: "运行态" }));
+    await act(async () => {
+      await router.navigate(`/live/operations${router.state.location.search}`);
+    });
 
     const freshness = (await screen.findByRole("heading", { name: "数据新鲜度" })).closest(
       "section",
@@ -820,20 +479,22 @@ describe("live page", () => {
     expect(screen.getByText("/v1/chat/completions")).toBeTruthy();
     expect(document.querySelector("pre")).toBeNull();
     expect(document.querySelector("textarea")).toBeNull();
-    expect(screen.getByRole("link", { name: "在“请求”页查看" }).getAttribute("href")).toBe(
-      "/requests?request=demo-record-0",
+    expect(screen.getByRole("link", { name: "在记录历史中查看" }).getAttribute("href")).toBe(
+      "/live/records?mode=history&request=demo-record-0",
     );
   });
 
   it("keeps the card's affinity chips and deep-links the affinity action", async () => {
     const transport = mockTransport(basePayloads());
-    renderLivePage(transport);
+    const { router } = renderLivePage(transport);
     await screen.findByText("1,840");
     const conversations = transport.calls[0]?.topics.find(
       (topic) => topic.name === "live.conversations",
     );
     expect(conversations?.params?.sort).toBe("last_invocation");
-    fireEvent.click(screen.getByRole("tab", { name: "会话" }));
+    await act(async () => {
+      await router.navigate("/live/sessions");
+    });
     // The card carries the affinity chip only: neither the downstream key nor
     // the model list belongs on its main information line.
     const chips = await screen.findByRole("button", { name: "各模型的有效亲和目标" });
@@ -852,7 +513,7 @@ describe("live page", () => {
     const transport = mockTransport(basePayloads());
     const { router } = renderLivePage(
       transport,
-      "/live?view=records&status=failed&upstream=demo-upstream-1&sort=cost&kpi_range=yesterday&error_scope=client&routing_window=6h",
+      "/live/records?status=failed&upstream=demo-upstream-1&sort=cost&kpi_range=yesterday&error_scope=client&routing_window=6h",
       { upstreams: [demoUpstream("demo-upstream-1", "演示上游")] },
     );
     // A copied link must open the same filtered list, not just the same tab.
@@ -885,7 +546,9 @@ describe("live page", () => {
     ).toBe("failed");
 
     // A default value is written as absent, so the URL stays clean.
-    fireEvent.click(screen.getByRole("tab", { name: "概览" }));
+    await act(async () => {
+      await router.navigate(`/live${router.state.location.search}`);
+    });
     await waitFor(() =>
       expect(new URLSearchParams(router.state.location.search).get("view")).toBeNull(),
     );
@@ -893,9 +556,13 @@ describe("live page", () => {
     for (const key of ["upstream", "status", "sort", "kpi_range", "error_scope", "routing_window"])
       expect(shared.get(key), key).not.toBeNull();
     // The conversation sort is the URL's, too.
-    fireEvent.click(screen.getByRole("tab", { name: "会话" }));
+    await act(async () => {
+      await router.navigate(`/live/sessions${router.state.location.search}`);
+    });
     expect((await screen.findByLabelText("会话排序")).textContent).toBe("费用");
-    fireEvent.click(screen.getByRole("tab", { name: "记录" }));
+    await act(async () => {
+      await router.navigate(`/live/records${router.state.location.search}`);
+    });
 
     // Applying a filter writes it back, keeping the rest of the shared state.
     fireEvent.change(screen.getByLabelText("来源"), { target: { value: "gateway" } });
@@ -928,19 +595,17 @@ describe("live page", () => {
     const transport = mockTransport(basePayloads());
     const { router } = renderLivePage(
       transport,
-      ["/live?view=records&status=failed&upstream=demo-upstream-1", "/live"],
+      ["/live/records?status=failed&upstream=demo-upstream-1", "/live"],
       { upstreams: [demoUpstream("demo-upstream-1", "演示上游")] },
     );
     expect(await screen.findByText("1,840")).toBeTruthy();
-    expect(screen.getByRole("tab", { name: "记录" }).getAttribute("aria-selected")).toBe("false");
+    expect(router.state.location.pathname).toBe("/live");
     // Back lands on the shared, filtered URL: the page reads it again instead
     // of keeping the mount-time view in component state.
     await act(async () => {
       await router.navigate(-1);
     });
-    await waitFor(() =>
-      expect(screen.getByRole("tab", { name: "记录" }).getAttribute("aria-selected")).toBe("true"),
-    );
+    await waitFor(() => expect(router.state.location.pathname).toBe("/live/records"));
     await waitFor(() =>
       expect(screen.getByRole("combobox", { name: "上游" }).textContent).toContain("演示上游"),
     );
@@ -956,9 +621,7 @@ describe("live page", () => {
     await act(async () => {
       await router.navigate(1);
     });
-    await waitFor(() =>
-      expect(screen.getByRole("tab", { name: "概览" }).getAttribute("aria-selected")).toBe("true"),
-    );
+    await waitFor(() => expect(router.state.location.pathname).toBe("/live"));
     expect(new URLSearchParams(router.state.location.search).get("view")).toBeNull();
     await waitFor(() => {
       const records = transport.calls.at(-1)?.topics.find((topic) => topic.name === "live.records");
@@ -982,9 +645,11 @@ describe("live page", () => {
         captured_at: conversations.captured_at,
       },
     });
-    renderLivePage(transport);
+    const { router } = renderLivePage(transport);
     await screen.findByText("1,840");
-    fireEvent.click(screen.getByRole("tab", { name: "会话" }));
+    await act(async () => {
+      await router.navigate("/live/sessions");
+    });
     expect(await screen.findByText("当前没有实时会话")).toBeTruthy();
     // No partial list is implied over an empty one.
     expect(screen.queryByText(/继续加载/)).toBeNull();

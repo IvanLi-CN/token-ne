@@ -3,6 +3,7 @@ import { useRef, useState } from "react";
 import { Link, useNavigate } from "react-router";
 import { FieldFailure } from "../../components/field-errors";
 import { Button, EmptyState, PageHeader, StatusBadge } from "../../components/primitives";
+import { SegmentedSwitch } from "../../components/segmented";
 import { queryKeys } from "../../lib/query-client";
 import { type ProxyImportEntry, type ProxyImportView, proxyImportsApi } from "./api";
 
@@ -160,15 +161,14 @@ export function ProxyImportPage() {
           </Link>
         }
       />
-      <fieldset className="segmented-control range-control editor-tabs">
-        <legend className="visually-hidden">粘贴导入视图</legend>
+      <SegmentedSwitch label="粘贴导入视图" className="segmented-switch editor-tabs">
         <button type="button" aria-pressed={tab === "input"} onClick={() => setTab("input")}>
           粘贴内容
         </button>
         <button type="button" aria-pressed={tab === "preview"} onClick={() => setTab("preview")}>
           解析预览
         </button>
-      </fieldset>
+      </SegmentedSwitch>
       <section
         className={`surface-card editor-tab-panel${tab === "input" ? " is-active" : ""}`}
         aria-labelledby="import-input-heading"

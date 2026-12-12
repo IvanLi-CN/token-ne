@@ -42,11 +42,11 @@ describe("demo live channel", () => {
       "live-conversation",
     );
     expect(sceneForPath("/live/upstreams/demo-scene-upstream-3")).toBe("live-upstream");
-    expect(sceneForPath("/live")).toBe("live");
+    expect(sceneForPath("/live/sessions")).toBe("live");
   });
 
   it("registers a /live scene with the required presets", () => {
-    expect(scenes.live.path).toBe("/live");
+    expect(scenes.live.path).toBe("/live/sessions");
     expect(presetsFor("live").map((preset) => preset.id)).toEqual([
       "active",
       "fast",
@@ -59,7 +59,7 @@ describe("demo live channel", () => {
       "core-unreachable",
       "egress-degraded",
     ]);
-    expect(readUrlState("https://demo.invalid/live").scene).toBe("live");
+    expect(readUrlState("https://demo.invalid/live/sessions").scene).toBe("live");
   });
 
   it("paces the fast and slow arrival presets differently", () => {

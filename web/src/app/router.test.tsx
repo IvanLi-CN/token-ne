@@ -4,13 +4,14 @@ import { createMemoryRouter, type RouteObject, RouterProvider } from "react-rout
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ConfirmDialog } from "../components/confirm-dialog";
 import { Button } from "../components/primitives";
+import { resetLiveTransport, setLiveTransport } from "../features/live/transport";
 import { apiRequest, onUnauthorized } from "../lib/api";
 import { safeReturnPath } from "../lib/guards";
 import { createQueryClient } from "../lib/query-client";
 import { AppProviders } from "./providers";
 import { deployedRoutePaths } from "./route-paths";
 import { routes } from "./router";
-import { pageTitleFor } from "./system-nav";
+import { mainSectionForPath, pageTitleFor } from "./system-nav";
 
 const admin = { id: "9b39c7da-619b-4108-b7fa-8f9c5fc1b9e8", username: "operator" };
 const authConfig = { local_login_enabled: true, oidc_enabled: false, oidc_login_available: false };
@@ -35,6 +36,9 @@ function response(body: unknown, status = 200) {
   });
 }
 function mount(path: string) {
+  // The live workspace opens its channel once the shell mounts; the default
+  // transport would read the stubbed `fetch` body twice.
+  setLiveTransport(() => ({ close() {} }));
   const router = createMemoryRouter(routes, { initialEntries: [path] });
   render(
     <AppProviders client={createQueryClient()}>
@@ -46,18 +50,90 @@ function mount(path: string) {
 afterEach(() => {
   cleanup();
   localStorage.clear();
+  resetLiveTransport();
   vi.unstubAllGlobals();
 });
 
 describe("application router", () => {
   it("redirects an expired session and preserves the requested path", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(response({}, 401)));
-    const router = mount("/requests?model=example");
+    const router = mount("/live/records?model=example");
     await screen.findByRole("heading", { name: "管理员登录" }, { timeout: 5000 });
     expect(router.state.location.pathname).toBe("/login");
     expect(new URLSearchParams(router.state.location.search).get("returnTo")).toBe(
-      "/requests?model=example",
+      "/live/records?model=example",
     );
+  });
+  it("redirects legacy live views to the page that owns the view", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(response(admin)));
+    const router = mount("/live?view=operations");
+    await waitFor(() => expect(router.state.location.pathname).toBe("/live/operations"));
+  });
+  it("maps the legacy upstream working set to the live upstream presentation", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(response(admin)));
+    const router = mount("/live?view=conversations&work_set=upstreams");
+    await waitFor(() => expect(router.state.location.pathname).toBe("/upstreams"));
+    const params = new URLSearchParams(router.state.location.search);
+    expect(params.get("presentation")).toBe("live");
+    expect(params.get("view")).toBeNull();
+  });
+  it("maps the legacy live root to the live overview", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(response(admin)));
+    const router = mount("/live");
+    await waitFor(() => expect(router.state.location.pathname).toBe("/"));
+    expect(new URLSearchParams(router.state.location.search).get("scope")).toBe("live");
+  });
+  it("maps the legacy overview view to the live overview", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(response(admin)));
+    const router = mount("/live?view=overview");
+    await waitFor(() => expect(router.state.location.pathname).toBe("/"));
+    expect(new URLSearchParams(router.state.location.search).get("scope")).toBe("live");
+  });
+  it("maps the legacy conversations view to sessions", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(response(admin)));
+    const router = mount("/live?view=conversations");
+    await waitFor(() => expect(router.state.location.pathname).toBe("/live/sessions"));
+  });
+  it("maps the legacy records view to live records", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(response(admin)));
+    const router = mount("/live?view=records");
+    await waitFor(() => expect(router.state.location.pathname).toBe("/live/records"));
+    expect(new URLSearchParams(router.state.location.search).get("mode")).toBe("live");
+  });
+  it("maps the legacy insights view to live analytics", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(response(admin)));
+    const router = mount("/live?view=insights");
+    await waitFor(() => expect(router.state.location.pathname).toBe("/live/analytics"));
+    expect(new URLSearchParams(router.state.location.search).get("scope")).toBe("live");
+  });
+  it("preserves a request deep link through the legacy requests redirect", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((url: string) => {
+        if (url.startsWith("/api/requests?")) return Promise.resolve(response({ data: [] }));
+        if (url === "/api/requests/demo-request")
+          return Promise.resolve(
+            response({ error: { code: "not_found", message: "request not found" } }, 404),
+          );
+        if (url.startsWith("/api/upstreams") || url.startsWith("/api/models"))
+          return Promise.resolve(response({ data: [] }));
+        return Promise.resolve(response(admin));
+      }),
+    );
+    const router = mount("/requests?request=demo-request");
+    await waitFor(() => expect(router.state.location.pathname).toBe("/live/records"));
+    const params = new URLSearchParams(router.state.location.search);
+    expect(params.get("mode")).toBe("history");
+    expect(params.get("request")).toBe("demo-request");
+    expect(await screen.findByRole("dialog", { name: "请求详情" })).toBeTruthy();
+  });
+  it("preserves the historical range through the legacy stats redirect", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(response(admin)));
+    const router = mount("/stats?range=7d");
+    await waitFor(() => expect(router.state.location.pathname).toBe("/live/analytics"));
+    const params = new URLSearchParams(router.state.location.search);
+    expect(params.get("scope")).toBe("history");
+    expect(params.get("range")).toBe("7d");
   });
   it("keeps failed credentials, reports a generic error and never navigates", async () => {
     const fetchMock = vi.fn().mockImplementation((url: string) => {
@@ -156,15 +232,30 @@ describe("application router", () => {
     expect(screen.getByText("operator")).toBeTruthy();
   });
   it("navigates all stable route targets and switches theme", async () => {
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(response(admin)));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((url: string) =>
+        Promise.resolve(
+          url.startsWith("/api/upstreams") || url.startsWith("/api/egress-proxies")
+            ? response({ data: [] })
+            : response(admin),
+        ),
+      ),
+    );
     const router = mount("/");
     await screen.findByRole("heading", { name: "总览" });
     for (const [path, title] of [
-      ["/requests", "请求"],
-      ["/upstreams", "Upstreams"],
-      ["/keys", "Downstream Keys"],
-    ]) {
-      fireEvent.click(screen.getByRole("link", { name: title }));
+      ["/live/sessions", "会话"],
+      ["/live/records", "记录"],
+      ["/live/analytics", "分析"],
+      ["/live/operations", "运行态"],
+      ["/upstreams", "上游"],
+    ] as const) {
+      fireEvent.click(
+        within(screen.getByRole("navigation", { name: "主导航" })).getByRole("link", {
+          name: title,
+        }),
+      );
       await screen.findByRole("heading", { name: title });
       expect(router.state.location.pathname).toBe(path);
     }
@@ -207,7 +298,44 @@ describe("application router", () => {
     const router = mount("/upstreams/new");
     await screen.findByRole("dialog", { name: "创建上游" });
     expect(router.state.location.pathname).toBe("/upstreams/new");
-    expect(document.title).toBe("Upstreams · Token ne");
+    expect(document.title).toBe("上游 · Token ne");
+  });
+  it("opens the 访问密钥 page and anchors both key sections under it", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn()
+        .mockImplementation((url: string) =>
+          Promise.resolve(
+            url === "/api/downstream-keys" || url === "/api/system-api-keys"
+              ? response({ data: [] })
+              : response(admin),
+          ),
+        ),
+    );
+    const router = mount("/system/downstream-keys");
+    await screen.findByRole("heading", { name: "访问密钥" });
+    expect(router.state.location.pathname).toBe("/system/access-keys");
+    expect(router.state.location.hash).toBe("#downstream-keys");
+    expect(document.title).toBe("访问密钥 · Token ne");
+    expect(await screen.findByRole("heading", { name: "管理 API 凭据" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "访问凭据" })).toBeTruthy();
+    const tree = screen.getByRole("navigation", { name: "系统子导航" });
+    const parent = within(tree).getByRole("link", { name: "访问密钥" });
+    const apiKeys = within(tree).getByRole("link", { name: "系统 API Key" });
+    const downstream = within(tree).getByRole("link", { name: "下游密钥" });
+    // The parent is a page link exactly like Cores, 代理 and 模型; both key
+    // sections are anchors inside that page.
+    expect(parent.tagName).toBe("A");
+    expect(parent.getAttribute("href")).toBe("/system/access-keys");
+    expect(apiKeys.getAttribute("href")).toBe("/system/access-keys#system-api-keys");
+    expect(downstream.getAttribute("href")).toBe("/system/access-keys#downstream-keys");
+    const shared = [...tree.querySelectorAll("li")].find(
+      (li) => li.contains(apiKeys) && li.contains(downstream),
+    );
+    expect(shared).toBeTruthy();
+    expect(downstream.getAttribute("aria-current")).toBe("location");
+    expect(apiKeys.getAttribute("aria-current")).toBeNull();
   });
   it("serves the upstream recycle bin at its deployed route", async () => {
     vi.stubGlobal(
@@ -230,6 +358,34 @@ describe("application router", () => {
     expect(await screen.findByText("回收站为空")).toBeTruthy();
     expect(router.state.location.pathname).toBe("/upstreams/trash");
     expect(document.title).toBe("上游回收站 · Token ne");
+  });
+  it("redirects a bare upstream URL to the list presentation and keeps the live URL explicit", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation((url: string) => {
+        if (
+          url.startsWith("/api/upstreams") ||
+          url.startsWith("/api/egress-proxies") ||
+          url.startsWith("/api/models")
+        )
+          return Promise.resolve(response({ data: [] }));
+        return Promise.resolve(response(admin));
+      }),
+    );
+    const router = mount("/upstreams?demo=overview&demo_preset=default");
+    await waitFor(() =>
+      expect(new URLSearchParams(router.state.location.search).get("presentation")).toBe("list"),
+    );
+    let params = new URLSearchParams(router.state.location.search);
+    expect(params.get("demo")).toBe("overview");
+    expect(params.get("demo_preset")).toBe("default");
+    fireEvent.click(await screen.findByRole("button", { name: "实时" }));
+    await waitFor(() =>
+      expect(new URLSearchParams(router.state.location.search).get("presentation")).toBe("live"),
+    );
+    params = new URLSearchParams(router.state.location.search);
+    expect(params.get("demo")).toBe("overview");
+    expect(params.get("demo_preset")).toBe("default");
   });
   it("renders the system settings subpage inside the system layout", async () => {
     vi.stubGlobal(
@@ -254,14 +410,8 @@ describe("application router", () => {
     expect(within(tree).getByRole("link", { name: "清单" }).getAttribute("href")).toBe(
       "/system/models#models",
     );
-    expect(within(tree).getByRole("link", { name: "部署进度" }).getAttribute("href")).toBe(
-      "/system/cores#core-deployments",
-    );
     expect(within(tree).getByRole("link", { name: "核心实例与版本" }).getAttribute("href")).toBe(
       "/system/cores#core-inventory",
-    );
-    expect(within(tree).getByRole("link", { name: "数据面设置" }).getAttribute("href")).toBe(
-      "/system/cores#data-plane-settings",
     );
   });
   it("redirects the system root to Cores", async () => {
@@ -333,18 +483,25 @@ describe("shared boundaries", () => {
   function collectRoutePaths(entries: RouteObject[], parent = ""): string[] {
     return entries.flatMap((route) => {
       if (route.path === "*") return [];
-      const absolute = route.path?.startsWith("/")
-        ? route.path
-        : `${parent.replace(/\/$/, "")}/${route.path}`;
+      const absolute = route.path
+        ? route.path.startsWith("/")
+          ? route.path
+          : `${parent.replace(/\/$/, "")}/${route.path}`
+        : parent;
       const self = route.path ? [absolute.replace(/\/$/, "") || "/"] : [];
       return [...self, ...collectRoutePaths(route.children ?? [], absolute)];
     });
   }
   it("only inherits a section title for known routes", () => {
-    expect(pageTitleFor("/upstreams/new")).toBe("Upstreams");
+    expect(pageTitleFor("/upstreams/new")).toBe("上游");
     expect(pageTitleFor("/upstreams/trash")).toBe("上游回收站");
-    expect(pageTitleFor("/upstreams/9b39c7da/edit")).toBe("Upstreams");
+    expect(pageTitleFor("/upstreams/9b39c7da/edit")).toBe("上游");
     expect(pageTitleFor("/upstreams/9b39c7da")).toBe("页面未找到");
+    expect(pageTitleFor("/live/conversations/demo-key/demo-cache")).toBe("会话");
+    expect(pageTitleFor("/live/upstreams/demo-upstream")).toBe("上游");
+    expect(mainSectionForPath("/live/conversations/demo-key/demo-cache")?.label).toBe("会话");
+    expect(mainSectionForPath("/live/upstreams/demo-upstream")?.label).toBe("上游");
+    expect(mainSectionForPath("/upstreams/9b39c7da")).toBeUndefined();
     expect(pageTitleFor("/system/cores/deployments")).toBe("部署记录");
     expect(pageTitleFor("/system/models")).toBe("模型");
     expect(pageTitleFor("/system/proxy")).toBe("代理");
@@ -436,17 +593,59 @@ describe("shared boundaries", () => {
     fireEvent.click(screen.getByRole("button", { name: "关闭命令面板" }));
     expect(screen.getByRole("link", { name: "总览" })).toBeTruthy();
   });
+  it("keeps the list presentation distinct in pinned command destinations", async () => {
+    localStorage.setItem(
+      "token-ne.navigation.v1",
+      JSON.stringify({ pinned: ["/upstreams?presentation=list"], recent: [] }),
+    );
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(response(admin)));
+    mount("/");
+    await screen.findByRole("heading", { name: "总览" });
+    fireEvent.keyDown(document, { key: "k", ctrlKey: true });
+    await screen.findByRole("combobox", { name: "搜索页面" });
+    const links = screen.getAllByRole("link", { name: "上游 / 列表" });
+    expect(links.length).toBeGreaterThan(0);
+    for (const link of links) {
+      expect(link.getAttribute("href")).toBe("/upstreams?presentation=list");
+    }
+  });
+  it("restores the historical overview range from the URL", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(response(admin)));
+    mount("/?scope=history&range=7d");
+    const button = await screen.findByRole("button", { name: "近 7 天" });
+    expect(button.getAttribute("aria-pressed")).toBe("true");
+  });
+  it("restores the historical analytics range from the URL", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(response(admin)));
+    mount("/live/analytics?scope=history&range=7d");
+    const button = await screen.findByRole("button", { name: "近 7 天" });
+    expect(button.getAttribute("aria-pressed")).toBe("true");
+  });
+  it("writes the default overview range into the URL", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(response(admin)));
+    const router = mount("/?scope=history");
+    await waitFor(() =>
+      expect(new URLSearchParams(router.state.location.search).get("range")).toBe("today"),
+    );
+  });
+  it("writes the default analytics range into the URL", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(response(admin)));
+    const router = mount("/live/analytics?scope=history");
+    await waitFor(() =>
+      expect(new URLSearchParams(router.state.location.search).get("range")).toBe("all"),
+    );
+  });
   it("navigates the first command result with Enter", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(response(admin)));
     const router = mount("/");
     await screen.findByRole("heading", { name: "总览" });
     fireEvent.keyDown(document, { key: "k", ctrlKey: true });
     const search = await screen.findByRole("combobox", { name: "搜索页面" });
-    fireEvent.change(search, { target: { value: "请求" } });
+    fireEvent.change(search, { target: { value: "记录" } });
     fireEvent.keyDown(search, { key: "ArrowDown" });
     fireEvent.keyDown(search, { key: "Enter" });
-    await screen.findByRole("heading", { name: "请求" });
-    expect(router.state.location.pathname).toBe("/requests");
+    await screen.findByRole("heading", { name: "记录" });
+    expect(router.state.location.pathname).toBe("/live/records");
   });
   it("opens mobile navigation and closes it after choosing a route", async () => {
     vi.stubGlobal(
@@ -515,19 +714,12 @@ describe("shared boundaries", () => {
     expect(within(drawer).getByRole("link", { name: "清单" }).getAttribute("href")).toBe(
       "/system/models#models",
     );
-    expect(within(drawer).getByRole("link", { name: "部署进度" }).getAttribute("href")).toBe(
-      "/system/cores#core-deployments",
-    );
     expect(within(drawer).getByRole("link", { name: "核心实例与版本" }).getAttribute("href")).toBe(
       "/system/cores#core-inventory",
-    );
-    expect(within(drawer).getByRole("link", { name: "数据面设置" }).getAttribute("href")).toBe(
-      "/system/cores#data-plane-settings",
     );
     fireEvent.click(within(drawer).getByRole("link", { name: "核心实例与版本" }));
     expect(screen.queryByRole("dialog")).toBeNull();
     await waitFor(() => expect(router.state.location.hash).toBe("#core-inventory"));
-    expect(screen.queryByRole("dialog")).toBeNull();
     await waitFor(() =>
       expect(scrollIntoView).toHaveBeenCalledWith({ block: "start", behavior: "smooth" }),
     );
