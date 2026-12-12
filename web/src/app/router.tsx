@@ -89,6 +89,11 @@ export const routes: RouteObject[] = [
     Component: HubHandoffLayout,
     loader: sessionLoader,
     ErrorBoundary: RouteError,
+    HydrateFallback: () => (
+      <main id="main-content" tabIndex={-1} className="hub-handoff-main">
+        <Spinner label="正在验证会话" />
+      </main>
+    ),
     children: [
       { path: "/upstreams/hub-handoff/new", Component: UpstreamHubHandoffPage },
       {

@@ -75,6 +75,15 @@ export default function UpstreamHubHandoffPage() {
       </>
     );
   }
+  if (editMatch && upstreams.isSuccess && !editing) {
+    // Create mode would silently add a second upstream for a stale or archived id.
+    return (
+      <>
+        <PageTitle title="上游配置" />
+        <ErrorState message="该上游不存在或已归档；请回到 HUB Companion 重新选择。" />
+      </>
+    );
+  }
   if (editMatch && upstreams.isLoading) {
     return (
       <>
@@ -86,7 +95,6 @@ export default function UpstreamHubHandoffPage() {
 
   return (
     <>
-      <PageTitle title="上游配置" />
       <PageHeader
         eyebrow="Upstreams"
         title={createMatch ? "创建上游" : "编辑上游"}
