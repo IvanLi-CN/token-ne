@@ -113,10 +113,28 @@ export function pageTitleFor(pathname: string): string {
     (section) => section.to !== undefined && normalized.startsWith(`${section.to}/`),
   );
   if (systemParent) return systemParent.label;
-  const parent = mainSections.find(
-    (section) => section.to !== "/" && normalized.startsWith(`${section.to.split("?")[0]}/`),
-  );
-  return parent?.label ?? "页面未找到";
+  return mainSectionForPath(normalized)?.label ?? "页面未找到";
+}
+
+/**
+ * The top-level section that owns a path, including detail routes whose URL
+ * does not share the section prefix (会话详情, 上游运行态详情).
+ */
+export function mainSectionForPath(pathname: string): MainSection | undefined {
+  const normalized = pathname.length > 1 ? pathname.replace(/\/+$/, "") : pathname;
+  const known = deployedRoutePaths.some((path) => matchPath(path, normalized));
+  if (!known) return undefined;
+  if (normalized === "/") return mainSections[0];
+  if (normalized.startsWith("/live/conversations/")) {
+    return mainSections.find((section) => section.to === "/live/sessions");
+  }
+  if (normalized.startsWith("/live/upstreams/")) {
+    return mainSections.find((section) => section.to.startsWith("/upstreams"));
+  }
+  return mainSections.find((section) => {
+    const path = section.to.split("?")[0];
+    return path !== "/" && (normalized === path || normalized.startsWith(`${path}/`));
+  });
 }
 
 export interface NavigationDestination {

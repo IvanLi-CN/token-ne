@@ -88,7 +88,7 @@ export function mountDemo(rootElement: HTMLElement): DemoRuntime {
   const bootHash = router.state.location.hash;
   const matchesScene = scenePathMatches(bootState.scene, bootPath, bootHash);
   // Keep the viewer's query string so page-level deep links such as
-  // `/requests?request=<id>` reach the router, not just the address bar.
+  // `/live/records?mode=history&request=<id>` reach the router, not just the address bar.
   const fallback = scenes[bootState.scene].path;
   const fallbackHashAt = fallback.indexOf("#");
   const fallbackQueryAt = fallback.indexOf("?");
@@ -105,11 +105,14 @@ export function mountDemo(rootElement: HTMLElement): DemoRuntime {
     fallbackQueryAt !== -1 && (fallbackHashAt === -1 || fallbackQueryAt < fallbackHashAt)
       ? fallback.slice(fallbackQueryAt)
       : "";
+  const combinedSearch = fallbackSearch
+    ? bootSearch
+      ? `${fallbackSearch}&${bootSearch.replace(/^\?/, "")}`
+      : fallbackSearch
+    : bootSearch;
   const landing = {
     pathname: matchesScene ? demoRoutePath(bootPath) : fallbackPathname,
-    search: matchesScene
-      ? bootSearch
-      : `${fallbackSearch}${bootSearch ? `&${bootSearch.replace(/^\?/, "")}` : ""}` || "",
+    search: matchesScene ? bootSearch : combinedSearch,
     hash: matchesScene ? bootHash : fallbackHashAt === -1 ? "" : fallback.slice(fallbackHashAt),
   };
   if (bootState.scene !== "session-expired")

@@ -212,7 +212,7 @@ export default function UpstreamsTrashPage() {
             </p>
           </div>
           <div className="panel-controls">
-            <Link className="button button-secondary rounded-xl" to="/upstreams">
+            <Link className="button button-secondary rounded-xl" to="/upstreams?presentation=list">
               返回上游列表
             </Link>
           </div>
@@ -231,7 +231,10 @@ export default function UpstreamsTrashPage() {
             emptyTitle="回收站为空"
             emptyDescription="归档的上游会出现在这里，可恢复或永久删除。"
             emptyAction={
-              <Link className="button button-secondary rounded-xl" to="/upstreams">
+              <Link
+                className="button button-secondary rounded-xl"
+                to="/upstreams?presentation=list"
+              >
                 返回上游列表
               </Link>
             }

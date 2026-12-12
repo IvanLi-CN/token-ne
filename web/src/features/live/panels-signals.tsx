@@ -9,6 +9,7 @@ import { SegmentedSwitch } from "../../components/segmented";
 import { Tooltip } from "../../components/tooltip";
 import { useFeature } from "../features/feature-switch";
 import { displayNumber, displayTime } from "../overview/usage";
+import { requestDetailPath } from "../requests/detail-path";
 import { routeTraceApi, routeTraceDisabled, routeTraceErrorMessage } from "../route-trace/api";
 import { useLive, useLiveTopic } from "./context";
 import type { EgressProfileRuntime, RoutingDecision, RoutingLane } from "./contract";
@@ -564,9 +565,7 @@ function RoutingDrawer({ decision, onClose }: { decision: RoutingDecision; onClo
           </section>
           <p className="muted mt-5 text-xs">
             {decision.request_id ? (
-              <Link to={`/requests?request=${encodeURIComponent(decision.request_id)}`}>
-                在“请求”页继续查看
-              </Link>
+              <Link to={requestDetailPath(decision.request_id)}>在记录历史中查看</Link>
             ) : null}
           </p>
         </Dialog.Content>

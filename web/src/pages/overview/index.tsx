@@ -7,7 +7,13 @@ import { EmptyState, ErrorState, PageTitle, Spinner } from "../../components/pri
 import { LiveView } from "../../features/live/page";
 import { MetricControl } from "../../features/overview/metric-control";
 import type { Metric } from "../../features/overview/metrics";
-import { RangeControl, rangeWindow, type TimeRange } from "../../features/overview/time-range";
+import {
+  applyTimeRange,
+  RangeControl,
+  rangeWindow,
+  type TimeRange,
+  timeRangeFromParams,
+} from "../../features/overview/time-range";
 import {
   displayMoney,
   displayMs,
@@ -23,6 +29,7 @@ import { LiveModeSwitch } from "../live/controls";
 
 const UsageTrend = lazy(() => import("../../features/overview/trend"));
 const polling = { refetchInterval: 60_000, refetchIntervalInBackground: false };
+const defaultRange: TimeRange = { preset: "今天" };
 const groupColumns: Column<UsageGroup>[] = [
   { key: "key", header: "标识", cell: (row) => row.key },
   { key: "requests", header: "请求", cell: (row) => displayNumber(row.requests) },
@@ -83,7 +90,10 @@ function Breakdown({ range, group }: { range: TimeRange; group: "model" | "upstr
 
 function HistoricalOverview() {
   const { zone } = useBusinessTimezone();
-  const [range, setRange] = useState<TimeRange>({ preset: "今天" });
+  const [params, setParams] = useSearchParams();
+  const range = timeRangeFromParams(params, defaultRange);
+  const setRange = (next: TimeRange) =>
+    setParams((current) => applyTimeRange(current, next), { replace: true });
   const [metric, setMetric] = useState<Metric>("requests");
   const summary = useQuery({
     queryKey: [...queryKeys.overview(range), "summary"],

@@ -53,21 +53,3 @@ export function LiveWorkspace() {
     </LiveParamsProvider>
   );
 }
-
-/** Pathless layout for the live-backed routes that do not start with `/live`. */
-export function LiveSurfaceWorkspace() {
-  return (
-    <LiveParamsProvider>
-      <LiveProviderOutlet />
-    </LiveParamsProvider>
-  );
-}
-
-function LiveProviderOutlet() {
-  const params = useLiveParams();
-  return (
-    <LiveProvider topics={topicsFor(params)}>
-      <Outlet />
-    </LiveProvider>
-  );
-}

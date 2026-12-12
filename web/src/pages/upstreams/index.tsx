@@ -1,4 +1,4 @@
-import { useSearchParams } from "react-router";
+import { Navigate, useSearchParams } from "react-router";
 import { PageTitle } from "../../components/primitives";
 import { UpstreamLiveSection } from "../../features/live/panels-performance";
 import UpstreamsList from "../../features/upstreams/page";
@@ -11,13 +11,16 @@ import { LiveModeSwitch } from "../live/controls";
  */
 export default function UpstreamPage() {
   const [params, setParams] = useSearchParams();
-  const presentation = params.get("presentation") === "list" ? "list" : "live";
+  const presentationParam = params.get("presentation");
+  if (!presentationParam) {
+    return <Navigate to={{ pathname: "/upstreams", search: "?presentation=list" }} replace />;
+  }
+  const presentation = presentationParam === "list" ? "list" : "live";
   const setPresentation = (next: string) => {
     setParams(
       (current) => {
         const nextParams = new URLSearchParams(current);
-        if (next === "live") nextParams.delete("presentation");
-        else nextParams.set("presentation", next);
+        nextParams.set("presentation", next);
         return nextParams;
       },
       { replace: true },

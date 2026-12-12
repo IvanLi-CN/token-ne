@@ -1,11 +1,14 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
+import { useSearchParams } from "react-router";
 import { Button, ErrorState, PageTitle, Spinner } from "../../components/primitives";
 import { Select } from "../../components/select";
 import {
+  applyTimeRange,
   RangeControl,
   rangeWindow,
   type TimeRange,
+  timeRangeFromParams,
   type Window,
 } from "../../features/overview/time-range";
 import { usageApi } from "../../features/overview/usage";
@@ -21,7 +24,10 @@ const polling = { refetchInterval: 60_000, refetchIntervalInBackground: false };
 const defaultRange: TimeRange = { preset: "全部历史" };
 
 export default function StatsPage({ embedded = false }: { embedded?: boolean }) {
-  const [range, setRange] = useState<TimeRange>(defaultRange);
+  const [params, setParams] = useSearchParams();
+  const range = timeRangeFromParams(params, defaultRange);
+  const setRange = (next: TimeRange) =>
+    setParams((current) => applyTimeRange(current, next), { replace: true });
   const [source, setSource] = useState("");
   const window = rangeWindow(range);
   // The equal-length window immediately before the selected one.

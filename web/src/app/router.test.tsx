@@ -11,7 +11,7 @@ import { createQueryClient } from "../lib/query-client";
 import { AppProviders } from "./providers";
 import { deployedRoutePaths } from "./route-paths";
 import { routes } from "./router";
-import { pageTitleFor } from "./system-nav";
+import { mainSectionForPath, pageTitleFor } from "./system-nav";
 
 const admin = { id: "9b39c7da-619b-4108-b7fa-8f9c5fc1b9e8", username: "operator" };
 const authConfig = { local_login_enabled: true, oidc_enabled: false, oidc_login_available: false };
@@ -63,6 +63,41 @@ describe("application router", () => {
     expect(new URLSearchParams(router.state.location.search).get("returnTo")).toBe(
       "/live/records?model=example",
     );
+  });
+  it("redirects legacy live views to the page that owns the view", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(response(admin)));
+    const router = mount("/live?view=operations");
+    await waitFor(() => expect(router.state.location.pathname).toBe("/live/operations"));
+  });
+  it("maps the legacy upstream working set to the live upstream presentation", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(response(admin)));
+    const router = mount("/live?view=conversations&work_set=upstreams");
+    await waitFor(() => expect(router.state.location.pathname).toBe("/upstreams"));
+    const params = new URLSearchParams(router.state.location.search);
+    expect(params.get("presentation")).toBe("live");
+    expect(params.get("view")).toBeNull();
+  });
+  it("maps the legacy live root to the live overview", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(response(admin)));
+    const router = mount("/live");
+    await waitFor(() => expect(router.state.location.pathname).toBe("/"));
+    expect(new URLSearchParams(router.state.location.search).get("scope")).toBe("live");
+  });
+  it("preserves a request deep link through the legacy requests redirect", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(response(admin)));
+    const router = mount("/requests?request=demo-request");
+    await waitFor(() => expect(router.state.location.pathname).toBe("/live/records"));
+    const params = new URLSearchParams(router.state.location.search);
+    expect(params.get("mode")).toBe("history");
+    expect(params.get("request")).toBe("demo-request");
+  });
+  it("preserves the historical range through the legacy stats redirect", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(response(admin)));
+    const router = mount("/stats?range=7d");
+    await waitFor(() => expect(router.state.location.pathname).toBe("/live/analytics"));
+    const params = new URLSearchParams(router.state.location.search);
+    expect(params.get("scope")).toBe("history");
+    expect(params.get("range")).toBe("7d");
   });
   it("keeps failed credentials, reports a generic error and never navigates", async () => {
     const fetchMock = vi.fn().mockImplementation((url: string) => {
@@ -288,6 +323,28 @@ describe("application router", () => {
     expect(router.state.location.pathname).toBe("/upstreams/trash");
     expect(document.title).toBe("上游回收站 · Token ne");
   });
+  it("redirects a bare upstream URL to the list presentation and keeps the live URL explicit", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation((url: string) => {
+        if (
+          url.startsWith("/api/upstreams") ||
+          url.startsWith("/api/egress-proxies") ||
+          url.startsWith("/api/models")
+        )
+          return Promise.resolve(response({ data: [] }));
+        return Promise.resolve(response(admin));
+      }),
+    );
+    const router = mount("/upstreams");
+    await waitFor(() =>
+      expect(new URLSearchParams(router.state.location.search).get("presentation")).toBe("list"),
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "实时" }));
+    await waitFor(() =>
+      expect(new URLSearchParams(router.state.location.search).get("presentation")).toBe("live"),
+    );
+  });
   it("renders the system settings subpage inside the system layout", async () => {
     vi.stubGlobal(
       "fetch",
@@ -398,6 +455,11 @@ describe("shared boundaries", () => {
     expect(pageTitleFor("/upstreams/trash")).toBe("上游回收站");
     expect(pageTitleFor("/upstreams/9b39c7da/edit")).toBe("上游");
     expect(pageTitleFor("/upstreams/9b39c7da")).toBe("页面未找到");
+    expect(pageTitleFor("/live/conversations/demo-key/demo-cache")).toBe("会话");
+    expect(pageTitleFor("/live/upstreams/demo-upstream")).toBe("上游");
+    expect(mainSectionForPath("/live/conversations/demo-key/demo-cache")?.label).toBe("会话");
+    expect(mainSectionForPath("/live/upstreams/demo-upstream")?.label).toBe("上游");
+    expect(mainSectionForPath("/upstreams/9b39c7da")).toBeUndefined();
     expect(pageTitleFor("/system/cores/deployments")).toBe("部署记录");
     expect(pageTitleFor("/system/models")).toBe("模型");
     expect(pageTitleFor("/system/proxy")).toBe("代理");
@@ -488,6 +550,34 @@ describe("shared boundaries", () => {
     expect(localStorage.getItem("token-ne.navigation.v1")).toContain('"pinned":[]');
     fireEvent.click(screen.getByRole("button", { name: "关闭命令面板" }));
     expect(screen.getByRole("link", { name: "总览" })).toBeTruthy();
+  });
+  it("keeps the list presentation distinct in pinned command destinations", async () => {
+    localStorage.setItem(
+      "token-ne.navigation.v1",
+      JSON.stringify({ pinned: ["/upstreams?presentation=list"], recent: [] }),
+    );
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(response(admin)));
+    mount("/");
+    await screen.findByRole("heading", { name: "总览" });
+    fireEvent.keyDown(document, { key: "k", ctrlKey: true });
+    await screen.findByRole("combobox", { name: "搜索页面" });
+    const links = screen.getAllByRole("link", { name: "上游 / 列表" });
+    expect(links.length).toBeGreaterThan(0);
+    for (const link of links) {
+      expect(link.getAttribute("href")).toBe("/upstreams?presentation=list");
+    }
+  });
+  it("restores the historical overview range from the URL", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(response(admin)));
+    mount("/?scope=history&range=7d");
+    const button = await screen.findByRole("button", { name: "近 7 天" });
+    expect(button.getAttribute("aria-pressed")).toBe("true");
+  });
+  it("restores the historical analytics range from the URL", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(response(admin)));
+    mount("/live/analytics?scope=history&range=7d");
+    const button = await screen.findByRole("button", { name: "近 7 天" });
+    expect(button.getAttribute("aria-pressed")).toBe("true");
   });
   it("navigates the first command result with Enter", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(response(admin)));

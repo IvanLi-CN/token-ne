@@ -20,7 +20,13 @@ import { VersionBadge } from "../components/version-badge";
 import { type AdminUser, authApi } from "../lib/api";
 import { useAdaptiveState } from "./adaptive-state";
 import { PRODUCT_NAME } from "./brand";
-import { mainSections, pageTitleFor, systemChildActive, systemSections } from "./system-nav";
+import {
+  mainSectionForPath,
+  mainSections,
+  pageTitleFor,
+  systemChildActive,
+  systemSections,
+} from "./system-nav";
 import { useTheme } from "./theme";
 
 const themeModes = [
@@ -38,6 +44,7 @@ export function AppShell() {
   const location = useLocation();
   const navigationState = useNavigation();
   const sections = mainSections;
+  const activeSection = mainSectionForPath(location.pathname);
   const primarySections = sections.filter((section) => section.to !== "/system");
   const logout = useMutation({
     mutationFn: authApi.logout,
@@ -169,16 +176,12 @@ export function AppShell() {
           </NavLink>
           <nav className="command-nav" aria-label="主导航">
             {sections.map((section) => {
-              const [pathname] = section.to.split("?");
-              const isActive =
-                pathname === "/"
-                  ? location.pathname === "/"
-                  : location.pathname === pathname || location.pathname.startsWith(`${pathname}/`);
+              const isActive = activeSection?.to === section.to;
               return (
                 <NavLink
                   key={section.to}
                   to={section.to}
-                  end={pathname === "/"}
+                  end={section.to === "/"}
                   className={isActive ? "command-link active" : "command-link"}
                 >
                   <span>{section.label}</span>

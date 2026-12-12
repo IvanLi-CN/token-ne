@@ -16,6 +16,7 @@ import { displayBytes } from "../live/format";
 import { displayMoney, displayMs, displayNumber, displayTime } from "../overview/usage";
 import { RouteTraceList, traceFromDetail } from "../route-trace/route-trace";
 import { type CostPart, outcomeLabel, outcomeTone, type RequestDetail, requestsApi } from "./api";
+import { requestDetailPath } from "./detail-path";
 import { egressLabel, isRollupBucket, requestCountLabel } from "./presentation";
 
 /**
@@ -907,9 +908,7 @@ export function RequestDrawer({
                 <DetailBody row={row} rollup={rollup} />
                 {requestLink && row.request_id ? (
                   <p className="muted request-detail-link">
-                    <Link to={`/requests?request=${encodeURIComponent(row.request_id)}`}>
-                      在“请求”页查看
-                    </Link>
+                    <Link to={requestDetailPath(row.request_id)}>在记录历史中查看</Link>
                   </p>
                 ) : null}
               </>

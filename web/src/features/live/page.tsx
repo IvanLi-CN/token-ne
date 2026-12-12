@@ -93,7 +93,9 @@ export function LiveViewPage({ view, title }: { view: LiveViewName; title: strin
   return (
     <>
       <PageTitle title={title} />
-      <LiveView view={view} />
+      <div className="live-page">
+        <LiveView view={view} />
+      </div>
     </>
   );
 }

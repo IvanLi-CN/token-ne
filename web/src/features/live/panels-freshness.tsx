@@ -253,7 +253,7 @@ export function FreshnessSection() {
             </div>
             <p className="muted text-xs">
               继续排障：<Link to="/system/cores">Cores 与心跳</Link> ·{" "}
-              <Link to="/requests">请求记录</Link>
+              <Link to="/live/records?mode=history">请求记录</Link>
             </p>
           </div>
         ) : (

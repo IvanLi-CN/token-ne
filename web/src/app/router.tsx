@@ -9,7 +9,6 @@ import {
   useRouteError,
 } from "react-router";
 import { ErrorState, PageHeader, Spinner } from "../components/primitives";
-import { LiveSurfaceWorkspace } from "../features/live/workspace";
 import UpstreamsList from "../features/upstreams/page";
 import { ApiError, authApi, onUnauthorized } from "../lib/api";
 import { loginPath } from "../lib/guards";
@@ -37,6 +36,7 @@ import SystemModelsPage from "../pages/system-models";
 import SystemModelEditPage from "../pages/system-models/edit";
 import UpstreamPage from "../pages/upstreams";
 import UpstreamsTrashPage from "../pages/upstreams/trash";
+import { RequestsRedirect, StatsRedirect } from "./legacy-redirects";
 import { LiveRoutes } from "./live-routes";
 import { AppShell } from "./shell";
 import { SystemLayout } from "./system-layout";
@@ -107,14 +107,11 @@ export const routes: RouteObject[] = [
             Component: LiveConversationPage,
           },
           { path: "live/upstreams/:upstream_id", Component: LiveUpstreamPage },
+          { path: "upstreams", Component: UpstreamPage },
         ],
       },
-      {
-        Component: LiveSurfaceWorkspace,
-        children: [{ path: "upstreams", Component: UpstreamPage }],
-      },
-      { path: "stats", element: <Navigate to="/live/analytics?scope=history" replace /> },
-      { path: "requests", element: <Navigate to="/live/records?mode=history" replace /> },
+      { path: "stats", Component: StatsRedirect },
+      { path: "requests", Component: RequestsRedirect },
       { path: "models", element: <Navigate to="/system/models" replace /> },
       { path: "upstreams/trash", Component: UpstreamsTrashPage },
       { path: "upstreams/new", Component: UpstreamsList },

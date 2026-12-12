@@ -328,8 +328,7 @@ describe("live page", () => {
   });
 
   // The routing decision opens its own drawer, and its only way out is the
-  // request page. It used to point at the removed `/requests?model=` filter, so
-  // this pins the deep link and the context the drawer keeps.
+  // record history. This pins the deep link and the context the drawer keeps.
   it("opens the routing decision drawer with its request deep link", async () => {
     const transport = mockTransport(basePayloads());
     const { router } = renderLivePage(transport);
@@ -343,8 +342,8 @@ describe("live page", () => {
     // The decision's own context survives in the drawer.
     expect(within(drawer).getByText("候选上游")).toBeTruthy();
     expect(
-      within(drawer).getByRole("link", { name: "在“请求”页继续查看" }).getAttribute("href"),
-    ).toBe("/requests?request=demo-record-0");
+      within(drawer).getByRole("link", { name: "在记录历史中查看" }).getAttribute("href"),
+    ).toBe("/live/records?mode=history&request=demo-record-0");
   });
 
   it("shows an unavailable affinity counter as unknown instead of zero", async () => {
@@ -460,8 +459,8 @@ describe("live page", () => {
     expect(screen.getByText("/v1/chat/completions")).toBeTruthy();
     expect(document.querySelector("pre")).toBeNull();
     expect(document.querySelector("textarea")).toBeNull();
-    expect(screen.getByRole("link", { name: "在“请求”页查看" }).getAttribute("href")).toBe(
-      "/requests?request=demo-record-0",
+    expect(screen.getByRole("link", { name: "在记录历史中查看" }).getAttribute("href")).toBe(
+      "/live/records?mode=history&request=demo-record-0",
     );
   });
 

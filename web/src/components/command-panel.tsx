@@ -49,6 +49,7 @@ export function CommandPanel() {
     [search],
   );
   const byPath = (path: string) =>
+    destinations.find((destination) => destination.path === path) ??
     destinations.find((destination) => destinationPathMatches(destination.path, path));
   const current = byPath(`${location.pathname}${location.search}`);
   const pinnedRoutes = pinned

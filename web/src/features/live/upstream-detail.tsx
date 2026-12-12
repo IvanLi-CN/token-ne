@@ -9,6 +9,7 @@ import { queryKeys } from "../../lib/query-client";
 import { useFeature } from "../features/feature-switch";
 import { displayMoney, displayMs, displayNumber, displayTime } from "../overview/usage";
 import { requestsApi } from "../requests/api";
+import { requestDetailPath } from "../requests/detail-path";
 import { routeTraceApi, routeTraceDisabled, routeTraceErrorMessage } from "../route-trace/api";
 import { RouteTraceList } from "../route-trace/route-trace";
 import { upstreamsApi } from "../upstreams/api";
@@ -331,7 +332,7 @@ function UpstreamRouteSection({ upstreamId }: { upstreamId: string }) {
         <RouteTraceList
           traces={traces.data?.data ?? []}
           focusUpstreamId={upstreamId}
-          onOpenRequest={(id) => navigate(`/requests?request=${encodeURIComponent(id)}`)}
+          onOpenRequest={(id) => navigate(requestDetailPath(id))}
         />
       )}
     </LiveSection>
