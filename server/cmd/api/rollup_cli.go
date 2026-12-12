@@ -61,9 +61,15 @@ func rollupCommand(args []string) error {
 	}
 	// The hour containing the prune cutoff is partly deleted already, so
 	// re-aggregating it would shrink a complete bucket. Every window, explicit
-	// or default, starts at the first whole retained hour: below it there are no
-	// raw rows left, and deleting the buckets would replace them with nothing.
-	firstWhole := to.AddDate(0, 0, -days).Add(time.Hour)
+	// or default, starts at the first whole retained hour. The boundary follows
+	// the wall clock, not --to: a past --to would otherwise let the range reach
+	// hours whose raw rows the retention task already deleted, and the rebuild
+	// would replace complete buckets with nothing.
+	now = now.Truncate(time.Hour)
+	if to.After(now) {
+		to = now
+	}
+	firstWhole := now.AddDate(0, 0, -days).Add(time.Hour)
 	if from.Before(firstWhole) {
 		from = firstWhole
 	}

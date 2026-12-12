@@ -14,7 +14,13 @@ export function ReasoningEffortTable({
   onRetry: () => void;
 }) {
   const columns: Column<UsageGroup>[] = [
-    { key: "effort", header: "思考等级", cell: (row) => row.key },
+    {
+      key: "effort",
+      header: "思考等级",
+      // The API only coalesces NULL to "unknown"; a blank stored value would
+      // otherwise render as an empty cell.
+      cell: (row) => (row.key.trim() ? row.key : "未声明"),
+    },
     {
       key: "requests",
       header: "请求数",

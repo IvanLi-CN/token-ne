@@ -15,7 +15,7 @@ describe("ReasoningEffortTable", () => {
             requests: 3,
             total_tokens: 1200,
             input_tokens: 900,
-            cached_input_tokens: 300,
+            cached_input_tokens: 600,
             cached_input_tokens_paired: 300,
             input_tokens_paired: 900,
             cost_usd: 0.25,

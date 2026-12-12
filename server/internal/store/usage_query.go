@@ -448,7 +448,9 @@ const latencyBuckets = 23
 // capped at the last threshold.
 func histogramBucketUpper(bucket int) int {
 	if bucket <= 0 {
-		return 0
+		// Bucket 0 collects samples below the first 1ms threshold; 1 is its
+		// ceiling, and returning 0 would read as a missing percentile.
+		return 1
 	}
 	if bucket >= 20 {
 		return 1_048_576
@@ -545,7 +547,8 @@ select coalesce(sum(n),0)::bigint from (
  union all
  select coalesce(sum(ttft_sum_ms),0)::bigint as n
  from usage_rollup_latency_hourly
- where bucket_start >= $1 and bucket_start < $2 and bucket_start < $3
+ where bucket_start >= date_trunc('hour', $1::timestamptz)
+  and bucket_start < $2 and bucket_start < $3
   and source = 'gateway' and ($4::text is null or $4 = 'gateway')
 ) s`, args...).Scan(&ttftSum)
 	if err != nil {

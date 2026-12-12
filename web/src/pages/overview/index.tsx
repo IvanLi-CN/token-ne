@@ -37,10 +37,18 @@ const groupColumns: Column<UsageGroup>[] = [
   { key: "cost", header: "费用", cell: (row) => displayMoney(row.cost_usd) },
 ];
 
-function Breakdown({ range, group }: { range: TimeRange; group: "model" | "upstream" }) {
+function Breakdown({
+  range,
+  group,
+  useRollup,
+}: {
+  range: TimeRange;
+  group: "model" | "upstream";
+  useRollup: boolean;
+}) {
   const query = useQuery({
-    queryKey: [...queryKeys.overview(range), group],
-    queryFn: ({ signal }) => usageApi.breakdown(rangeWindow(range), group, signal, null, true),
+    queryKey: [...queryKeys.overview(range), group, useRollup],
+    queryFn: ({ signal }) => usageApi.breakdown(rangeWindow(range), group, signal, null, useRollup),
     ...polling,
   });
   const title = group === "model" ? "按模型" : "按上游";
@@ -209,8 +217,8 @@ function HistoricalOverview() {
           <h2 id="overview-breakdown">用量分布</h2>
         </div>
         <div className="grid items-start gap-4 px-6 pb-6 lg:grid-cols-2 [&>*]:min-w-0">
-          <Breakdown range={range} group="model" />
-          <Breakdown range={range} group="upstream" />
+          <Breakdown range={range} group="model" useRollup={useRollup} />
+          <Breakdown range={range} group="upstream" useRollup={useRollup} />
         </div>
       </section>
       <section className="surface-card" aria-labelledby="overview-recent">
