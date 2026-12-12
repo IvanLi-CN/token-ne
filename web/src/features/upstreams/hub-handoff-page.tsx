@@ -53,7 +53,9 @@ export default function UpstreamHubHandoffPage() {
   const leave = () => {
     // `close()` is the handoff cancel path: without a handoff it would post a
     // cancel for no flow and close a window it did not open.
-    if (handoff.handoffId) handoff.close();
+    // Keyed like the editor's handoff props: the hook only arms on the create
+    // route, so an edit URL carrying `?hub_handoff=` must navigate, not close.
+    if (createMatch && handoff.handoffId) handoff.close();
     else void navigate("/upstreams", { replace: true });
   };
 
