@@ -37,10 +37,18 @@ const groupColumns: Column<UsageGroup>[] = [
   { key: "cost", header: "费用", cell: (row) => displayMoney(row.cost_usd) },
 ];
 
-function Breakdown({ range, group }: { range: TimeRange; group: "model" | "upstream" }) {
+function Breakdown({
+  range,
+  group,
+  useRollup,
+}: {
+  range: TimeRange;
+  group: "model" | "upstream";
+  useRollup: boolean;
+}) {
   const query = useQuery({
-    queryKey: [...queryKeys.overview(range), group],
-    queryFn: ({ signal }) => usageApi.breakdown(rangeWindow(range), group, signal),
+    queryKey: [...queryKeys.overview(range), group, useRollup],
+    queryFn: ({ signal }) => usageApi.breakdown(rangeWindow(range), group, signal, null, useRollup),
     ...polling,
   });
   const title = group === "model" ? "按模型" : "按上游";
@@ -100,17 +108,21 @@ function HistoricalOverview() {
       setParams((current) => applyTimeRange(current, defaultRange), { replace: true });
   }, [rangeParam, setParams]);
   const [metric, setMetric] = useState<Metric>("requests");
-  const summary = useQuery({
-    queryKey: [...queryKeys.overview(range), "summary"],
-    queryFn: ({ signal }) => usageApi.overview(rangeWindow(range), signal),
-    ...polling,
-  });
   const window = rangeWindow(range);
   const hours = (Date.parse(window.to) - Date.parse(window.from)) / 3_600_000;
   const interval = hours > 72 ? "1d" : hours > 6 ? "1h" : "5m";
+  // Five-minute buckets have no rollup representation. The summary follows the
+  // series so both read the same source; otherwise the KPIs come from rollups
+  // while the trend comes from raw events and the page contradicts itself.
+  const useRollup = interval !== "5m";
+  const summary = useQuery({
+    queryKey: [...queryKeys.overview(range), "summary", useRollup],
+    queryFn: ({ signal }) => usageApi.overview(window, signal, null, useRollup),
+    ...polling,
+  });
   const series = useQuery({
-    queryKey: [...queryKeys.overview(range), "series"],
-    queryFn: ({ signal }) => usageApi.series(window, interval, signal),
+    queryKey: [...queryKeys.overview(range), "series", useRollup],
+    queryFn: ({ signal }) => usageApi.series(window, interval, signal, null, useRollup),
     ...polling,
   });
   const recent = useQuery({
@@ -158,6 +170,9 @@ function HistoricalOverview() {
                 {displayNumber(summary.data.requests)}
               </strong>
               <p>成功率、用量和分位延迟按所选时间范围统计。时间以浏览器所在时区显示。</p>
+              <p className="muted text-xs">
+                长期区间的 P95 延迟由小时直方图估算；短期区间使用原始样本。
+              </p>
             </div>
             {series.isError ? (
               <ErrorState
@@ -202,8 +217,8 @@ function HistoricalOverview() {
           <h2 id="overview-breakdown">用量分布</h2>
         </div>
         <div className="grid items-start gap-4 px-6 pb-6 lg:grid-cols-2 [&>*]:min-w-0">
-          <Breakdown range={range} group="model" />
-          <Breakdown range={range} group="upstream" />
+          <Breakdown range={range} group="model" useRollup={useRollup} />
+          <Breakdown range={range} group="upstream" useRollup={useRollup} />
         </div>
       </section>
       <section className="surface-card" aria-labelledby="overview-recent">

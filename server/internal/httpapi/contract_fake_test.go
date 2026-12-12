@@ -38,6 +38,13 @@ type fakeRepo struct {
 	groups            []store.UsageGroup
 	sources           []store.UsageSource
 	breakdownGroup    string
+	rollupLimit       int
+	overviewRaw       int
+	overviewRollup    int
+	timeseriesRaw     int
+	timeseriesRollup  int
+	breakdownRaw      int
+	breakdownRollup   int
 	queryErr          error
 	injection         *bool
 	upstreamEgress    *bool
@@ -195,13 +202,31 @@ func (f *fakeRepo) IngestUsage(ctx context.Context, b usage.Batch) (usage.Result
 	return usage.Result{}, nil
 }
 func (f *fakeRepo) UsageOverview(context.Context, store.UsageRange) (store.UsageOverview, error) {
+	f.overviewRaw++
+	return f.overview, f.queryErr
+}
+func (f *fakeRepo) UsageOverviewRollup(context.Context, store.UsageRange) (store.UsageOverview, error) {
+	f.overviewRollup++
 	return f.overview, f.queryErr
 }
 func (f *fakeRepo) UsageTimeseries(context.Context, store.UsageRange, string) ([]store.UsagePoint, error) {
+	f.timeseriesRaw++
+	return append([]store.UsagePoint{}, f.points...), f.queryErr
+}
+func (f *fakeRepo) UsageTimeseriesRollup(context.Context, store.UsageRange, string) ([]store.UsagePoint, error) {
+	f.timeseriesRollup++
 	return append([]store.UsagePoint{}, f.points...), f.queryErr
 }
 func (f *fakeRepo) UsageBreakdown(_ context.Context, _ store.UsageRange, group string) ([]store.UsageGroup, error) {
-	f.breakdownGroup = group
+	f.breakdownGroup, f.breakdownRaw = group, f.breakdownRaw+1
+	return append([]store.UsageGroup{}, f.groups...), f.queryErr
+}
+func (f *fakeRepo) UsageBreakdownRollup(_ context.Context, _ store.UsageRange, group string) ([]store.UsageGroup, error) {
+	f.breakdownGroup, f.breakdownRollup = group, f.breakdownRollup+1
+	return append([]store.UsageGroup{}, f.groups...), f.queryErr
+}
+func (f *fakeRepo) UsageRollupBreakdown(_ context.Context, _ store.UsageRange, group string, limit int) ([]store.UsageGroup, error) {
+	f.breakdownGroup, f.rollupLimit = group, limit
 	return append([]store.UsageGroup{}, f.groups...), f.queryErr
 }
 func (f *fakeRepo) UsageSources(context.Context) ([]store.UsageSource, error) {

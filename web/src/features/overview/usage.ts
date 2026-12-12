@@ -92,17 +92,31 @@ function rangeParams(range: Window, source?: string | null) {
 }
 
 export const usageApi = {
-  overview: async (range: Window, signal: AbortSignal, source?: string | null) => {
-    const result = await apiRequest<Overview>(`/overview?${rangeParams(range, source)}`, {
+  overview: async (
+    range: Window,
+    signal: AbortSignal,
+    source?: string | null,
+    includeRollup = false,
+  ) => {
+    const params = rangeParams(range, source);
+    if (includeRollup) params.set("include_rollup", "1");
+    const result = await apiRequest<Overview>(`/overview?${params}`, {
       signal,
     });
     if (typeof result?.requests !== "number")
       throw new ApiError(502, "invalid_response", "总览接口未返回请求数。");
     return result;
   },
-  series: (range: Window, interval: string, signal: AbortSignal, source?: string | null) => {
+  series: (
+    range: Window,
+    interval: string,
+    signal: AbortSignal,
+    source?: string | null,
+    includeRollup = false,
+  ) => {
     const params = rangeParams(range, source);
     params.set("interval", interval);
+    if (includeRollup) params.set("include_rollup", "1");
     return apiRequest<{ data: UsagePoint[] }>(`/usage/timeseries?${params}`, { signal }).then(
       requireRows,
     );
@@ -112,10 +126,25 @@ export const usageApi = {
     group_by: "model" | "upstream",
     signal: AbortSignal,
     source?: string | null,
+    includeRollup = false,
   ) => {
     const params = rangeParams(range, source);
     params.set("group_by", group_by);
+    if (includeRollup) params.set("include_rollup", "1");
     return apiRequest<{ data: UsageGroup[] }>(`/usage/breakdown?${params}`, { signal }).then(
+      requireRows,
+    );
+  },
+  rollups: (
+    range: Window,
+    group_by: "model" | "upstream" | "downstream_key" | "reasoning_effort" | "source",
+    signal: AbortSignal,
+    limit = 10,
+  ) => {
+    const params = rangeParams(range, null);
+    params.set("group_by", group_by);
+    params.set("limit", String(limit));
+    return apiRequest<{ data: UsageGroup[] }>(`/usage/rollups?${params}`, { signal }).then(
       requireRows,
     );
   },

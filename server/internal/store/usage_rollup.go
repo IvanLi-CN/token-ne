@@ -1,0 +1,235 @@
+package store
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+)
+
+// latencyThresholdsSQL defines the fixed log-scale histogram buckets. With 21
+// thresholds width_bucket returns 0..21; bucket 0 is <1ms, bucket 20 is
+// [524288,1048576) and bucket 21 is >=1048576ms. The reader keeps a 23rd slot
+// so the array length stays fixed even if the last threshold is raised.
+const latencyThresholdsSQL = `ARRAY[1,2,4,8,16,32,64,128,256,512,1024,2048,4096,8192,16384,32768,65536,131072,262144,524288,1048576]`
+
+// RollupUsage aggregates complete gateway hours into usage_rollup_hourly.
+// The upsert replaces the whole bucket, so late events and source corrections
+// are reflected without double counting. Imported history is excluded: it is
+// permanent in usage_events and is never pruned.
+func (s *Store) RollupUsage(ctx context.Context, from, to time.Time) (int64, error) {
+	from = from.UTC().Truncate(time.Hour)
+	to = to.UTC().Truncate(time.Hour)
+	if !from.Before(to) {
+		return 0, errors.New("rollup range must cover at least one hour")
+	}
+	tx, err := s.Pool.Begin(ctx)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	// Bound the marks this pass may clear before any aggregate statement runs:
+	// only rows whose creating transaction predates that snapshot are read by
+	// the aggregates below.
+	var snapshotXmin int64
+	if err := tx.QueryRow(ctx, `select pg_snapshot_xmin(pg_current_snapshot())::text::bigint`).Scan(&snapshotXmin); err != nil {
+		return 0, err
+	}
+	// The hour is deleted before it is rebuilt so no stale dimension bucket
+	// survives.
+	if err := deleteHourBuckets(ctx, tx, from, to); err != nil {
+		return 0, err
+	}
+	tag, err := tx.Exec(ctx, `
+insert into usage_rollup_hourly (
+ bucket_start, source, requested_model, resolved_model, upstream_id, downstream_key_id, reasoning_effort,
+ requests, success_requests, failure_requests, attempts, cost_known_requests, total_tokens,
+ input_tokens, text_input_tokens, cached_input_tokens, cached_input_tokens_paired, input_tokens_paired,
+ cache_write_tokens, audio_input_tokens, image_input_tokens, cached_image_input_tokens,
+ output_tokens, text_output_tokens, reasoning_tokens, audio_output_tokens, image_output_tokens, cost_usd
+)
+select date_trunc('hour', occurred_at at time zone 'UTC') at time zone 'UTC',
+ source, requested_model, resolved_model, upstream_id, downstream_key_id, reasoning_effort,
+ coalesce(sum(request_count),0),
+ coalesce(sum(success_count),0),
+ coalesce(sum(failure_count),0),
+ coalesce(sum(attempt_count),0),
+ coalesce(sum(request_count) filter (where cost_usd is not null),0),
+ coalesce(sum(total_tokens),0),
+ coalesce(sum(input_tokens),0),
+ coalesce(sum(text_input_tokens),0),
+ coalesce(sum(cached_input_tokens),0),
+ coalesce(sum(cached_input_tokens) filter (where input_tokens is not null),0),
+ coalesce(sum(input_tokens) filter (where cached_input_tokens is not null),0),
+ coalesce(sum(cache_write_tokens),0),
+ coalesce(sum(audio_input_tokens),0),
+ coalesce(sum(image_input_tokens),0),
+ coalesce(sum(cached_image_input_tokens),0),
+ coalesce(sum(output_tokens),0),
+ coalesce(sum(text_output_tokens),0),
+ coalesce(sum(reasoning_tokens),0),
+ coalesce(sum(audio_output_tokens),0),
+ coalesce(sum(image_output_tokens),0),
+ sum(cost_usd)
+from usage_events
+where source = 'gateway' and occurred_at >= $1 and occurred_at < $2
+group by 1,2,3,4,5,6,7
+on conflict (bucket_start, source, requested_model, resolved_model, upstream_id, downstream_key_id, reasoning_effort)
+do update set
+ requests = excluded.requests,
+ success_requests = excluded.success_requests,
+ failure_requests = excluded.failure_requests,
+ attempts = excluded.attempts,
+ cost_known_requests = excluded.cost_known_requests,
+ total_tokens = excluded.total_tokens,
+ input_tokens = excluded.input_tokens,
+ text_input_tokens = excluded.text_input_tokens,
+ cached_input_tokens = excluded.cached_input_tokens,
+ cached_input_tokens_paired = excluded.cached_input_tokens_paired,
+ input_tokens_paired = excluded.input_tokens_paired,
+ cache_write_tokens = excluded.cache_write_tokens,
+ audio_input_tokens = excluded.audio_input_tokens,
+ image_input_tokens = excluded.image_input_tokens,
+ cached_image_input_tokens = excluded.cached_image_input_tokens,
+ output_tokens = excluded.output_tokens,
+ text_output_tokens = excluded.text_output_tokens,
+ reasoning_tokens = excluded.reasoning_tokens,
+ audio_output_tokens = excluded.audio_output_tokens,
+ image_output_tokens = excluded.image_output_tokens,
+ cost_usd = excluded.cost_usd,
+ updated_at = now()`, from, to)
+	if err != nil {
+		return 0, err
+	}
+	latencySQL := `
+with base as (
+ select date_trunc('hour', occurred_at at time zone 'UTC') at time zone 'UTC' as bucket_start,
+  source,
+  width_bucket(duration_ms, ` + latencyThresholdsSQL + `) as duration_bucket,
+  width_bucket(ttft_ms, ` + latencyThresholdsSQL + `) as ttft_bucket,
+  duration_ms, ttft_ms
+ from usage_events
+ where source = 'gateway' and occurred_at >= $1 and occurred_at < $2
+), hours as (
+ select distinct bucket_start, source from base
+), duration_counts as (
+ select bucket_start, source, duration_bucket as bucket, count(*)::bigint as n
+ from base where duration_ms is not null group by 1,2,3
+), ttft_counts as (
+ select bucket_start, source, ttft_bucket as bucket, count(*)::bigint as n
+ from base where ttft_ms is not null group by 1,2,3
+), ttft_sums as (
+ select bucket_start, source, coalesce(sum(ttft_ms),0)::bigint as total
+ from base where ttft_ms is not null group by 1,2
+), buckets as (
+ select generate_series(0,22) as bucket
+)
+insert into usage_rollup_latency_hourly(bucket_start, source, duration_hist, ttft_hist, ttft_sum_ms)
+select h.bucket_start, h.source,
+ array_agg(coalesce(d.n,0) order by b.bucket)::bigint[],
+ array_agg(coalesce(t.n,0) order by b.bucket)::bigint[],
+ coalesce(max(s.total),0)
+from hours h
+cross join buckets b
+left join duration_counts d on d.bucket_start=h.bucket_start and d.source=h.source and d.bucket=b.bucket
+left join ttft_counts t on t.bucket_start=h.bucket_start and t.source=h.source and t.bucket=b.bucket
+left join ttft_sums s on s.bucket_start=h.bucket_start and s.source=h.source
+group by 1,2
+on conflict (bucket_start, source) do update set
+ duration_hist = excluded.duration_hist,
+ ttft_hist = excluded.ttft_hist,
+ ttft_sum_ms = excluded.ttft_sum_ms,
+ updated_at = now()`
+	if _, err := tx.Exec(ctx, latencySQL, from, to); err != nil {
+		return 0, err
+	}
+	// A mark raised while this pass was running stays: its event is not part of
+	// the aggregates above. The test is transaction visibility, not wall time:
+	// an ingest transaction that started before this pass and commits after its
+	// snapshot is invisible to the aggregates yet would look older than any
+	// clock stamp, and comparing two clocks can also drop live marks outright.
+	// Marks written by transactions that committed before snapshotXmin are the
+	// only ones the aggregates above are guaranteed to cover.
+	if _, err := tx.Exec(ctx, `delete from usage_rollup_dirty_hours
+where bucket_start >= $1 and bucket_start < $2 and xmin::text::bigint < $3`, from, to, snapshotXmin); err != nil {
+		return 0, err
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return 0, err
+	}
+	return tag.RowsAffected(), nil
+}
+
+// deleteHourBuckets drops every bucket of [from, to) so the following inserts
+// rebuild each hour from its current raw rows. Without it a dimension
+// combination that vanished from the hour (a corrected resolved_model, a
+// deleted attempt) has no row in the aggregate and survives as a phantom
+// bucket that every later read still sums.
+func deleteHourBuckets(ctx context.Context, tx pgx.Tx, from, to time.Time) error {
+	for _, table := range []string{"usage_rollup_hourly", "usage_rollup_latency_hourly"} {
+		if _, err := tx.Exec(ctx, `delete from `+table+` where bucket_start >= $1 and bucket_start < $2`, from, to); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// RollupProgress is the durable cursor used before pruning. ResumeFrom is set
+// before a chunk starts and survives a crash; CoveredThrough only advances
+// after every chunk and dirty hour has succeeded.
+type RollupProgress struct {
+	ResumeFrom     *time.Time
+	CoveredThrough *time.Time
+}
+
+func (s *Store) RollupProgress(ctx context.Context) (RollupProgress, error) {
+	var p RollupProgress
+	err := s.Pool.QueryRow(ctx, `select resume_from, covered_through from usage_rollup_progress where id = true`).Scan(&p.ResumeFrom, &p.CoveredThrough)
+	return p, err
+}
+
+func (s *Store) SetRollupResume(ctx context.Context, at time.Time) error {
+	_, err := s.Pool.Exec(ctx, `insert into usage_rollup_progress (id, resume_from) values (true, $1)
+on conflict (id) do update set resume_from = excluded.resume_from, updated_at = now()`, at.UTC())
+	return err
+}
+
+func (s *Store) ClearRollupResume(ctx context.Context, coveredThrough time.Time) error {
+	_, err := s.Pool.Exec(ctx, `insert into usage_rollup_progress (id, resume_from, covered_through) values (true, null, $1)
+on conflict (id) do update set
+ resume_from = null,
+ covered_through = greatest(coalesce(usage_rollup_progress.covered_through, excluded.covered_through), excluded.covered_through),
+ updated_at = now()`, coveredThrough.UTC())
+	return err
+}
+
+// DeleteDirtyHoursBefore drops marks for hours the rebuild range can no longer
+// reach. A replayed historical event marks an hour below the retention floor,
+// and no pass would ever list or clear it, so the row would leak forever.
+func (s *Store) DeleteDirtyHoursBefore(ctx context.Context, floor time.Time) error {
+	_, err := s.Pool.Exec(ctx, `delete from usage_rollup_dirty_hours where bucket_start < $1`, floor.UTC())
+	return err
+}
+
+// DirtyRollupHours lists complete hours whose raw facts changed after the
+// normal refresh window. RollupUsage clears each hour in the same transaction.
+func (s *Store) DirtyRollupHours(ctx context.Context, from, to time.Time) ([]time.Time, error) {
+	rows, err := s.Pool.Query(ctx, `select bucket_start from usage_rollup_dirty_hours
+where bucket_start >= $1 and bucket_start < $2 and bucket_start < date_trunc('hour', now())
+order by bucket_start`, from.UTC(), to.UTC())
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []time.Time
+	for rows.Next() {
+		var at time.Time
+		if err := rows.Scan(&at); err != nil {
+			return nil, err
+		}
+		out = append(out, at.UTC())
+	}
+	return out, rows.Err()
+}

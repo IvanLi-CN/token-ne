@@ -272,6 +272,29 @@ export const usageRoutes: Route[] = [
   },
   {
     method: "GET",
+    pattern: /^\/usage\/rollups$/,
+    handler: (state, call) => {
+      const { from, to } = rangeParams(call.url);
+      const requested = call.url.searchParams.get("group_by");
+      const group =
+        requested === "model" ||
+        requested === "upstream" ||
+        requested === "downstream_key" ||
+        requested === "source"
+          ? requested
+          : "reasoning_effort";
+      const limit = asNumber(call.url.searchParams.get("limit")) ?? 50;
+      // Every demo request is gateway traffic, and `within` filters on the
+      // derived scene source rather than the row's `source` field, so passing
+      // "gateway" here would match nothing and leave the panel permanently
+      // empty.
+      return json({
+        data: breakdown(state.requests, from, to, group, null).slice(0, limit),
+      });
+    },
+  },
+  {
+    method: "GET",
     pattern: /^\/requests$/,
     handler: (state, call) => {
       const { from, to } = rangeParams(call.url);

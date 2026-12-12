@@ -32,6 +32,13 @@ type usageRepository interface {
 	BusinessTimezone(context.Context) (string, bool, error)
 }
 
+type usageRollupRepository interface {
+	UsageOverviewRollup(context.Context, store.UsageRange) (store.UsageOverview, error)
+	UsageTimeseriesRollup(context.Context, store.UsageRange, string) ([]store.UsagePoint, error)
+	UsageBreakdownRollup(context.Context, store.UsageRange, string) ([]store.UsageGroup, error)
+	UsageRollupBreakdown(context.Context, store.UsageRange, string, int) ([]store.UsageGroup, error)
+}
+
 type usageAPI struct {
 	repo           usageRepository
 	metrics        *metrics.Registry
@@ -51,6 +58,7 @@ func registerUsage(m *http.ServeMux, a *API, registry *metrics.Registry) {
 	m.HandleFunc("GET /api/overview", withUsageRequestID(a.protect(u.overview)))
 	m.HandleFunc("GET /api/usage/timeseries", withUsageRequestID(a.protect(u.timeseries)))
 	m.HandleFunc("GET /api/usage/breakdown", withUsageRequestID(a.protect(u.breakdown)))
+	m.HandleFunc("GET /api/usage/rollups", withUsageRequestID(a.protect(u.rollups)))
 	m.HandleFunc("GET /api/usage/sources", withUsageRequestID(a.protect(u.sources)))
 	m.HandleFunc("GET /api/requests", withUsageRequestID(a.protect(u.requests)))
 	m.HandleFunc("GET /api/requests/{request_id}", withUsageRequestID(a.protect(u.request)))
@@ -144,7 +152,7 @@ func usageProblem(w http.ResponseWriter, r *http.Request, p *usage.Problem) {
 }
 
 func usageRange(v url.Values, now time.Time) (store.UsageRange, error) {
-	result := store.UsageRange{To: now.UTC()}
+	result := store.UsageRange{To: now.UTC(), Now: now.UTC()}
 	var err error
 	if s := v.Get("to"); s != "" {
 		result.To, err = time.Parse(time.RFC3339, s)
@@ -206,12 +214,43 @@ func usageBadQuery(w http.ResponseWriter, r *http.Request, reason string) {
 	fail(w, r, 400, "malformed_request", reason, nil)
 }
 
+// includeRollup parses the rollup switch strictly. A mistyped value must not
+// silently fall back to raw reads: on a range older than raw retention they
+// under-report instead of failing, which is what the flag exists to prevent.
+func includeRollup(w http.ResponseWriter, r *http.Request) (bool, bool) {
+	raw := r.URL.Query().Get("include_rollup")
+	if raw == "" {
+		return false, true
+	}
+	v, e := strconv.ParseBool(raw)
+	if e != nil {
+		usageBadQuery(w, r, "include_rollup must be a boolean")
+		return false, false
+	}
+	return v, true
+}
+
 func (a usageAPI) overview(w http.ResponseWriter, r *http.Request) {
 	v, ok := parseUsageRange(w, r)
 	if !ok {
 		return
 	}
-	out, err := a.repo.UsageOverview(r.Context(), v)
+	rollup, ok := includeRollup(w, r)
+	if !ok {
+		return
+	}
+	var out store.UsageOverview
+	var err error
+	if rollup {
+		repo, ok := a.repo.(usageRollupRepository)
+		if !ok {
+			fail(w, r, 503, "storage_unavailable", "usage rollups are unavailable", nil)
+			return
+		}
+		out, err = repo.UsageOverviewRollup(r.Context(), v)
+	} else {
+		out, err = a.repo.UsageOverview(r.Context(), v)
+	}
 	usageJSON(w, r, out, err)
 }
 
@@ -231,6 +270,10 @@ func (a usageAPI) timeseries(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	rollup, ok := includeRollup(w, r)
+	if !ok {
+		return
+	}
 	interval := r.URL.Query().Get("interval")
 	switch interval {
 	case "":
@@ -240,6 +283,15 @@ func (a usageAPI) timeseries(w http.ResponseWriter, r *http.Request) {
 		usageBadQuery(w, r, "interval must be 5m, 1h or 1d")
 		return
 	}
+	if rollup && interval == "5m" {
+		// Same boundary as the store, from the range's own reference instant:
+		// a second wall-clock read here would reject a window the store would
+		// have served whenever the two straddle the cutoff hour.
+		if v.From.Before(store.RollupCutoff(v.Now, a.cfg.UsageRetentionDays)) {
+			usageBadQuery(w, r, "5m interval cannot cover rollups; use 1h or 1d")
+			return
+		}
+	}
 	if interval == "1d" {
 		projection, err := businesstime.Resolve(r.Context(), a.repo, a.cfg.Timezone, a.cfg.TimezoneSet)
 		if err != nil {
@@ -248,7 +300,18 @@ func (a usageAPI) timeseries(w http.ResponseWriter, r *http.Request) {
 		}
 		v.Timezone = projection.Name
 	}
-	out, err := a.repo.UsageTimeseries(r.Context(), v, interval)
+	var out []store.UsagePoint
+	var err error
+	if rollup {
+		repo, ok := a.repo.(usageRollupRepository)
+		if !ok {
+			fail(w, r, 503, "storage_unavailable", "usage rollups are unavailable", nil)
+			return
+		}
+		out, err = repo.UsageTimeseriesRollup(r.Context(), v, interval)
+	} else {
+		out, err = a.repo.UsageTimeseries(r.Context(), v, interval)
+	}
 	usageJSON(w, r, usageData[store.UsagePoint]{emptySlice(out)}, err)
 }
 
@@ -257,20 +320,65 @@ func (a usageAPI) breakdown(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	group := r.URL.Query().Get("group_by")
-	switch group {
-	case "model", "upstream", "downstream_key", "source":
-	default:
-		usageBadQuery(w, r, "group_by must be model, upstream, downstream_key or source")
+	rollup, ok := includeRollup(w, r)
+	if !ok {
 		return
 	}
-	out, err := a.repo.UsageBreakdown(r.Context(), v, group)
+	group := r.URL.Query().Get("group_by")
+	switch group {
+	case "model", "upstream", "downstream_key", "source", "reasoning_effort":
+	default:
+		usageBadQuery(w, r, "group_by must be model, upstream, downstream_key, source or reasoning_effort")
+		return
+	}
+	var out []store.UsageGroup
+	var err error
+	if rollup {
+		repo, ok := a.repo.(usageRollupRepository)
+		if !ok {
+			fail(w, r, 503, "storage_unavailable", "usage rollups are unavailable", nil)
+			return
+		}
+		out, err = repo.UsageBreakdownRollup(r.Context(), v, group)
+	} else {
+		out, err = a.repo.UsageBreakdown(r.Context(), v, group)
+	}
 	usageJSON(w, r, usageData[store.UsageGroup]{emptySlice(out)}, err)
 }
 
 func (a usageAPI) sources(w http.ResponseWriter, r *http.Request) {
 	out, err := a.repo.UsageSources(r.Context())
 	usageJSON(w, r, usageData[store.UsageSource]{emptySlice(out)}, err)
+}
+
+func (a usageAPI) rollups(w http.ResponseWriter, r *http.Request) {
+	repo, ok := a.repo.(usageRollupRepository)
+	if !ok {
+		fail(w, r, 503, "storage_unavailable", "usage rollups are unavailable", nil)
+		return
+	}
+	v, ok := parseUsageRange(w, r)
+	if !ok {
+		return
+	}
+	group := r.URL.Query().Get("group_by")
+	switch group {
+	case "model", "upstream", "downstream_key", "reasoning_effort", "source":
+	default:
+		usageBadQuery(w, r, "group_by must be model, upstream, downstream_key, reasoning_effort or source")
+		return
+	}
+	limit := 50
+	if raw := r.URL.Query().Get("limit"); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n < 1 || n > 100 {
+			usageBadQuery(w, r, "limit must be between 1 and 100")
+			return
+		}
+		limit = n
+	}
+	out, err := repo.UsageRollupBreakdown(r.Context(), v, group, limit)
+	usageJSON(w, r, usageData[store.UsageGroup]{emptySlice(out)}, err)
 }
 
 func (a usageAPI) requests(w http.ResponseWriter, r *http.Request) {

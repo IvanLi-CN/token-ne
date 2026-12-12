@@ -4849,6 +4849,12 @@ paths:
         - $ref: "#/components/parameters/From"
         - $ref: "#/components/parameters/To"
         - $ref: "#/components/parameters/Source"
+        - name: include_rollup
+          in: query
+          description: 为 true 时，保留期之前的网关小时从 usage_rollup_hourly 读取；导入历史仍读原始事件。延迟分位数由原始样本与汇总直方图合并估算。
+          schema:
+            type: boolean
+            default: false
       responses:
         "200":
           description: 总览
@@ -4887,6 +4893,12 @@ paths:
             type: string
             enum: [5m, 1h, 1d]
             default: 1h
+        - name: include_rollup
+          in: query
+          description: 为 true 时，1h/1d 的保留期之前网关桶从小时汇总读取；5m 没有汇总表示，短期区间仍读原始事件，早于原始保留期的 5m 请求返回 400。
+          schema:
+            type: boolean
+            default: false
       responses:
         "200":
           description: 时间序列
@@ -4910,7 +4922,7 @@ paths:
   /api/usage/breakdown:
     get:
       tags: [usage]
-      summary: 按模型、上游、Key 或来源分布
+      summary: 按模型、上游、Key、来源或思考等级分布
       operationId: getUsageBreakdown
       security:
         - cookieAuth: []
@@ -4923,7 +4935,13 @@ paths:
           required: true
           schema:
             type: string
-            enum: [model, upstream, downstream_key, source]
+            enum: [model, upstream, downstream_key, source, reasoning_effort]
+        - name: include_rollup
+          in: query
+          description: 为 true 时，保留期之前的网关小时从 usage_rollup_hourly 读取；导入历史仍读原始事件。
+          schema:
+            type: boolean
+            default: false
       responses:
         "200":
           description: 分布
@@ -4935,6 +4953,49 @@ paths:
           $ref: "#/components/responses/AdminBadRequest"
         "413":
           $ref: "#/components/responses/AdminPayloadTooLarge"
+        "401":
+          $ref: "#/components/responses/AdminUnauthorized"
+        "403":
+          $ref: "#/components/responses/AdminForbidden"
+        "500":
+          $ref: "#/components/responses/AdminInternal"
+        "503":
+          $ref: "#/components/responses/AdminStorageUnavailable"
+
+  /api/usage/rollups:
+    get:
+      tags: [usage]
+      summary: 长期小时汇总
+      operationId: getUsageRollups
+      security:
+        - cookieAuth: []
+      parameters:
+        - $ref: "#/components/parameters/From"
+        - $ref: "#/components/parameters/To"
+        - $ref: "#/components/parameters/Source"
+        - name: group_by
+          in: query
+          required: true
+          description: 汇总只含网关来源；导入历史仍从 usage_events 查询。
+          schema:
+            type: string
+            enum: [model, upstream, downstream_key, reasoning_effort, source]
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 50
+      responses:
+        "200":
+          description: 长期汇总分布
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UsageBreakdown"
+        "400":
+          $ref: "#/components/responses/AdminBadRequest"
         "401":
           $ref: "#/components/responses/AdminUnauthorized"
         "403":
