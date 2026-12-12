@@ -321,7 +321,7 @@ export interface CatalogItem {
   last_seen_at: string;
   current_in_latest_sync: boolean;
   stale: boolean;
-  bound_model_id: string | null;
+  bound_model_ids: string[];
 }
 export type CatalogSyncState = "running" | "succeeded" | "failed";
 export interface CatalogSyncRun {

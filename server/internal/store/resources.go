@@ -33,7 +33,7 @@ type rowQuerier interface {
 }
 
 func capabilitiesFor(ctx context.Context, q rowQuerier, id string) ([]Capability, error) {
-	rows, e := q.Query(ctx, "select upstream_model_id,model_id,enabled from upstream_models where upstream_id=$1 and archived_at is null order by upstream_model_id", id)
+	rows, e := q.Query(ctx, "select upstream_model_id,model_id,enabled from upstream_models where upstream_id=$1 and archived_at is null order by upstream_model_id,model_id", id)
 	if e != nil {
 		return nil, e
 	}
@@ -175,6 +175,9 @@ func (s *Store) saveUpstream(ctx context.Context, u Upstream, create bool, ports
 		}
 		if err := requireUpstreamEgress(ctx, tx, u, defaultAllowInsecure); err != nil {
 			return err
+		}
+		if u.RejectRepeatedUpstreamModel && HasRepeatedUpstreamModel(models) {
+			return ErrUpstreamMultiBindingUnavailable
 		}
 		q := "update upstreams set name=$2,kind=$3,base_url=$4,auth_style=$5,api_key_hint=$6,enabled=$7,connect_timeout_ms=$8,first_byte_timeout_ms=$9,idle_timeout_ms=$10,image_max_attempts=$11,api_key_ciphertext=$12,api_key_nonce=$13,egress_proxy_id=$14,request_compression_algorithm=$15,wire_protocol=$16,tier=$17,provider_preset=$18,compatibility=$19,updated_at=now() where id=$1 returning "
 		if create {

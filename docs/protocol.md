@@ -28,7 +28,7 @@
 核心还声明：
 
 - `features`：固定能力列表：`chat_completions`、`responses`、`embeddings`、`stream_usage_injection`、`status_rewrite`。
-  第二期新增 `model_name_routing`、`upstream_model_policy`、`egress_proxy` 和 `protocol_conversion`；`http_compression`、生图 `images`、生图重试的 `image_attempt_budget`、会话亲和 `conversation_affinity` 与路由轨迹 `route_trace` 都是可选能力，未声明的旧核心继续以 identity + balanced 服务。未声明这些能力的核心不能接收依赖对应语义的配置。价格源、价格报价、价格修订和第三方代理凭据属于控制面。
+  第二期新增 `model_name_routing`、`upstream_model_policy`、`egress_proxy` 和 `protocol_conversion`；`http_compression`、生图 `images`、生图重试的 `image_attempt_budget`、会话亲和 `conversation_affinity`、路由轨迹 `route_trace` 与一个上游模型服务多个系统模型的 `upstream_multi_binding` 都是可选能力，未声明的旧核心继续以 identity + balanced 服务。未声明这些能力的核心不能接收依赖对应语义的配置。价格源、价格报价、价格修订和第三方代理凭据属于控制面。
   实时能力新增 `live_snapshot`；未声明的旧核心继续服务，但控制面不请求其活跃快照。
 - `build`：版本、commit、构建时间。
 - `config_schema_min` / `config_schema_max`：支持的配置 schema 范围。
@@ -110,7 +110,7 @@
   "protocol_version": 1,
   "config_schema_min": 2,
   "config_schema_max": 2,
-  "features": ["chat_completions", "responses", "embeddings", "stream_usage_injection", "status_rewrite", "http_compression", "egress_proxy", "live_snapshot", "images", "conversation_affinity", "route_trace"],
+  "features": ["chat_completions", "responses", "embeddings", "stream_usage_injection", "status_rewrite", "http_compression", "egress_proxy", "live_snapshot", "images", "conversation_affinity", "route_trace", "upstream_multi_binding"],
   "version": "0.2.0",
   "build": {
     "commit": "abc123",
@@ -314,7 +314,7 @@ Idempotency-Key: <batch_id>
     },
     "draining": false,
     "started_at": "2026-11-21T09:00:00Z",
-    "features": ["chat_completions", "responses", "embeddings", "stream_usage_injection", "status_rewrite", "http_compression", "egress_proxy", "live_snapshot", "images", "conversation_affinity", "route_trace"]
+    "features": ["chat_completions", "responses", "embeddings", "stream_usage_injection", "status_rewrite", "http_compression", "egress_proxy", "live_snapshot", "images", "conversation_affinity", "route_trace", "upstream_multi_binding"]
   }
 }
 ```
@@ -506,7 +506,7 @@ Idempotency-Key: <batch_id>
 - `revision` 必须大于已应用 revision；相同且请求体字节与已应用版本完全一致返回 `200`（幂等重放），相同但内容不同返回 `409 stale_revision`，更低返回 `409 stale_revision`。比较不依赖可选签名；核心保留已应用 revision 的原始字节或 SHA-256。
 - `config_schema_version` 必须在核心声明的范围内。
 - `features.status_rewrite` 必须与 `status_rewrite.enabled` 一致，冲突时返回 `422`。其余能力标记中只有 `model_name_routing`、`upstream_model_policy`、`egress_proxy`、`images`、`http_compression`、`image_attempt_budget`、`conversation_affinity` 和 `upstream_insecure_egress` 与配置字段或核心能力绑定对应关系，见下几条；`chat_completions`、`responses`、`embeddings`、`stream_usage_injection` 不与配置字段绑定对应关系。`http_compression` 为 false 时快照不得携带 `request_compression_level` 或任一 `upstreams[].request_compression_algorithm`。控制面不得向未声明能力的核心发送依赖该能力的配置。
-- 第二期配置用 `features.model_name_routing` 标记 `model_routes`，用 `features.upstream_model_policy` 标记 `upstream_policies`。对应数组非空时 feature 必须为 `true`；feature 缺失或为 `false` 时数组必须缺失或为空。标记和配置不符返回 `422`。JSON Schema 之后的语义校验还必须检查 policy 的 `upstream_id` 唯一性、全部引用存在性，以及路由 `glob` 模式和 policy 两个列表的受限 Glob 语法；Glob 仅允许 `*` 与 `?` 作为通配符，区分大小写，拒绝方括号、花括号、反斜线和控制字符。路由与策略对象拒绝未知字段。
+- 第二期配置用 `features.model_name_routing` 标记 `model_routes`，用 `features.upstream_model_policy` 标记 `upstream_policies`。`upstream_models[]` 出现重复 `(upstream_id, upstream_model_id)` 时，快照只能发布给在 `/meta` 声明 `upstream_multi_binding` 的核心；控制面在发布前拒绝未声明该能力的核心。对应数组非空时 feature 必须为 `true`；feature 缺失或为 `false` 时数组必须缺失或为空。标记和配置不符返回 `422`。JSON Schema 之后的语义校验还必须检查 policy 的 `upstream_id` 唯一性、全部引用存在性，以及路由 `glob` 模式和 policy 两个列表的受限 Glob 语法；Glob 仅允许 `*` 与 `?` 作为通配符，区分大小写，拒绝方括号、花括号、反斜线和控制字符。路由与策略对象拒绝未知字段。
 - 第二期配置用 `features.egress_proxy` 标记 `egress_proxies` 和 `upstreams[].egress_proxy_id`。`egress_proxies` 非空或任一上游绑定非空代理时 feature 必须为 `true`；feature 缺失或为 `false` 时数组必须为空且绑定必须缺失或为 `null`。快照内部 feature 与字段不一致由核心返回 `422 validation_failed`，路径指向 `egress_proxies` 或 `upstreams[<index>].egress_proxy_id`。
 - `upstream_egress` 是增量可选对象，只允许 `allow_insecure` 布尔值并拒绝未知字段；存在时 `features.upstream_insecure_egress` 必须为 `true`。缺失时 core 使用部署环境变量；控制面不得向未声明该能力的核心发布该字段。
 - 控制面不得向未在 `/meta` 声明 `egress_proxy` 的核心发送含代理绑定的快照：绑定代理的上游必须连同其 `upstream_models` 关系从该实例的快照中省略，不能把 `egress_proxy_id` 置空后保留该上游。只要部署中存在绑定代理的上游，该核心就不能获得正权重并记录原因。控制面在发布前断言未声明 `egress_proxy` 的实例快照中 `egress_proxies` 为空且所有 `upstreams[].egress_proxy_id` 为空，违反时以 `409 unsupported_feature` 拒绝发布；旧核心不认识该字段，不能依赖它自行拒绝或回退直连。
@@ -521,7 +521,7 @@ Idempotency-Key: <batch_id>
 - `upstreams[].base_url` 默认必须是 `https`，规范格式不含隐式版本段，不能包含用户名/密码、查询或片段；严格策略拒绝 loopback、link-local、私网、云元数据、CGNAT、unspecified、multicast 与广播地址。`upstream_egress.allow_insecure=true` 时允许 `http` 与 RFC1918、loopback、IPv6 ULA，仍拒绝 link-local、云元数据、CGNAT、unspecified、multicast 与广播地址。`config.schema.json` 只在显式 `allow_insecure=false` 时收紧 `https`；缺失字段的严格性由 core 按部署默认值校验。历史末尾 `/v1` 后缀由 core 兼容剥离。
 - `upstreams[].auth_style` 只允许 `bearer`、`api_key`；未知值拒绝。
 - `models[].model_id` 非空且全局唯一；不接受任何上游命名或映射字段；`kind` 可选，只允许 `chat` 或 `image`，缺省按 `chat` 处理，只用于端点适配、`/v1/models` 过滤与能力判断；计费字段为非负数或 `null`；`shutdown_date` 为 `date` 或 `null`；`created_at` 为 Unix 秒整数或 `null`，用于 `/v1/models` 的 `created`。
-- `upstream_models[]` 的 `(upstream_id, upstream_model_id)` 与 `(upstream_id, model_id)` 必须各自唯一；引用必须存在；`upstream_model_id` 非空且不超过 256 字符。
+- `upstream_models[]` 的 `(upstream_id, model_id)` 必须唯一，`(upstream_id, upstream_model_id)` 可被多条绑定复用；引用必须存在；`upstream_model_id` 非空且不超过 256 字符。
 - `model_routes[]` 的 `match_type` 为 `exact` 或 `glob`，目标和上游引用必须存在。`glob` 的 `pattern` 使用与承接策略相同的受限 Glob（`*`、`?` 通配，区分大小写，方括号、花括号、反斜线和控制字符拒绝）。每条规则带作用域与作用域内顺序 `position`：核先按 `upstream_id` 升序逐个尝试上游作用域（各自按 `position`，第一条命中即锁定该上游），全部未命中再按全局作用域顺序尝试，最后按系统模型 ID 兜底；第一条命中即生效。不设 `pattern` 唯一性或重叠约束，重复规则由顺序决定；`pattern` 等于系统模型 ID 也不算冲突。同一作用域内的 `position` 必须唯一。
 - `upstream_policies[]` 按 `upstream_id` 唯一，`default_action` 取 `allow` 或 `deny`。两个列表分别校验受限 Glob 语法及去重。发布方必须为每个存在策略行的上游导出一条策略；快照是控制面当前状态的完整函数，省略某个上游的策略表示该上游当前没有策略，核心不得沿用上一份快照中的策略，也不得继续沿用已清空的黑名单。没有策略行的上游等价于 `default_action=allow` 且两个列表为空。
 - 模型启用不代表有候选；候选只来自启用的 `upstream_models`。

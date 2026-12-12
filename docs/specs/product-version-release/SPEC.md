@@ -6,16 +6,20 @@
 
 - Context: token-ne 需要一个可审计、可恢复的产品版本发布能力，使 core、控制面 API 和内嵌 Web 使用同一个发布版本，同时保持核心控制协议版本独立。
 - In scope: release target 选择、canonical version 解析、tag/Release/镜像身份、构建注入、UI 版本展示、发布失败恢复、控制面按自身运行版本自动部署同版本 core。
-- Out of scope: PR label release、发布队列、SemVer 兼容性自动分类、数据库迁移版本管理、core 控制协议版本管理。
+- In scope: `main` 的 PR-only 质量门禁对齐、发布失败通知的 metadata-only sidecar 与 transport 选择记录。
+- In scope: `-rc.N` 预发布通道及其与 final baseline、`latest`、部署路径的隔离。
+- Out of scope: PR label release、发布队列、SemVer 兼容性自动分类（见 `docs/specs/version-compatibility/`，独立于发布）、数据库迁移版本管理、core 控制协议版本管理。
 
 ## Terms and Interfaces
 
-- `Release target`: owner 在手动发布入口提供的单一意图值，允许 `patch`、`minor`、`major` 或完整 `X.Y.Z`。
+- `Release target`: owner 在手动发布入口提供的单一意图值，允许 `patch`、`minor`、`major`、`rc`、完整 `X.Y.Z` 或完整 `X.Y.Z-rc.N`。
 - `Canonical version`: 执行端根据 release target 和 trusted final tag baseline 解析出的完整产品版本。
 - `Effective version`: 某个构建产物实际携带并对外报告的版本；发布构建等于 canonical version。
 - `Release identity`: `source SHA + canonical version + tag + image digest + GitHub Release` 的组合。
 - `Mutable deployment channel`: 指向某个 release identity 的可移动标签，用于部署系统发现更新；不参与 release identity 和审计。
-- `Trusted final baseline`: 当前 `main` 可达的最高 final `vX.Y.Z` tag；没有时使用虚拟 baseline `0.0.0`。
+- `Trusted final baseline`: 当前 `main` 可达的最高 final `vX.Y.Z` tag；没有时使用虚拟 baseline `0.0.0`。预发布 tag 不参与该 baseline。
+- `Pre-release`: `X.Y.Z-rc.N` 形式的候选版本；不推进 trusted final baseline、不推进 `latest`、不进入生产部署。
+- `Pre-release base`: 预发布训练的 final 版本；符号 `rc` 取 baseline 的下一个 patch，显式形式取自身前三段。
 - Interface: `.github/workflows/release.yml` 的 `workflow_dispatch.target`、`vX.Y.Z` tag、GHCR 精确镜像标签和 `latest` 通道、`GET /api/version`。
 
 ## Requirements
@@ -92,6 +96,44 @@
 - Inputs: 控制面构建版本与 commit、核心镜像仓库、已登记版本/实例/部署状态。
 - Outputs: 通过兼容检查的同版本精确镜像动态 core 部署；控制面启动或更新失败时 Caddy 的空核心池保持 503。
 
+### REQ-PVR-012
+
+- `main` MUST 是 PR-only 分支：直接 push MUST 被拒绝，required checks MUST 覆盖 `.github/quality-gates.json` 声明的全部 required checks。
+- 发布 MUST 校验同一 SHA 的**全部** required checks，MUST NOT 只校验其中一个子集。
+- `main` MUST 要求签名提交；受保护分支、required checks 与 GitHub 规则集 MUST 与仓内声明保持一致。
+- Inputs: `.github/quality-gates.json`、`.github/workflows/ci.yml` 的 job 集合、GitHub ruleset。
+- Outputs: PR-only 的 `main`、required checks 与声明一致的 GitHub 状态。
+
+### REQ-PVR-013
+
+- 预期成功的 workflow MUST 在失败时产生 metadata-only 的失败上下文，MUST NOT 依赖人工轮询 Actions。
+- 通知 MUST 是可核验的 sidecar：MUST NOT 在 notifier job 中 checkout 或执行调用方代码，MUST NOT 读取 secret（除非项目已选定带 secret 的 transport）。
+- transport MUST 通过已检入的选择记录声明；未选定或配置缺失时 MUST 显式暴露，MUST NOT 静默跳过。
+- Inputs: `.github/release-failure-notification.json`、release identity snapshot、失败的 `workflow_run`。
+- Outputs: 带 repository、workflow、run URL、head SHA、run attempt、actor 与已解析 release identity 的失败记录。
+
+### REQ-PVR-014
+
+- 发布入口 MUST 接受 `rc` 与显式 `X.Y.Z-rc.N` 作为 target，并与 final target 共用同一字段。
+- 符号 `rc` MUST 从 baseline 的下一个 final 版本切出，序号 MUST 从当前 base 下可达的 `-rc.N` 递增；`rc.0` MUST 被拒绝。
+- 预发布 tag MUST NOT 推进 trusted final baseline。
+- Inputs: release target、当前 `main` 可达的 final 与预发布 tags。
+- Outputs: 唯一 canonical 预发布版本，且 `prerelease` 标记为 `true`。
+
+### REQ-PVR-015
+
+- 预发布 MUST NOT 推进 `latest`，MUST NOT 触发 demo 站点部署，MUST NOT 进入生产部署路径。
+- 预发布 MUST 创建带 `--prerelease` 的 GitHub Release，并在 notes 中记录 base baseline 与 `latest` 未移动。
+- Inputs: `prerelease` 标记、canonical version、baseline。
+- Outputs: 与 `latest` 和部署系统解耦的预发布产物。
+
+### REQ-PVR-016
+
+- 同一个 source MUST NOT 同时承载 final 与预发布 tag；被 dispatch 的 source 若已有 final tag 则 MUST NOT 发预发布，若已有预发布 tag 则 MUST NOT 发 final。历史中其他 source 上的预发布 tag MUST NOT 阻塞新的 final 发布。
+- 预发布恢复 MUST 复用同一 identity：只有在 `run_attempt > 1` 且 tag 指向同一 source 时才允许；MUST NOT 重算序号或移动 tag。
+- Inputs: source tags、`run_attempt`、baseline。
+- Outputs: 互斥判定结果或同一 identity 的恢复结果。
+
 ## Verification
 
 ### VER-PVR-001
@@ -160,11 +202,43 @@
 - covers: `REQ-PVR-011`
 - Pass condition: 启动引导创建的 core 产品版本与 API 运行时版本完全相同；新 core 未完成配置确认前不能进入 Caddy；同版本重复 reconcile 不创建第二个 deployment。
 
+### VER-PVR-012
+
+- Method: `quality-gates` checker 对仓内声明、workflow inventory 与 GitHub 快照三方对比。
+- covers: `REQ-PVR-012`
+- Pass condition: checker 报告 `status: ok`，且 `github_alignment` 与 `branch_protection_alignment` 无 drift。
+
+### VER-PVR-013
+
+- Method: `ops/release/test_release_failure_notification_contract.py` 校验 workflow 分类完整性、notifier 无 secret 且不 checkout 调用方代码。
+- covers: `REQ-PVR-013`
+- Pass condition: 每个 workflow 只被分类一次；被排除的 workflow 不在通知集合中；notifier job 不含 `secrets.` 与 `actions/checkout@`。
+
+### VER-PVR-014
+
+- Method: `ops/release/test_version_policy.py` 的 `PrereleasePolicyTest` 覆盖 base 计算、序号递增、`rc.0` 拒绝与 baseline 隔离。
+- covers: `REQ-PVR-014`
+- Pass condition: 符号 `rc` 解析为下一 final 的 `-rc.1`；序号按 base 递增且忽略其他 base；`v1.4.1-rc.3` 存在时 final `patch` 仍为 `1.4.1`。
+
+### VER-PVR-015
+
+- Method: `release.yml` 的 `Publish latest deployment aliases` 与 `deploy-demo.yml` 的预发布守卫，配合 Release notes 断言。
+- covers: `REQ-PVR-015`
+- Pass condition: 预发布运行时 `latest` 保持不动、demo 站点不部署、Release 带 `--prerelease`。
+
+### VER-PVR-016
+
+- Method: `PrereleasePolicyTest` 的互斥与恢复用例。
+- covers: `REQ-PVR-016`
+- Pass condition: 带 final tag 的 source 发预发布失败；带预发布 tag 的 source 发 final 失败；`run_attempt=1` 的复用失败；低于 baseline 的预发布恢复失败。
+
 ## Related ADRs
 
 - [ADR 0010: 产品版本采用 target-only 手动发布并统一 core、API、Web](../../adr/0010-product-version-release.md)
 - [ADR 0011: 发布同时提供不可变版本和可变部署通道](../../adr/0011-mutable-deployment-channel.md)
 - [ADR 0013: 运行时管理全部核心实例](../../adr/0013-runtime-managed-core-lifecycle.md)
+- [ADR 0051: 预发布通道与独立的兼容性治理](../../adr/0051-prerelease-channel.md)
+- [版本兼容性治理](../version-compatibility/SPEC.md)
 
 ## Visual Evidence
 

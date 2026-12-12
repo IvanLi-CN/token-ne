@@ -3,7 +3,6 @@ package store
 import (
 	"context"
 	"errors"
-	"strings"
 	"testing"
 	"time"
 
@@ -152,7 +151,7 @@ func TestUpstreamBindingTombstoneAndReviveIntegration(t *testing.T) {
 		t.Fatalf("live bindings = %d, want 2", live)
 	}
 
-	// A tombstone holding an incoming name for another model releases it.
+	// A tombstone keeps its name while another model takes the same name live.
 	if _, err := save([]Capability{{UpstreamModelID: "a-name", ModelID: modelA, Enabled: true}}); err != nil {
 		t.Fatal(err)
 	}
@@ -163,25 +162,26 @@ func TestUpstreamBindingTombstoneAndReviveIntegration(t *testing.T) {
 		t.Fatal(err)
 	}
 	name, _, archived, _, _, _ = bindingRow(t, ctx, s, upstreamID, modelB)
-	if archived == nil || !strings.HasPrefix(name, "archived:") {
-		t.Fatalf("tombstone name was not released: %q archived=%v", name, archived)
+	if archived == nil || name != "b-new" {
+		t.Fatalf("tombstone name changed: %q archived=%v", name, archived)
 	}
 	name, enabled, archived, _, _, _ = bindingRow(t, ctx, s, upstreamID, modelC)
 	if archived != nil || name != "b-new" || !enabled {
 		t.Fatalf("new live binding = %q enabled=%v archived=%v", name, enabled, archived)
 	}
 
-	// Two incoming rows claiming one upstream name is still a live conflict.
+	// Two live rows may share one upstream model name.
 	if _, err := save([]Capability{
 		{UpstreamModelID: "dup", ModelID: modelA, Enabled: true},
 		{UpstreamModelID: "dup", ModelID: modelC, Enabled: true},
-	}); !errors.Is(err, ErrConflict) {
-		t.Fatalf("duplicate live name error = %v, want ErrConflict", err)
+	}); err != nil {
+		t.Fatal(err)
 	}
-	// The failed transaction kept the previous state.
-	name, _, _, _, _, _ = bindingRow(t, ctx, s, upstreamID, modelA)
-	if name != "a-name" {
-		t.Fatalf("failed save changed the binding: %q", name)
+	for _, id := range []string{modelA, modelC} {
+		name, enabled, archived, _, _, _ = bindingRow(t, ctx, s, upstreamID, id)
+		if archived != nil || name != "dup" || !enabled {
+			t.Fatalf("shared binding %s = %q enabled=%v archived=%v", id, name, enabled, archived)
+		}
 	}
 }
 
@@ -226,14 +226,21 @@ update upstream_models set upstream_model_id='a-renamed',enabled=true,updated_at
 where upstream_id=$1 and model_id=$2`, upstreamID, modelA); err != nil {
 		t.Fatal(err)
 	}
-	// A live binding still blocks the same catalog item for another model.
+	// A live binding no longer blocks the same catalog item for another model.
 	if _, err := s.ImportCatalogModel(ctx, upstreamID, CatalogImport{
 		UpstreamModelID: "item-a", Mode: CatalogImportBindExisting, ModelID: modelB,
-	}, audit); !errors.Is(err, ErrCatalogBindingConflict) {
-		t.Fatalf("live catalog conflict = %v, want ErrCatalogBindingConflict", err)
+	}, audit); err != nil {
+		t.Fatal(err)
+	}
+	shared, err := s.UpstreamCatalog(ctx, upstreamID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if item := catalogItemByID(t, shared, "item-a"); len(item.BoundModelIDs) != 2 {
+		t.Fatalf("catalog item bound to %v, want A and B", item.BoundModelIDs)
 	}
 
-	// Removing A tombstones the binding and hides its catalog binding.
+	// Removing every binding hides the catalog binding.
 	if err := save(nil); err != nil {
 		t.Fatal(err)
 	}
@@ -241,8 +248,8 @@ where upstream_id=$1 and model_id=$2`, upstreamID, modelA); err != nil {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if item := catalogItemByID(t, snapshot, "item-a"); item.BoundModelID != nil {
-		t.Fatalf("archived binding still owns the catalog item: %v", *item.BoundModelID)
+	if item := catalogItemByID(t, snapshot, "item-a"); len(item.BoundModelIDs) != 0 {
+		t.Fatalf("archived bindings still own the catalog item: %v", item.BoundModelIDs)
 	}
 
 	// Re-binding item-a to A revives the row and keeps its renamed upstream name.
@@ -263,12 +270,11 @@ where upstream_id=$1 and model_id=$2`, upstreamID, modelA); err != nil {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if item := catalogItemByID(t, snapshot, "item-a"); item.BoundModelID == nil || *item.BoundModelID != modelA {
-		t.Fatalf("revived binding is not in the catalog view: %v", item.BoundModelID)
+	if item := catalogItemByID(t, snapshot, "item-a"); len(item.BoundModelIDs) != 1 || item.BoundModelIDs[0] != modelA {
+		t.Fatalf("revived binding is not in the catalog view: %v", item.BoundModelIDs)
 	}
 
-	// A tombstone does not block a different model from taking the item; its
-	// stale catalog claim is released.
+	// A tombstone keeps its catalog claim while another model takes the item.
 	if err := save(nil); err != nil {
 		t.Fatal(err)
 	}
@@ -278,21 +284,29 @@ where upstream_id=$1 and model_id=$2`, upstreamID, modelA); err != nil {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !created.CapabilityCreated {
-		t.Fatal("a new binding must report a created capability")
+	if created.CapabilityCreated {
+		t.Fatal("reviving a tombstone must not report a new capability")
 	}
 	_, _, _, _, _, catalog = bindingRow(t, ctx, s, upstreamID, modelA)
-	if catalog != nil {
-		t.Fatalf("tombstone kept the catalog claim: %v", *catalog)
+	if catalog == nil || *catalog != "item-a" {
+		t.Fatalf("tombstone lost the catalog claim: %v", catalog)
 	}
 	name, enabled, archived, _, _, catalog = bindingRow(t, ctx, s, upstreamID, modelB)
 	if archived != nil || name != "item-a" || enabled || catalog == nil || *catalog != "item-a" {
 		t.Fatalf("new catalog binding = %q enabled=%v archived=%v catalog=%v", name, enabled, archived, catalog)
 	}
+	// Reviving A while B is live is valid: one catalog item serves both.
 	if _, err := s.ImportCatalogModel(ctx, upstreamID, CatalogImport{
 		UpstreamModelID: "item-a", Mode: CatalogImportBindExisting, ModelID: modelA,
-	}, audit); !errors.Is(err, ErrCatalogBindingConflict) {
-		t.Fatalf("live holder conflict = %v, want ErrCatalogBindingConflict", err)
+	}, audit); err != nil {
+		t.Fatalf("revive while another model shares the item: %v", err)
+	}
+	snapshot, err = s.UpstreamCatalog(ctx, upstreamID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if item := catalogItemByID(t, snapshot, "item-a"); len(item.BoundModelIDs) != 2 {
+		t.Fatalf("shared catalog item bound to %v, want A and B", item.BoundModelIDs)
 	}
 
 	// create_model revives a tombstoned binding after its model was archived.
@@ -437,10 +451,10 @@ select count(*) from upstream_models where upstream_id=$1 and model_id=$2 and ar
 	}
 }
 
-// TestCatalogImportRepairsReleasedBindingNameIntegration proves catalog revive
-// replaces a synthetic archived: name with the catalog ID and keeps a live
-// collision a 409 instead of leaving a bad provider-facing name.
-func TestCatalogImportRepairsReleasedBindingNameIntegration(t *testing.T) {
+// TestCatalogImportPreservesArchivedBindingNameIntegration proves catalog revive
+// keeps a preserved tombstone name and accepts a live name collision instead of
+// treating repeated upstream models as a uniqueness conflict.
+func TestCatalogImportPreservesArchivedBindingNameIntegration(t *testing.T) {
 	ctx, s := priceTestStore(t)
 	suffix := uuid.NewString()[:8]
 	upstreamID := addUpstream(t, ctx, s, "cat-released-up-"+suffix)
@@ -469,13 +483,13 @@ func TestCatalogImportRepairsReleasedBindingNameIntegration(t *testing.T) {
 	if err := save([]Capability{{UpstreamModelID: "a-name", ModelID: modelA, Enabled: true}}); err != nil {
 		t.Fatal(err)
 	}
-	// B takes A's name while A is removed, so A's tombstone is released.
+	// B takes A's name while A is removed; the tombstone keeps its name.
 	if err := save([]Capability{{UpstreamModelID: "a-name", ModelID: modelB, Enabled: true}}); err != nil {
 		t.Fatal(err)
 	}
 	name, _, archived, _, _, _ := bindingRow(t, ctx, s, upstreamID, modelA)
-	if archived == nil || !strings.HasPrefix(name, "archived:") {
-		t.Fatalf("tombstone was not released: %q archived=%v", name, archived)
+	if archived == nil || name != "a-name" {
+		t.Fatalf("tombstone name changed: %q archived=%v", name, archived)
 	}
 	revived, err := s.ImportCatalogModel(ctx, upstreamID, CatalogImport{
 		UpstreamModelID: "item-a", Mode: CatalogImportBindExisting, ModelID: modelA,
@@ -487,28 +501,28 @@ func TestCatalogImportRepairsReleasedBindingNameIntegration(t *testing.T) {
 		t.Fatal("revive must not report a new capability")
 	}
 	name, enabled, archived, _, _, catalog := bindingRow(t, ctx, s, upstreamID, modelA)
-	if archived != nil || name != "item-a" || enabled || catalog == nil || *catalog != "item-a" {
+	if archived != nil || name != "a-name" || enabled || catalog == nil || *catalog != "item-a" {
 		t.Fatalf("revived binding = %q enabled=%v archived=%v catalog=%v", name, enabled, archived, catalog)
 	}
 
-	// Release A again, then let B hold the incoming catalog name. Reviving A
-	// must fail with the existing conflict behavior, not create a bad live name.
+	// Archive A again while B keeps the same preserved name. Reviving A must
+	// accept the genuinely repeated live name instead of reporting a conflict.
 	if err := save([]Capability{{UpstreamModelID: "a-name", ModelID: modelB, Enabled: true}}); err != nil {
 		t.Fatal(err)
 	}
-	if err := save([]Capability{{UpstreamModelID: "item-a", ModelID: modelB, Enabled: true}}); err != nil {
-		t.Fatal(err)
-	}
-	if name, _, archived, _, _, _ = bindingRow(t, ctx, s, upstreamID, modelA); archived == nil || !strings.HasPrefix(name, "archived:") {
-		t.Fatalf("tombstone was not released for the collision case: %q archived=%v", name, archived)
+	if name, _, archived, _, _, _ = bindingRow(t, ctx, s, upstreamID, modelA); archived == nil || name != "a-name" {
+		t.Fatalf("tombstone name changed for the collision case: %q archived=%v", name, archived)
 	}
 	if _, err := s.ImportCatalogModel(ctx, upstreamID, CatalogImport{
 		UpstreamModelID: "item-a", Mode: CatalogImportBindExisting, ModelID: modelA,
-	}, Audit{Actor: "tester", Action: "catalog.import", TargetID: &upstreamID, Payload: []byte(`{}`)}); !errors.Is(err, ErrConflict) {
-		t.Fatalf("live name collision = %v, want ErrConflict", err)
+	}, Audit{Actor: "tester", Action: "catalog.import", TargetID: &upstreamID, Payload: []byte(`{}`)}); err != nil {
+		t.Fatalf("repeated live name = %v, want success", err)
 	}
 	name, _, archived, _, _, _ = bindingRow(t, ctx, s, upstreamID, modelA)
-	if archived == nil || !strings.HasPrefix(name, "archived:") {
-		t.Fatalf("failed revive changed the tombstone: %q archived=%v", name, archived)
+	if archived != nil || name != "a-name" {
+		t.Fatalf("revived binding changed its name: %q archived=%v", name, archived)
+	}
+	if name, _, archived, _, _, _ = bindingRow(t, ctx, s, upstreamID, modelB); archived != nil || name != "a-name" {
+		t.Fatalf("live holder changed: %q archived=%v", name, archived)
 	}
 }

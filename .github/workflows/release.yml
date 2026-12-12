@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       target:
-        description: "Release target: patch, minor, major, or X.Y.Z"
+        description: "Release target: patch, minor, major, X.Y.Z, rc, or X.Y.Z-rc.N"
         required: true
         type: string
 
@@ -26,6 +26,8 @@ jobs:
       tag: ${{ steps.version.outputs.tag }}
       source: ${{ steps.version.outputs.source }}
       recovery: ${{ steps.version.outputs.recovery }}
+      prerelease: ${{ steps.version.outputs.prerelease }}
+      baseline: ${{ steps.version.outputs.baseline }}
       built_at: ${{ steps.version.outputs.built_at }}
     steps:
       - uses: actions/checkout@v4
@@ -45,6 +47,8 @@ jobs:
             echo "tag=$(jq -r .tag <<<"$result")"
             echo "source=$(jq -r .source <<<"$result")"
             echo "recovery=$(jq -r .recovery <<<"$result")"
+            echo "prerelease=$(jq -r .prerelease <<<"$result")"
+            echo "baseline=$(jq -r .baseline <<<"$result")"
             echo "built_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
           } >> "$GITHUB_OUTPUT"
       - name: Verify source and CI
@@ -63,10 +67,42 @@ jobs:
             test "$(git rev-parse origin/main)" = "${SOURCE}"
           fi
           runs=$(gh api --paginate --slurp "repos/${GITHUB_REPOSITORY}/commits/${GITHUB_SHA}/check-runs?per_page=100")
-          for name in core core-smoke server e2e-tools web contracts release-policy; do
+          for name in core core-smoke server e2e-tools closure web userscript contracts release-policy; do
             state=$(jq -r --arg name "$name" '[.[].check_runs[] | select(.name == $name)] | sort_by(.started_at) | last | if . == null then "missing" else "\(.status):\(.conclusion // "")" end' <<<"$runs")
             test "$state" = "completed:success" || { echo "CI check ${name}: ${state}" >&2; exit 1; }
           done
+      - name: Write release identity snapshot
+        if: always()
+        run: |
+          set -euo pipefail
+          mkdir -p release-context
+          {
+            echo "repository=${GITHUB_REPOSITORY}"
+            echo "workflow=release"
+            echo "run_id=${GITHUB_RUN_ID}"
+            echo "run_attempt=${GITHUB_RUN_ATTEMPT}"
+            echo "run_url=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+            echo "actor=${GITHUB_ACTOR}"
+            echo "event=${GITHUB_EVENT_NAME}"
+            echo "target=${TARGET:-unknown}"
+            echo "source_sha=${GITHUB_SHA}"
+            echo "version=${RESOLVED_VERSION:-unresolved}"
+            echo "tag=${RESOLVED_TAG:-unresolved}"
+            echo "recovery=${RESOLVED_RECOVERY:-unknown}"
+            echo "prerelease=${RESOLVED_PRERELEASE:-unknown}"
+          } > release-context/context.env
+        env:
+          TARGET: ${{ inputs.target }}
+          RESOLVED_VERSION: ${{ steps.version.outputs.version }}
+          RESOLVED_TAG: ${{ steps.version.outputs.tag }}
+          RESOLVED_RECOVERY: ${{ steps.version.outputs.recovery }}
+          RESOLVED_PRERELEASE: ${{ steps.version.outputs.prerelease }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: release-context
+          path: release-context
+          retention-days: 1
 
   tag:
     needs: resolve
@@ -377,8 +413,16 @@ jobs:
         id: aliases
         env:
           VERSION: ${{ needs.resolve.outputs.version }}
+          PRERELEASE: ${{ needs.resolve.outputs.prerelease }}
         run: |
           set -euo pipefail
+          # A pre-release never moves the deployment channel: `latest` is bound
+          # to final releases only (ADR 0011, ADR 0051).
+          if [ "${PRERELEASE}" = "true" ]; then
+            echo "pre-release ${VERSION}: latest stays on the current final release"
+            echo "updated=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           core_image=$(echo "ghcr.io/${GITHUB_REPOSITORY}-core" | tr '[:upper:]' '[:lower:]')
           api_image=$(echo "ghcr.io/${GITHUB_REPOSITORY}-api" | tr '[:upper:]' '[:lower:]')
           latest_version=""
@@ -415,6 +459,8 @@ jobs:
           VERSION: ${{ needs.resolve.outputs.version }}
           TAG: ${{ needs.resolve.outputs.tag }}
           SOURCE: ${{ needs.resolve.outputs.source }}
+          PRERELEASE: ${{ needs.resolve.outputs.prerelease }}
+          BASELINE_VERSION: ${{ needs.resolve.outputs.baseline }}
         run: |
           set -euo pipefail
           core_digest=$(cat digests/core/core-digest.txt)
@@ -425,13 +471,69 @@ jobs:
             echo "release ${TAG} already exists"
             exit 0
           fi
+          if [ "${PRERELEASE}" = "true" ]; then
+            channel="- channel: pre-release from final baseline ${BASELINE_VERSION}; not deployed, \`latest\` unchanged"
+            latest_line="- latest: not moved (pre-release)"
+          else
+            channel="- channel: final"
+            latest_line="- latest: ${core_image}:latest, ${api_image}:latest"
+          fi
           notes=$(cat <<EOF
           token-ne ${VERSION}
 
           - source: ${SOURCE}
+          ${channel}
           - core: ${core_image}:${VERSION}@${core_digest}
           - api: ${api_image}:${VERSION}@${api_digest}
-          - latest: ${core_image}:latest, ${api_image}:latest
+          ${latest_line}
           EOF
           )
-          gh release create "$TAG" -R "$GITHUB_REPOSITORY" --verify-tag --title "token-ne ${VERSION}" --notes "$notes"
+          if [ "${PRERELEASE}" = "true" ]; then
+            gh release create "$TAG" -R "$GITHUB_REPOSITORY" --verify-tag --prerelease \
+              --title "token-ne ${VERSION} (pre-release)" --notes "$notes"
+          else
+            gh release create "$TAG" -R "$GITHUB_REPOSITORY" --verify-tag \
+              --title "token-ne ${VERSION}" --notes "$notes"
+          fi
+
+  failure-context:
+    # Runs when any stage of the release fails. It only records verified context
+    # for the notifier; it never retries, publishes, or changes the identity.
+    needs: [resolve, tag, web, userscript, core-image, api-image, publish]
+    if: always() && contains(needs.*.result, 'failure')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: release-context
+          path: release-context
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-failure
+          path: release-context
+          retention-days: 7
+
+  notify-failure:
+    needs: [failure-context]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-failure
+          path: release-failure
+      - name: Emit metadata-only failure notice
+        run: |
+          set -euo pipefail
+          context=release-failure/context.env
+          test -f "$context"
+          # Notification transport is not selected yet; see
+          # docs/specs/product-version-release/IMPLEMENTATION.md.
+          {
+            echo '### Release failed'
+            echo
+            echo '```'
+            sort "$context"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          cat "$context"

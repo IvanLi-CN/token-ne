@@ -178,6 +178,25 @@ func (a *API) requireUpstreamCapabilities(w http.ResponseWriter, r *http.Request
 	return true
 }
 
+// applyMultiBindingPolicy tells the store whether the serving fleet can consume
+// repeated upstream models. The store re-checks the final shape under its lock.
+func (a *API) applyMultiBindingPolicy(w http.ResponseWriter, r *http.Request, u *store.Upstream) bool {
+	if !store.HasRepeatedUpstreamModel(u.Models) {
+		return true
+	}
+	available, e := a.coreFeatureAvailable(r.Context(), store.FeatureUpstreamMultiBinding)
+	if errors.Is(e, errCoreFeatureRepository) {
+		fail(w, r, 500, "storage_unavailable", "storage operation unavailable", nil)
+		return false
+	}
+	if e != nil {
+		storageError(w, r, e, "")
+		return false
+	}
+	u.RejectRepeatedUpstreamModel = !available
+	return true
+}
+
 func (a *API) validateUpstreamBaseURL(w http.ResponseWriter, r *http.Request, u *store.Upstream, allowInsecure bool) bool {
 	u.BaseURL = normalizeUpstreamBaseURL(u.BaseURL)
 	if allowInsecure {
@@ -320,6 +339,9 @@ func (a *API) saveUpstream(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, 422, "validation_failed", "invalid upstream", d)
 		return
 	}
+	if !a.applyMultiBindingPolicy(w, r, &u) {
+		return
+	}
 	if !a.requireUpstreamCapabilities(w, r, u) {
 		return
 	}
@@ -388,6 +410,10 @@ func (a *API) saveUpstream(w http.ResponseWriter, r *http.Request) {
 			v, revision, e = saver.SaveUpstreamPhaseTwo(r.Context(), u, *body.CapabilitiesRevision, audi, a.cfg.AllowPrivateUpstreams)
 		}
 		if e != nil {
+			if errors.Is(e, store.ErrUpstreamMultiBindingUnavailable) {
+				failMultiBinding(w, r, "models")
+				return
+			}
 			if a.writePortAllocationError(w, r, e, "egress_proxy_id") {
 				return
 			}
@@ -424,6 +450,10 @@ func (a *API) saveUpstream(w http.ResponseWriter, r *http.Request) {
 		v, e = a.repo.SaveUpstream(r.Context(), u, create, audi, a.cfg.AllowPrivateUpstreams)
 	}
 	if e != nil {
+		if errors.Is(e, store.ErrUpstreamMultiBindingUnavailable) {
+			failMultiBinding(w, r, "models")
+			return
+		}
 		if a.writePortAllocationError(w, r, e, "egress_proxy_id") {
 			return
 		}

@@ -1642,6 +1642,147 @@ async fn automatic_429_cooldown_skips_the_cooling_candidate() {
 }
 
 #[tokio::test]
+async fn cooldown_is_shared_by_system_models_that_use_one_upstream_model() {
+    let (first, first_count) = retrying_target(
+        vec![StatusCode::TOO_MANY_REQUESTS],
+        Some("5"),
+        r#"{"error":{"message":"slow down","type":"rate_limit_error","code":"rate_limit_exceeded"}}"#,
+        "application/json",
+    )
+    .await;
+    let (second, second_count) = retrying_target(
+        vec![],
+        None,
+        r#"{"id":"ok","usage":{"total_tokens":1}}"#,
+        "application/json",
+    )
+    .await;
+    let router = core_router(ServerState::new(
+        configured_with(first.clone(), |config| {
+            config["upstreams"][0]["base_url"] = first.as_str().into();
+            config["upstreams"][1]["base_url"] = second.as_str().into();
+            config["upstreams"].as_array_mut().unwrap().truncate(2);
+            config["upstream_models"]
+                .as_array_mut()
+                .unwrap()
+                .truncate(3);
+            let mut tier_model = config["models"][0].clone();
+            tier_model["model_id"] = "gpt-5-tier".into();
+            config["models"].as_array_mut().unwrap().push(tier_model);
+            let mut tier = config["upstream_models"][0].clone();
+            tier["model_id"] = "gpt-5-tier".into();
+            config["upstream_models"].as_array_mut().unwrap().push(tier);
+            let mut tier_second = config["upstream_models"][2].clone();
+            tier_second["model_id"] = "gpt-5-tier".into();
+            config["upstream_models"]
+                .as_array_mut()
+                .unwrap()
+                .push(tier_second);
+            config["retry"]["respect_retry_after"] = false.into();
+        }),
+        "control".into(),
+    ));
+    let first_response = router
+        .clone()
+        .oneshot(downstream(json!({"model":"gpt-5"})))
+        .await
+        .unwrap();
+    assert_eq!(first_response.status(), StatusCode::OK);
+    assert_eq!(first_count.load(Ordering::SeqCst), 1);
+    assert_eq!(second_count.load(Ordering::SeqCst), 1);
+    let second_response = router
+        .oneshot(downstream(json!({"model":"gpt-5-tier"})))
+        .await
+        .unwrap();
+    assert_eq!(second_response.status(), StatusCode::OK);
+    assert_eq!(
+        first_count.load(Ordering::SeqCst),
+        1,
+        "the shared upstream model must stay cooling"
+    );
+    assert_eq!(second_count.load(Ordering::SeqCst), 2);
+}
+
+#[tokio::test]
+async fn success_clears_a_cooldown_shared_by_system_models() {
+    use tokio::sync::Notify;
+
+    let count = Arc::new(AtomicUsize::new(0));
+    let entered = Arc::new(Notify::new());
+    let release = Arc::new(Notify::new());
+    let target = {
+        let count = count.clone();
+        let entered = entered.clone();
+        let release = release.clone();
+        upstream(Router::new().route(
+            "/v1/chat/completions",
+            post(move || {
+                let count = count.clone();
+                let entered = entered.clone();
+                let release = release.clone();
+                async move {
+                    if count.fetch_add(1, Ordering::SeqCst) == 0 {
+                        entered.notify_one();
+                        release.notified().await;
+                    }
+                    (
+                        StatusCode::OK,
+                        [(axum::http::header::CONTENT_TYPE, "application/json")],
+                        r#"{"id":"ok","usage":{"total_tokens":1}}"#,
+                    )
+                        .into_response()
+                }
+            }),
+        ))
+        .await
+    };
+    let state = configured_with(target, |config| {
+        config["upstreams"].as_array_mut().unwrap().truncate(1);
+        config["upstream_models"]
+            .as_array_mut()
+            .unwrap()
+            .truncate(1);
+        let mut tier = config["upstream_models"][0].clone();
+        tier["model_id"] = "gpt-5-tier".into();
+        config["upstream_models"].as_array_mut().unwrap().push(tier);
+        let mut tier_model = config["models"][0].clone();
+        tier_model["model_id"] = "gpt-5-tier".into();
+        config["models"].as_array_mut().unwrap().push(tier_model);
+    });
+    let router = core_router(ServerState::new(state.clone(), "control".into()));
+    let entered_wait = entered.notified();
+    let first_router = router.clone();
+    let first = tokio::spawn(async move {
+        first_router
+            .oneshot(downstream(json!({"model": "gpt-5-tier"})))
+            .await
+    });
+    tokio::time::timeout(std::time::Duration::from_secs(2), entered_wait)
+        .await
+        .expect("the first attempt must reach the upstream");
+    let upstream_id = "0193f0c2-7b1a-7c3e-9f00-000000000004";
+    state.ratelimit.mark_429(
+        upstream_id,
+        "gpt-5",
+        Some(std::time::Duration::from_secs(10)),
+    );
+    assert!(state.ratelimit.cooling(upstream_id, "gpt-5"));
+    release.notify_one();
+    let first_response = first.await.unwrap().unwrap();
+    assert_eq!(first_response.status(), StatusCode::OK);
+    assert!(
+        !state.ratelimit.cooling(upstream_id, "gpt-5"),
+        "a success through the sibling system model must clear the shared key"
+    );
+    let second_response = router
+        .oneshot(downstream(json!({"model": "gpt-5"})))
+        .await
+        .unwrap();
+    assert_eq!(second_response.status(), StatusCode::OK);
+    assert_eq!(count.load(Ordering::SeqCst), 2);
+}
+
+#[tokio::test]
 async fn all_cooling_candidates_return_429_with_retry_after() {
     let (first, first_count) = retrying_target(
         vec![StatusCode::TOO_MANY_REQUESTS; 2],
@@ -1692,7 +1833,7 @@ async fn all_cooling_candidates_return_429_with_retry_after() {
     assert!(
         state
             .ratelimit
-            .cooling("0193f0c2-7b1a-7c3e-9f00-000000000005", "gpt-5"),
+            .cooling("0193f0c2-7b1a-7c3e-9f00-000000000005", "gpt-5-2026-xx"),
         "the second upstream should be cooling"
     );
     let second_response = router
@@ -1708,6 +1849,104 @@ async fn all_cooling_candidates_return_429_with_retry_after() {
     );
     assert_eq!(first_count.load(Ordering::SeqCst), 1);
     assert_eq!(second_count.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn manual_affinity_reports_its_own_cooldown() {
+    let (first, first_count) =
+        retrying_target(vec![], None, r#"{"id":"ok"}"#, "application/json").await;
+    let (second, second_count) =
+        retrying_target(vec![], None, r#"{"id":"ok"}"#, "application/json").await;
+    let control = upstream(
+        Router::new()
+            .route(
+                "/internal/v1/affinity/resolve",
+                post(|| async {
+                    axum::Json(json!({
+                        "epoch": 1,
+                        "fallback": null,
+                        "exact": {
+                            "upstream_id": "0193f0c2-7b1a-7c3e-9f00-000000000004",
+                            "generation": 1,
+                            "source": "manual_seed",
+                            "last_input_tokens": 100_001
+                        },
+                        "recent_upstreams": []
+                    }))
+                }),
+            )
+            .route(
+                "/internal/v1/affinity/observe",
+                post(|| async {
+                    axum::Json(json!({
+                        "applied": false,
+                        "reason": "not_complete_success",
+                        "epoch": 1,
+                        "fallback": null,
+                        "exact": null,
+                        "recent_upstreams": []
+                    }))
+                }),
+            ),
+    )
+    .await;
+    let runtime = Arc::new(AffinityRuntime::new(
+        ControlPlane::new(&control, "token".into()).unwrap(),
+        INSTANCE.into(),
+    ));
+    runtime.start();
+    let state = configured_with(first.clone(), |config| {
+        config["upstreams"][0]["base_url"] = first.as_str().into();
+        config["upstreams"][1]["base_url"] = second.as_str().into();
+        config["upstreams"].as_array_mut().unwrap().truncate(2);
+        config["upstreams"][0]["tier"] = "primary".into();
+        config["upstreams"][1]["tier"] = "standard".into();
+        config["upstream_models"]
+            .as_array_mut()
+            .unwrap()
+            .truncate(3);
+        // The manual target's provider-facing name differs from the resolved
+        // system model so the test can distinguish the upstream-model key from
+        // the old resolved-model key.
+        config["upstream_models"][0]["upstream_model_id"] = "gpt-5-2026-xx".into();
+        config["config_schema_version"] = 3.into();
+        config["features"]["conversation_affinity"] = true.into();
+        config["affinity_preferences"] = json!({
+            "last_resort_max_context_tokens": 100_000,
+            "standard_max_context_tokens": 50_000
+        });
+    });
+    state.ratelimit.mark_429(
+        "0193f0c2-7b1a-7c3e-9f00-000000000004",
+        "gpt-5-2026-xx",
+        Some(std::time::Duration::from_secs(10)),
+    );
+    state.ratelimit.mark_429(
+        "0193f0c2-7b1a-7c3e-9f00-000000000005",
+        "gpt-5-2026-xx",
+        Some(std::time::Duration::from_secs(1)),
+    );
+    let router = core_router(ServerState::new(state, "control".into()).with_affinity(runtime));
+    let response = router
+        .oneshot(downstream(json!({
+            "model": "gpt-5",
+            "prompt_cache_key": "manual-cooling",
+            "messages": [{"role": "user", "content": "hi"}]
+        })))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
+    let retry_after = response.headers()["retry-after"]
+        .to_str()
+        .unwrap()
+        .parse::<u64>()
+        .unwrap();
+    assert!(
+        retry_after >= 5,
+        "manual target cooldown must win over a shorter sibling cooldown: {retry_after}"
+    );
+    assert_eq!(first_count.load(Ordering::SeqCst), 0);
+    assert_eq!(second_count.load(Ordering::SeqCst), 0);
 }
 
 async fn counted_target(

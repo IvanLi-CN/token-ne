@@ -6,7 +6,7 @@
 
 - 主题建立时产品尚无 release tag、镜像发布 workflow 或 UI 版本位点。
 - 产品版本与 core 控制协议版本保持独立；后者继续由 `docs/adr/0006-core-control-protocol-versioning.md` 管理。
-- 当前只支持稳定版 `X.Y.Z`，不引入 `rc`、`beta` 或 `dev` channel。
+- 曾只支持稳定版 `X.Y.Z`；ADR 0051 引入 `-rc.N` 预发布通道。`beta` 与 `dev` 仍不提供：预发布只需要一个与 final baseline 隔离的候选段位。
 
 ## Replacements / Background
 
@@ -20,6 +20,8 @@
 - 参考资料 `semver-change-governance` 的兼容性分类是可选治理，不作为本主题的发布资格门禁。
 
 ## Related Changes
+
+- [ADR 0051: 预发布通道与独立的兼容性治理](../../adr/0051-prerelease-channel.md)
 
 - [ADR 0013: 运行时管理全部核心实例](../../adr/0013-runtime-managed-core-lifecycle.md)
 

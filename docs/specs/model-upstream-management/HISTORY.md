@@ -9,9 +9,11 @@
 - 全局核心能力集合未变；未声明二期能力的核心仍可通过 `GET /internal/v1/config` 拉取一期快照，但包含路由或策略内容的快照不会被发布给它。
 - 管理 API 的开发阶段开关已被删除（ADR 0021）。API 始终要求 `capabilities_revision` 并返回 `capabilities_revision`/`billing_state`；价格同步改由 `prices.sync` 功能开关控制，见 `docs/specs/feature-switches/`。
 - 迁移是增量的：`00006` 建表并为既有 Model 回填初始 global 价格修订，`00007` 为回填遗漏的 Model 补建修订后把 `models.billing_revision_id` 收紧为 `NOT NULL`。两期共用同一 `/v1` 与 `/api` 路径，不引入并行版本。
+- ADR 0050 放宽上游侧唯一性：同一上游内一条系统模型仍至多一条绑定，一条上游模型可以服务多个系统模型。迁移 `00053` 把绑定主键改为 `(upstream_id, model_id)`；含重复上游模型的快照要求核心能力 `upstream_multi_binding`，未声明该能力的核心不会收到此类快照。
 
 ## Replacements / Background
 
+- ADR 0050 取代 ADR 0017 的上游侧唯一性条款；目录项可关联多条绑定，429 冷却按上游模型而非系统模型记录。系统模型侧唯一、绑定作为唯一命名转换、`priority`/`weight` 移除继续有效。
 - ADR 0009 先确立“全局模型、映射、上游能力分离”。本主题将上游发现结果、请求名称路由、上游过滤策略和价格作用域继续分离，避免同步结果或价格源直接改变流量。
 - 固化的边界：目录成员不自动成为可路由绑定；策略只过滤已有绑定；路由规则只指向系统模型；价格报价只是候选，应用才追加修订；报价应用在事务内重检基线。
 - 受限 Glob 是唯一模糊名称语言，服务端控制面、配置校验与 core 三处共用同一语义（仅 `*` 与 `?`，区分大小写，拒绝方括号、花括号、反斜线和控制字符）。
@@ -37,3 +39,4 @@
 - `../../adr/0009-global-models-with-upstream-capabilities.md`
 - `../../adr/0014-model-upstream-management-boundaries.md`
 - `../../adr/0015-catalog-sync-mark-vs-model-acceptance.md`
+- `../../adr/0050-upstream-model-serves-multiple-system-models.md`

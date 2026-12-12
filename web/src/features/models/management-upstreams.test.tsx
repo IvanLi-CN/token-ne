@@ -19,6 +19,16 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+function bindingGroups(region: HTMLElement) {
+  return within(region)
+    .getAllByRole("list")
+    .filter((list) => list.getAttribute("aria-label")?.startsWith("上游模型 "));
+}
+
+function bindingRows(region: HTMLElement) {
+  return bindingGroups(region).flatMap((group) => within(group).getAllByRole("listitem"));
+}
+
 describe("upstreams management", () => {
   beforeEach(() => stub());
   const stub = () => {
@@ -66,10 +76,7 @@ describe("upstreams management", () => {
     fireEvent.click(await screen.findByRole("option", { name: /fresh-model/ }));
     fireEvent.click(screen.getByRole("button", { name: "添加 1 个" }));
     // The dropdown option adds the binding immediately; the row is edited below.
-    const bindingList = within(upstreamRegion).getByRole("list", {
-      name: "已绑定的上游模型",
-    });
-    const item = within(bindingList).getAllByRole("listitem")[0];
+    const item = bindingRows(upstreamRegion)[0];
     fireEvent.change(within(item).getByRole("combobox", { name: "系统模型 ID" }), {
       target: { value: "typed-model" },
     });
@@ -140,8 +147,7 @@ describe("upstreams management", () => {
     await waitFor(() =>
       expect(within(region).getByLabelText("已绑定 2，上游缺少 0，上游总数 2")).toBeTruthy(),
     );
-    const bindingList = within(region).getByRole("list", { name: "已绑定的上游模型" });
-    expect(within(bindingList).getAllByRole("listitem")).toHaveLength(2);
+    expect(bindingRows(region)).toHaveLength(2);
     // The result belongs to the address that produced it.
     fireEvent.change(screen.getByLabelText("Base URL"), {
       target: { value: "https://other.test/v1" },
@@ -190,11 +196,7 @@ describe("upstreams management", () => {
     await waitFor(() =>
       expect(within(region).getByLabelText("已绑定 2，上游缺少 0，上游总数 2")).toBeTruthy(),
     );
-    expect(
-      within(within(region).getByRole("list", { name: "已绑定的上游模型" })).getAllByRole(
-        "listitem",
-      ),
-    ).toHaveLength(2);
+    expect(bindingRows(region)).toHaveLength(2);
   });
   it("keeps chip removal on Enter instead of opening the picker", async () => {
     modelFetch();
@@ -203,13 +205,13 @@ describe("upstreams management", () => {
     const region = await screen.findByRole("region", { name: "上游模型绑定" });
     await openUpstreamPicker(region);
     fireEvent.click(await screen.findByRole("option", { name: /example/ }));
-    const remove = within(region).getByRole("button", { name: "移除 example" });
+    const remove = within(region).getByRole("button", { name: /移除 example/ });
     // The trigger's keydown must not swallow the chip button's activation.
     const event = createEvent.keyDown(remove, { key: "Enter" });
     fireEvent(remove, event);
     expect(event.defaultPrevented).toBe(false);
     fireEvent.click(remove);
-    expect(within(region).queryByRole("button", { name: "移除 example" })).toBeNull();
+    expect(within(region).queryByRole("button", { name: /移除 example/ })).toBeNull();
     expect(within(region).getByRole("button", { name: "添加全部" })).toBeTruthy();
   });
   it("shows loading feedback and a global success toast", async () => {
@@ -311,20 +313,17 @@ describe("upstreams management", () => {
     await waitFor(() =>
       expect(within(region).getByLabelText("已绑定 1，上游缺少 0，上游总数 1")).toBeTruthy(),
     );
-    expect(
-      within(within(region).getByRole("list", { name: "已绑定的上游模型" })).getAllByRole(
-        "listitem",
-      ),
-    ).toHaveLength(1);
+    expect(bindingRows(region)).toHaveLength(1);
   });
   it("counts local bindings missing from the upstream separately", async () => {
     modelFetch();
     mountUpstreams("/upstreams/new", {
       initialCapabilities: [
         { upstream_model_id: "atlas-1", model_id: "demo-scene-atlas", enabled: true },
+        { upstream_model_id: "atlas-1", model_id: "demo-scene-atlas-mini", enabled: true },
       ],
-      // Two fetched names with one local binding separates the real formula
-      // (bound-but-absent = 1) from the forbidden total-minus-bound (2).
+      // Two fetched names and two local rows sharing one upstream model
+      // separate the unique missing formula (1) from the row count (2).
       initialFetchState: {
         status: "success",
         models: ["fresh-model", "example"],
@@ -333,8 +332,9 @@ describe("upstreams management", () => {
     });
     const region = await screen.findByRole("region", { name: "上游模型绑定" });
     expect(await within(region).findByLabelText("已绑定 0，上游缺少 1，上游总数 2")).toBeTruthy();
-    const item = within(region).getAllByRole("listitem")[0];
-    expect(within(item).getByText("上游缺少")).toBeTruthy();
+    const bindingList = within(region).getByRole("list", { name: "已绑定的上游模型" });
+    expect(within(bindingList).getByText("上游缺少")).toBeTruthy();
+    expect(bindingRows(region)).toHaveLength(2);
   });
 
   it("uses a large placeholder for an empty bound list", async () => {
@@ -385,7 +385,7 @@ describe("upstreams management", () => {
     fireEvent.change(search, { target: { value: "only-upstream" } });
     fireEvent.click(within(list).getByRole("button", { name: "添加 1 个" }));
     const item = within(list).getAllByRole("listitem")[0];
-    expect(within(item).getByText("only-upstream")).toBeTruthy();
+    expect(within(list).getByText("only-upstream")).toBeTruthy();
     expect((within(item).getByRole("switch") as HTMLElement).getAttribute("aria-checked")).toBe(
       "true",
     );
@@ -409,7 +409,7 @@ describe("upstreams management", () => {
     fireEvent.mouseDown(preset as HTMLElement);
     await waitFor(() => expect(within(item).queryByText("不可用")).toBeNull());
 
-    fireEvent.click(within(item).getByRole("button", { name: "移除 only-upstream" }));
+    fireEvent.click(within(item).getByRole("button", { name: /移除 only-upstream/ }));
     expect(screen.getByText("还没有绑定上游模型")).toBeTruthy();
   });
   it("autocompletes upstream model IDs before anything is fetched", async () => {
@@ -425,8 +425,8 @@ describe("upstreams management", () => {
     // Typing a bare ID that no source holds still adds it, marked unavailable.
     fireEvent.change(search, { target: { value: "only-upstream" } });
     fireEvent.click(within(region).getByRole("button", { name: "添加 1 个" }));
-    const item = within(region).getAllByRole("listitem")[0];
-    expect(within(item).getByText("only-upstream")).toBeTruthy();
+    const item = bindingRows(region)[0];
+    expect(within(region).getByText("only-upstream")).toBeTruthy();
     expect(within(item).getByText("不可用")).toBeTruthy();
   });
   it("autocompletes the binding by the same-name system model first", async () => {
@@ -437,7 +437,7 @@ describe("upstreams management", () => {
     const { search } = await openUpstreamPicker(region);
     fireEvent.change(search, { target: { value: "example" } });
     fireEvent.click(within(region).getByRole("button", { name: "添加 1 个" }));
-    const item = within(region).getAllByRole("listitem")[0];
+    const item = bindingRows(region)[0];
     // The preset with the same ID is chosen, so the row is usable right away.
     expect(
       (within(item).getByRole("combobox", { name: "系统模型 ID" }) as HTMLInputElement).value,
@@ -626,8 +626,8 @@ describe("upstreams management", () => {
     const { client } = mountUpstreams();
     await screen.findByText("Primary");
     fireEvent.click(screen.getByRole("button", { name: "编辑" }));
-    await screen.findByRole("switch", { name: "example 启用" });
-    fireEvent.click(screen.getAllByRole("switch", { name: "example 启用" })[0]);
+    await screen.findByRole("switch", { name: /example.*启用/ });
+    fireEvent.click(screen.getAllByRole("switch", { name: /example.*启用/ })[0]);
     fireEvent.change(screen.getByLabelText("替换 API Key"), {
       target: { value: "secret-upstream" },
     });
@@ -699,7 +699,7 @@ describe("upstreams management", () => {
     );
     const { router } = mountUpstreams();
     fireEvent.click(await screen.findByRole("button", { name: "编辑" }));
-    await screen.findByRole("switch", { name: "example 启用" });
+    await screen.findByRole("switch", { name: /example.*启用/ });
     fireEvent.change(screen.getByLabelText("名称"), { target: { value: "Changed" } });
     fireEvent.change(screen.getByLabelText("替换 API Key"), { target: { value: "do-not-retain" } });
     fireEvent.click(screen.getByRole("button", { name: "保存上游" }));
@@ -743,11 +743,133 @@ describe("upstreams management", () => {
         .every((node) => node.getAttribute("aria-invalid") === "true"),
     ).toBe(true);
     // A clicked conflict lands on the counterpart row and pulses it.
-    const rows = within(region).getAllByRole("listitem");
+    const rows = bindingRows(region);
     fireEvent.click(within(rows[0]).getByRole("button", { name: /绑定冲突/ }));
     await waitFor(() => expect(rows[1].getAttribute("data-flash")).toBe("true"));
     fireEvent.click(within(rows[0]).getByRole("button", { name: /点击定位到冲突行/ }));
     await waitFor(() => expect(rows[1].getAttribute("data-flash")).toBe("true"));
+  });
+  it("groups repeated upstream models and appends system-model rows", async () => {
+    const fetch = modelFetch();
+    mountUpstreams("/upstreams/new", {
+      initialCapabilities: [
+        { upstream_model_id: "shared", model_id: "alpha", enabled: true },
+        { upstream_model_id: "shared", model_id: "beta", enabled: true },
+        { upstream_model_id: "other", model_id: "gamma", enabled: true },
+      ],
+      initialFetchState: {
+        status: "success",
+        models: ["shared", "other", "fresh"],
+        at: Date.now(),
+      },
+    });
+    const region = await screen.findByRole("region", { name: "上游模型绑定" });
+    expect(bindingGroups(region)).toHaveLength(2);
+    expect(bindingRows(region)).toHaveLength(3);
+    expect(within(region).queryByText("绑定冲突")).toBeNull();
+    const picker = await openUpstreamPicker(region);
+    expect(screen.queryByRole("option", { name: /shared/ })).toBeNull();
+    expect(await screen.findByRole("option", { name: /fresh/ })).toBeTruthy();
+    fireEvent.keyDown(picker.search, { key: "Escape" });
+    fireEvent.click(within(region).getByRole("button", { name: "添加系统模型到 shared" }));
+    expect(bindingGroups(region)).toHaveLength(2);
+    const rows = bindingRows(region);
+    expect(rows).toHaveLength(4);
+    await waitFor(() =>
+      expect(document.activeElement).toBe(
+        within(rows[2]).getByRole("combobox", { name: "系统模型 ID" }),
+      ),
+    );
+    // A duplicate system model across two groups is still a conflict.
+    fireEvent.change(within(rows[2]).getByRole("combobox", { name: "系统模型 ID" }), {
+      target: { value: "gamma" },
+    });
+    const after = bindingRows(region);
+    expect(within(after[2]).getByText("绑定冲突")).toBeTruthy();
+    expect(within(after[3]).getByText("绑定冲突")).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("名称"), { target: { value: "Grouped" } });
+    fireEvent.change(screen.getByLabelText("Base URL"), {
+      target: { value: "https://grouped.test/v1" },
+    });
+    fireEvent.change(screen.getByLabelText("API Key"), { target: { value: "secret" } });
+    fireEvent.click(screen.getByRole("button", { name: "保存上游" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("绑定冲突：");
+    expect(
+      fetch.mock.calls.some(([, init]) => init?.method === "PUT" || init?.method === "POST"),
+    ).toBe(false);
+  });
+  it("leaves the appended system model empty when its same-name model is already bound", async () => {
+    modelFetch();
+    mountUpstreams("/upstreams/new", {
+      initialCapabilities: [{ upstream_model_id: "shared", model_id: "shared", enabled: true }],
+    });
+    const region = await screen.findByRole("region", { name: "上游模型绑定" });
+    fireEvent.click(within(region).getByRole("button", { name: "添加系统模型到 shared" }));
+    const rows = bindingRows(region);
+    expect(rows).toHaveLength(2);
+    const selector = within(rows[1]).getByRole("combobox", {
+      name: "系统模型 ID",
+    }) as HTMLInputElement;
+    expect(selector.value).toBe("");
+    await waitFor(() => expect(document.activeElement).toBe(selector));
+  });
+  it("saves every row of a grouped upstream model", async () => {
+    const alpha = { ...model, model_id: "alpha" };
+    const beta = { ...model, model_id: "beta" };
+    const { fetch } = stub();
+    fetch.mockImplementation(async (url: string, init: RequestInit = {}) => {
+      if ((init.method ?? "GET") === "GET") {
+        return response({ data: url === "/api/models" ? [alpha, beta] : [] });
+      }
+      return response(upstream, init.method === "POST" ? 201 : 200);
+    });
+    mountUpstreams("/upstreams/new", {
+      initialCapabilities: [
+        { upstream_model_id: "shared", model_id: "alpha", enabled: true },
+        { upstream_model_id: "shared", model_id: "beta", enabled: true },
+      ],
+    });
+    const region = await screen.findByRole("region", { name: "上游模型绑定" });
+    await within(region).findByText("shared");
+    fireEvent.change(screen.getByLabelText("名称"), { target: { value: "Grouped" } });
+    fireEvent.change(screen.getByLabelText("Base URL"), {
+      target: { value: "https://grouped.test/v1" },
+    });
+    fireEvent.change(screen.getByLabelText("API Key"), { target: { value: "secret" } });
+    fireEvent.click(screen.getByRole("button", { name: "保存上游" }));
+    const call = await waitFor(() => {
+      const found = fetch.mock.calls.find(
+        ([, init]) => init?.method === "PUT" || init?.method === "POST",
+      );
+      expect(found).toBeTruthy();
+      return found;
+    });
+    const body = JSON.parse(String(call?.[1]?.body)) as {
+      models: { upstream_model_id: string; model_id: string }[];
+    };
+    expect(body.models.map((row) => `${row.upstream_model_id}:${row.model_id}`)).toEqual([
+      "shared:alpha",
+      "shared:beta",
+    ]);
+  });
+  it("removes the last row of a grouped upstream model", async () => {
+    modelFetch();
+    mountUpstreams("/upstreams/new", {
+      initialCapabilities: [
+        { upstream_model_id: "shared", model_id: "alpha", enabled: true },
+        { upstream_model_id: "shared", model_id: "beta", enabled: true },
+        { upstream_model_id: "other", model_id: "gamma", enabled: true },
+      ],
+    });
+    const region = await screen.findByRole("region", { name: "上游模型绑定" });
+    expect(bindingGroups(region)).toHaveLength(2);
+    fireEvent.click(within(region).getByRole("button", { name: "移除 shared / beta" }));
+    expect(bindingGroups(region)).toHaveLength(2);
+    expect(bindingRows(region)).toHaveLength(2);
+    fireEvent.click(within(region).getByRole("button", { name: "移除 shared / alpha" }));
+    expect(bindingGroups(region)).toHaveLength(1);
+    expect(bindingRows(region)).toHaveLength(1);
+    expect(within(region).getByText("other")).toBeTruthy();
   });
   it("renders a server binding error on the row its path names", async () => {
     const second = { ...model, model_id: "beta-model" };
@@ -781,7 +903,7 @@ describe("upstreams management", () => {
     fireEvent.click(screen.getByRole("button", { name: "保存上游" }));
     const alert = await screen.findByRole("alert");
     expect(alert.textContent).toContain("models[1].model_id");
-    const rows = within(region).getAllByRole("listitem");
+    const rows = bindingRows(region);
     expect(rows[1].textContent).toContain("系统模型 ID 重复");
     expect(
       within(rows[1]).getByRole("combobox", { name: "系统模型 ID" }).getAttribute("aria-invalid"),

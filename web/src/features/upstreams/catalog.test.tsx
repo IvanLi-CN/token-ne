@@ -57,7 +57,7 @@ const catalog: CatalogView = {
       last_seen_at: timestamp,
       current_in_latest_sync: false,
       stale: true,
-      bound_model_id: "example",
+      bound_model_ids: ["example"],
     },
     {
       upstream_id: upstream.id,
@@ -69,7 +69,7 @@ const catalog: CatalogView = {
       last_seen_at: timestamp,
       current_in_latest_sync: true,
       stale: false,
-      bound_model_id: null,
+      bound_model_ids: [],
     },
   ],
   latest_run: run,
@@ -173,6 +173,24 @@ describe("upstream model catalog", () => {
     expect(within(dialog).getByText("已关联")).toBeTruthy();
     expect(within(dialog).getByText("未关联")).toBeTruthy();
     expect(within(dialog).getByText("provider-example")).toBeTruthy();
+  });
+
+  it("renders every system model bound to one catalog item", async () => {
+    mock(
+      base({
+        catalog: {
+          ...catalog,
+          data: [
+            { ...catalog.data[0], bound_model_ids: ["example", "secondary"] },
+            catalog.data[1],
+          ],
+        },
+      }),
+    );
+    const dialog = await openCatalog();
+    const row = await within(dialog).findByRole("row", { name: /provider-example/ });
+    expect(within(row).getByText("example")).toBeTruthy();
+    expect(within(row).getByText("secondary")).toBeTruthy();
   });
 
   it("initializes an absent policy as allow with empty lists and explains deny precedence", async () => {
@@ -464,7 +482,7 @@ describe("upstream model catalog", () => {
     mount();
     const edit = await screen.findAllByRole("button", { name: "编辑" });
     fireEvent.click(edit[0]);
-    await screen.findByLabelText("provider-example 启用");
+    await screen.findByLabelText(/provider-example.*启用/);
     fireEvent.click(await screen.findByRole("button", { name: "保存上游" }));
     await screen.findByText("重新加载最新能力");
     fireEvent.click(screen.getByRole("button", { name: "重新加载最新能力" }));

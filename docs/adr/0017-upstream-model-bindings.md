@@ -1,6 +1,6 @@
 # 上游模型绑定取代名称覆盖名
 
-Status: accepted
+Status: accepted; the upstream-side uniqueness clause is superseded by [ADR 0050](./0050-upstream-model-serves-multiple-system-models.md).
 
 上游能力表同时承载三样东西：上游覆盖名（`upstream_model_name`）、调度用的 `priority` 与 `weight`、以及布尔开关。结果是上游编辑界面必须把“模型能力”当成一张带权重列的表，而其中没有一个字段真的描述模型能力。更麻烦的是，权限要从“上游租户的模型”走过权重与调度逻辑才能确立，而调度参数每次都在界面里出现却没有实际调过。
 

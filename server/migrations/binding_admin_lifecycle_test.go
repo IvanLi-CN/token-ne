@@ -53,8 +53,8 @@ func TestBindingAdminLifecycleMigrationText(t *testing.T) {
 }
 
 // TestBindingAdminLifecycleMigration proves 00040 applies and rolls back, keeps
-// the binding primary key and model unique constraint, and keeps the admin
-// username reserved while archived.
+// the system-model reservation, and keeps the admin username reserved while
+// archived.
 func TestBindingAdminLifecycleMigration(t *testing.T) {
 	base := envDatabaseURL(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
@@ -135,14 +135,19 @@ where upstream_id=$1 and upstream_model_id=$2`, upstreamID, bindingName); err !=
 			t.Fatalf("%s: constraint = %s, want %s", label, pgErr.ConstraintName, constraint)
 		}
 	}
+	if _, err := db.ExecContext(ctx, `
+insert into upstream_models(upstream_id,upstream_model_id,model_id,enabled)
+values($1,$2,$3,true)`, upstreamID, bindingName, modelB); err != nil {
+		t.Fatalf("archived binding name must not block another model: %v", err)
+	}
+	if _, err := db.ExecContext(ctx, `
+delete from upstream_models where upstream_id=$1 and model_id=$2`, upstreamID, modelB); err != nil {
+		t.Fatalf("delete replacement binding: %v", err)
+	}
 	_, err := db.ExecContext(ctx, `
 insert into upstream_models(upstream_id,upstream_model_id,model_id,enabled)
-values($1,$2,$3,true)`, upstreamID, bindingName, modelB)
-	requireUnique("archived binding keeps its primary key", err, "upstream_models_pkey")
-	_, err = db.ExecContext(ctx, `
-insert into upstream_models(upstream_id,upstream_model_id,model_id,enabled)
 values($1,$2,$3,true)`, upstreamID, "renamed-"+bindingName, modelA)
-	requireUnique("archived binding keeps its model reservation", err, "upstream_models_model_id_unique")
+	requireUnique("archived binding keeps its model reservation", err, "upstream_models_pkey")
 
 	adminID := uuid.NewString()
 	if _, err := db.ExecContext(ctx, `

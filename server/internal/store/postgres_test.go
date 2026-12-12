@@ -202,11 +202,11 @@ func TestUpstreamReplacementRollback(t *testing.T) {
 	if !errors.Is(e, ErrReference) || tx.commit || !tx.rollback {
 		t.Fatal("invalid replacement must roll back")
 	}
-	if len(tx.queries) != 8 || !strings.Contains(tx.queries[0], "pg_advisory_xact_lock") ||
+	if len(tx.queries) != 7 || !strings.Contains(tx.queries[0], "pg_advisory_xact_lock") ||
 		!strings.Contains(tx.queries[1], "from system_state where key=") ||
 		!strings.Contains(tx.queries[3], "select exists(select 1 from upstreams") ||
 		!strings.Contains(tx.queries[4], "from unnest(") || !strings.Contains(tx.queries[5], "update upstream_models") ||
-		!strings.Contains(tx.queries[6], "update upstream_models") || !strings.HasPrefix(tx.queries[7], "insert into upstream_models") {
+		!strings.HasPrefix(tx.queries[6], "insert into upstream_models") {
 		t.Fatalf("capabilities must be replaced within the parent transaction: %v", tx.queries)
 	}
 	for _, query := range tx.queries {

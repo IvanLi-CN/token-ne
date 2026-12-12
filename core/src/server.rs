@@ -898,7 +898,9 @@ async fn inference(State(state): State<ServerState>, req: Request) -> Response {
                     .await
                     .unwrap_or_default();
             if let Some(target) = resolution.manual_target()
-                && state.core.ratelimit.cooling(target, &resolution_model)
+                && let Some(upstream_model) =
+                    binding_upstream_model(config, target, &resolution_model)
+                && state.core.ratelimit.cooling(target, upstream_model)
             {
                 record_rejection(
                     &state,
@@ -908,7 +910,7 @@ async fn inference(State(state): State<ServerState>, req: Request) -> Response {
                     "rate_limited",
                     StatusCode::TOO_MANY_REQUESTS,
                 );
-                return rate_limited(state.core.ratelimit.earliest_for_model(&resolution_model));
+                return rate_limited(state.core.ratelimit.earliest_for(target, upstream_model));
             }
             Some((resolution, key))
         }
@@ -927,7 +929,7 @@ async fn inference(State(state): State<ServerState>, req: Request) -> Response {
             StatusCode::SERVICE_UNAVAILABLE,
         );
     }
-    let (cooled, mut candidates) = split_cooled_candidates(&state, candidates, &resolution_model);
+    let (cooled, mut candidates) = split_cooled_candidates(&state, candidates);
     if candidates.is_empty() && had_candidates {
         record_rejection(
             &state,
@@ -937,7 +939,7 @@ async fn inference(State(state): State<ServerState>, req: Request) -> Response {
             "rate_limited",
             StatusCode::TOO_MANY_REQUESTS,
         );
-        return rate_limited(state.core.ratelimit.earliest_for_model(&resolution_model));
+        return rate_limited(earliest_cooldown(&state, &cooled));
     }
     let affinity = affinity_resolution.map(|(resolution, key)| {
         let faulted = |upstream_id: &str| {
@@ -1089,22 +1091,53 @@ fn record_rejection(
 fn split_cooled_candidates<'a>(
     state: &ServerState,
     candidates: Vec<routing::Candidate<'a>>,
-    model_id: &str,
 ) -> (Vec<routing::Candidate<'a>>, Vec<routing::Candidate<'a>>) {
     let mut cooled = Vec::new();
     let mut retained = Vec::with_capacity(candidates.len());
     for candidate in candidates {
-        if state
-            .core
-            .ratelimit
-            .cooling(&candidate.upstream.id, model_id)
-        {
+        if state.core.ratelimit.cooling(
+            &candidate.upstream.id,
+            &candidate.capability.upstream_model_id,
+        ) {
             cooled.push(candidate);
         } else {
             retained.push(candidate);
         }
     }
     (cooled, retained)
+}
+
+/// The provider-facing model name for one binding. A manual affinity target is
+/// an upstream ID; its cooldown key needs the upstream model that binding
+/// sends.
+fn binding_upstream_model<'a>(
+    config: &'a crate::config::Config,
+    upstream_id: &str,
+    model_id: &str,
+) -> Option<&'a str> {
+    config
+        .upstream_models
+        .iter()
+        .find(|binding| binding.upstream_id == upstream_id && binding.model_id == model_id)
+        .map(|binding| binding.upstream_model_id.as_str())
+}
+
+/// Shortest remaining cooldown across a cooling candidate set. The rate limiter
+/// is keyed by upstream model, so two system models sharing one upstream model
+/// report the same remaining time.
+fn earliest_cooldown(
+    state: &ServerState,
+    candidates: &[routing::Candidate<'_>],
+) -> Option<Duration> {
+    candidates
+        .iter()
+        .filter_map(|candidate| {
+            state.core.ratelimit.earliest_for(
+                &candidate.upstream.id,
+                &candidate.capability.upstream_model_id,
+            )
+        })
+        .min()
 }
 
 fn model_not_found(state: &ServerState, config: &crate::config::Config) -> Response {
@@ -1251,16 +1284,10 @@ async fn image(State(state): State<ServerState>, req: Request) -> Response {
             StatusCode::SERVICE_UNAVAILABLE,
         );
     }
-    let (cooled, candidates) =
-        split_cooled_candidates(&state, candidates, &resolution.model.model_id);
+    let (cooled, candidates) = split_cooled_candidates(&state, candidates);
     if candidates.is_empty() && had_candidates {
         reject(body.model(), "rate_limited", StatusCode::TOO_MANY_REQUESTS);
-        return rate_limited(
-            state
-                .core
-                .ratelimit
-                .earliest_for_model(&resolution.model.model_id),
-        );
+        return rate_limited(earliest_cooldown(&state, &cooled));
     }
     let prompt_cache_key = body.affinity_key(&parts.headers);
     let reasoning_effort = body.reasoning_effort();

@@ -99,7 +99,7 @@ insert into model_route_rules(id,pattern,match_type,target_model_id,position)
 		t.Fatalf("snapshot after first sync = %+v", snapshot)
 	}
 	a := catalogItemByID(t, snapshot, "provider-a")
-	if !a.CurrentInLatestSync || a.Stale || a.BoundModelID != nil || a.Object == nil || *a.Object != "model" || a.OwnedBy == nil || a.ProviderCreated == nil || *a.ProviderCreated != 1700000000 {
+	if !a.CurrentInLatestSync || a.Stale || len(a.BoundModelIDs) != 0 || a.Object == nil || *a.Object != "model" || a.OwnedBy == nil || a.ProviderCreated == nil || *a.ProviderCreated != 1700000000 {
 		t.Fatalf("provider-a item = %+v", a)
 	}
 	if !a.FirstSeenAt.Equal(a.LastSeenAt) {
@@ -374,8 +374,8 @@ from upstream_models where upstream_id=$1 and model_id=$2`, upstreamID, target).
 	if err != nil {
 		t.Fatal(err)
 	}
-	if bound := catalogItemByID(t, snapshot, "provider-raw").BoundModelID; bound == nil || *bound != target {
-		t.Fatalf("catalog bound_model_id = %v", bound)
+	if bounds := catalogItemByID(t, snapshot, "provider-raw").BoundModelIDs; len(bounds) != 1 || bounds[0] != target {
+		t.Fatalf("catalog bound_model_ids = %v", bounds)
 	}
 
 	if _, err = s.ImportCatalogModel(ctx, upstreamID, CatalogImport{
@@ -438,19 +438,33 @@ func TestCatalogImportBindingRulesIntegration(t *testing.T) {
 	if _, err = s.ImportCatalogModel(ctx, upstreamID, CatalogImport{
 		UpstreamModelID: "item-a", Mode: CatalogImportBindExisting, ModelID: second,
 	}, Audit{Actor: "test", Action: "catalog.import", Payload: []byte(`{}`)}); !errors.Is(err, ErrCatalogBindingConflict) {
-		t.Fatalf("duplicate binding error = %v, want ErrCatalogBindingConflict", err)
+		t.Fatalf("target already bound to another catalog item = %v, want ErrCatalogBindingConflict", err)
 	}
 	if _, err = s.ImportCatalogModel(ctx, upstreamID, CatalogImport{
 		UpstreamModelID: "item-c", Mode: CatalogImportBindExisting, ModelID: first,
 	}, Audit{Actor: "test", Action: "catalog.import", Payload: []byte(`{}`)}); !errors.Is(err, ErrCatalogBindingConflict) {
 		t.Fatalf("capability already bound error = %v, want ErrCatalogBindingConflict", err)
 	}
+	// A catalog item may serve another system model that has no binding yet.
+	bound, err = s.ImportCatalogModel(ctx, upstreamID, CatalogImport{
+		UpstreamModelID: "item-a", Mode: CatalogImportBindExisting, ModelID: third,
+	}, Audit{Actor: "test", Action: "catalog.import", Payload: []byte(`{}`)})
+	if err != nil || !bound.CapabilityCreated {
+		t.Fatalf("share item-a with a third model = %+v, %v", bound, err)
+	}
 	var bindings int
 	if err = s.Pool.QueryRow(ctx, "select count(*) from upstream_models where upstream_id=$1 and catalog_model_id in ('item-a','item-b','item-c')", upstreamID).Scan(&bindings); err != nil {
 		t.Fatal(err)
 	}
-	if bindings != 2 {
-		t.Fatalf("binding count = %d, want 2", bindings)
+	if bindings != 3 {
+		t.Fatalf("binding count = %d, want 3", bindings)
+	}
+	snapshot, err := s.UpstreamCatalog(ctx, upstreamID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bounds := catalogItemByID(t, snapshot, "item-a").BoundModelIDs; len(bounds) != 2 || bounds[0] != first || bounds[1] != third {
+		t.Fatalf("item-a bound_model_ids = %v, want %s and %s", bounds, first, third)
 	}
 }
 
