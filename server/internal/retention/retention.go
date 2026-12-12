@@ -138,12 +138,12 @@ func (s *Service) runOnce(ctx context.Context, trigger string, audit store.Audit
 		if err := s.renewLease(ctx, TaskKey, Lease, *task.LastStartedAt); err != nil {
 			rollupErr = fmt.Errorf("lease was lost before rollup: %w", err)
 		} else {
-			rollupRows, rollupErr = s.rollupBeforePrune(ctx, now, func() error {
+			rollupRows, rollupErr = s.RollupBeforePrune(ctx, now, func() error {
 				return s.renewLease(ctx, TaskKey, Lease, *task.LastStartedAt)
 			})
 		}
 	} else {
-		rollupRows, rollupErr = s.rollupBeforePrune(ctx, now, nil)
+		rollupRows, rollupErr = s.RollupBeforePrune(ctx, now, nil)
 	}
 	var usageEvents, rollupEvents, auditEvents, rejections int64
 	batches := 0
@@ -223,7 +223,7 @@ const rollupChunk = 24 * time.Hour
 // retained window; later runs refresh the last two hours and any dirty hours.
 // renew, when set, is called before each chunk so a long first-time backfill
 // cannot outlive the retention lease it runs under.
-func (s *Service) rollupBeforePrune(ctx context.Context, now time.Time, renew func() error) (int64, error) {
+func (s *Service) RollupBeforePrune(ctx context.Context, now time.Time, renew func() error) (int64, error) {
 	to := now.UTC().Truncate(time.Hour)
 	days := s.RetentionDays
 	if days <= 0 {
@@ -249,9 +249,6 @@ func (s *Service) rollupBeforePrune(ctx context.Context, now time.Time, renew fu
 		// The covered watermark, not the moving cutoff, bounds how far back a
 		// refresh has to walk; hours already covered stay covered.
 		from = progress.CoveredThrough.UTC()
-	}
-	if from.Before(cutoff) {
-		from = cutoff
 	}
 	var rows int64
 	for start := from; start.Before(to); {

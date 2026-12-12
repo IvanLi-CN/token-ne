@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/IvanLi-CN/token-ne/server/internal/config"
+	"github.com/IvanLi-CN/token-ne/server/internal/retention"
 	"github.com/IvanLi-CN/token-ne/server/internal/store"
 )
 
@@ -41,6 +42,12 @@ func retentionCommand(args []string) error {
 	repo.RouteRejectionRetentionDays = cfg.RouteRejectionRetentionDays
 	repo.UsageRollupRetentionDays = cfg.UsageRollupRetentionDays
 	now := time.Now().UTC()
+	// Raw gateway events may only be deleted once their hours are aggregated;
+	// running straight into PruneUsage would leave gaps no rollup can fill.
+	service := &retention.Service{Store: repo, RetentionDays: cfg.UsageRetentionDays}
+	if _, e := service.RollupBeforePrune(ctx, now, nil); e != nil {
+		return fmt.Errorf("rollup before prune: %w", e)
+	}
 	var usage, rollups, audit, rejections int64
 	for range maxBatches {
 		u, err := repo.PruneUsage(ctx, now, batch)

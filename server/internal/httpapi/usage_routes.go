@@ -269,7 +269,15 @@ func (a usageAPI) timeseries(w http.ResponseWriter, r *http.Request) {
 		if days <= 0 {
 			days = 30
 		}
-		if v.From.Before(time.Now().UTC().AddDate(0, 0, -days)) {
+		// The store serves every hour before its rollup cutoff from the
+		// rollups, and that cutoff rounds up to the next whole hour. The guard
+		// has to use the same boundary, or the last partial hour before it is
+		// rejected here and never served at all.
+		cutoff := time.Now().UTC().AddDate(0, 0, -days)
+		if aligned := cutoff.Truncate(time.Hour); !aligned.Equal(cutoff) {
+			cutoff = aligned.Add(time.Hour)
+		}
+		if v.From.Before(cutoff) {
 			usageBadQuery(w, r, "5m interval cannot cover rollups; use 1h or 1d")
 			return
 		}

@@ -29,13 +29,9 @@ func (s *Store) RollupUsage(ctx context.Context, from, to time.Time) (int64, err
 		return 0, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	// Dirty hours are read before the aggregates so a mark written by an event
-	// that commits mid-run is not cleared by this transaction, and the hour is
-	// deleted before it is rebuilt so nothing stale survives.
-	dirty, err := dirtyHoursIn(ctx, tx, from, to)
-	if err != nil {
-		return 0, err
-	}
+	startedAt := time.Now().UTC()
+	// The hour is deleted before it is rebuilt so no stale dimension bucket
+	// survives.
 	if err := deleteHourBuckets(ctx, tx, from, to); err != nil {
 		return 0, err
 	}
@@ -142,36 +138,18 @@ on conflict (bucket_start, source) do update set
 	if _, err := tx.Exec(ctx, latencySQL, from, to); err != nil {
 		return 0, err
 	}
-	if len(dirty) > 0 {
-		if _, err := tx.Exec(ctx, `delete from usage_rollup_dirty_hours where bucket_start = any($1::timestamptz[])`, dirty); err != nil {
-			return 0, err
-		}
+	// A mark raised while this pass was running stays: its event is not part of
+	// the aggregates above. Only marks that predate the pass are cleared, which
+	// is what marked_at distinguishes.
+	if _, err := tx.Exec(ctx, `delete from usage_rollup_dirty_hours
+where bucket_start >= $1 and bucket_start < $2 and marked_at < $3`, from, to, startedAt); err != nil {
+		return 0, err
 	}
+
 	if err := tx.Commit(ctx); err != nil {
 		return 0, err
 	}
 	return tag.RowsAffected(), nil
-}
-
-// dirtyHoursIn lists the dirty marks inside [from, to) as this transaction
-// sees them. The marks are captured before the aggregates run so a mark
-// written later, by an event this pass never read, survives for the next pass.
-func dirtyHoursIn(ctx context.Context, tx pgx.Tx, from, to time.Time) ([]time.Time, error) {
-	rows, err := tx.Query(ctx, `select bucket_start from usage_rollup_dirty_hours
-where bucket_start >= $1 and bucket_start < $2`, from, to)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []time.Time
-	for rows.Next() {
-		var at time.Time
-		if err := rows.Scan(&at); err != nil {
-			return nil, err
-		}
-		out = append(out, at.UTC())
-	}
-	return out, rows.Err()
 }
 
 // deleteHourBuckets drops every bucket of [from, to) so the following inserts
