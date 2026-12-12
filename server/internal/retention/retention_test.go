@@ -188,8 +188,10 @@ func TestScheduledRunPrunesAndSchedulesNext(t *testing.T) {
 	if fake.usageCalls != 3 || fake.auditCalls != 3 {
 		t.Fatalf("prune calls usage=%d audit=%d, want 3 each", fake.usageCalls, fake.auditCalls)
 	}
-	if fake.renewCalls != 4 {
-		t.Fatalf("renew calls = %d, want 4", fake.renewCalls)
+	// One renewal before the rollup, one per rollup chunk and dirty hour, then
+	// one before each prune batch.
+	if want := 3 + len(fake.rollupFrom) + len(fake.dirtyHours) + 1; fake.renewCalls != want {
+		t.Fatalf("renew calls = %d, want %d", fake.renewCalls, want)
 	}
 	var summary map[string]any
 	if err := json.Unmarshal(run.Summary, &summary); err != nil {
@@ -335,7 +337,7 @@ func TestRollupResumesFromDurableCursor(t *testing.T) {
 	}
 	service := &Service{Store: fake, RetentionDays: 30}
 
-	rows, err := service.rollupBeforePrune(context.Background(), now)
+	rows, err := service.rollupBeforePrune(context.Background(), now, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -350,5 +352,49 @@ func TestRollupResumesFromDurableCursor(t *testing.T) {
 	}
 	if len(fake.clearCovered) != 1 || !fake.clearCovered[0].Equal(now.Truncate(time.Hour)) {
 		t.Fatalf("clear covered = %v", fake.clearCovered)
+	}
+}
+
+// A first-time backfill spans many chunks. Every chunk must renew the lease
+// before it runs, so a slow historical rollup cannot keep streaming data after
+// another process has legitimately claimed the task.
+func TestRollupRenewsLeaseForEveryBackfillChunk(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Hour)
+	fake := &fakeStore{rollupRows: 1}
+	service := &Service{Store: fake, RetentionDays: 30}
+
+	var renews int
+	rows, err := service.rollupBeforePrune(context.Background(), now, func() error {
+		renews++
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(fake.rollupFrom) < 2 {
+		t.Fatalf("backfill chunks = %d, want more than one", len(fake.rollupFrom))
+	}
+	if renews != len(fake.rollupFrom) {
+		t.Fatalf("renews = %d, chunks = %d: every chunk must renew first", renews, len(fake.rollupFrom))
+	}
+	if rows != int64(len(fake.rollupFrom)) {
+		t.Fatalf("rows = %d, chunks = %d", rows, len(fake.rollupFrom))
+	}
+}
+
+// A lost lease stops the rollup instead of continuing under another owner.
+func TestRollupStopsWhenLeaseRenewalFails(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Hour)
+	fake := &fakeStore{rollupRows: 1}
+	service := &Service{Store: fake, RetentionDays: 30}
+
+	_, err := service.rollupBeforePrune(context.Background(), now, func() error {
+		return errors.New("lease lost")
+	})
+	if err == nil || !strings.Contains(err.Error(), "renew lease") {
+		t.Fatalf("rollup error = %v", err)
+	}
+	if len(fake.rollupFrom) != 0 {
+		t.Fatalf("aggregated %d chunks after a lost lease", len(fake.rollupFrom))
 	}
 }

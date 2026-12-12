@@ -152,7 +152,7 @@ func usageProblem(w http.ResponseWriter, r *http.Request, p *usage.Problem) {
 }
 
 func usageRange(v url.Values, now time.Time) (store.UsageRange, error) {
-	result := store.UsageRange{To: now.UTC()}
+	result := store.UsageRange{To: now.UTC(), Now: now.UTC()}
 	var err error
 	if s := v.Get("to"); s != "" {
 		result.To, err = time.Parse(time.RFC3339, s)

@@ -591,16 +591,24 @@ func buildAttemptRows(inserted []usage.AcceptedEvent) []attemptRow {
 
 // markRollupDirty records every inserted event hour for the rollup worker.
 // The worker filters incomplete hours; marking all hours keeps late events
-// covered without a separate late-event heuristic.
+// covered without a separate late-event heuristic. One array statement keeps
+// the steady state, where every event lands in the current hour, from turning
+// into one hot upsert per inserted row.
 func markRollupDirty(ctx context.Context, tx pgx.Tx, events []usage.AcceptedEvent) error {
+	if len(events) == 0 {
+		return nil
+	}
 	seen := make(map[time.Time]struct{}, len(events))
+	hours := make([]time.Time, 0, len(events))
 	for _, obs := range events {
-		seen[obs.Event.OccurredAt.UTC().Truncate(time.Hour)] = struct{}{}
-	}
-	for hour := range seen {
-		if _, err := tx.Exec(ctx, `insert into usage_rollup_dirty_hours (bucket_start) values ($1) on conflict (bucket_start) do nothing`, hour); err != nil {
-			return err
+		hour := obs.Event.OccurredAt.UTC().Truncate(time.Hour)
+		if _, ok := seen[hour]; ok {
+			continue
 		}
+		seen[hour] = struct{}{}
+		hours = append(hours, hour)
 	}
-	return nil
+	_, err := tx.Exec(ctx, `insert into usage_rollup_dirty_hours (bucket_start)
+select unnest($1::timestamptz[]) on conflict (bucket_start) do nothing`, hours)
+	return err
 }

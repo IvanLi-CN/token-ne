@@ -28,7 +28,7 @@ func (s *Store) RollupUsage(ctx context.Context, from, to time.Time) (int64, err
 	tag, err := tx.Exec(ctx, `
 insert into usage_rollup_hourly (
  bucket_start, source, requested_model, resolved_model, upstream_id, downstream_key_id, reasoning_effort,
- requests, success_requests, failure_requests, cost_known_requests, total_tokens,
+ requests, success_requests, failure_requests, attempts, cost_known_requests, total_tokens,
  input_tokens, text_input_tokens, cached_input_tokens, cached_input_tokens_paired, input_tokens_paired,
  cache_write_tokens, audio_input_tokens, image_input_tokens, cached_image_input_tokens,
  output_tokens, text_output_tokens, reasoning_tokens, audio_output_tokens, image_output_tokens, cost_usd
@@ -38,6 +38,7 @@ select date_trunc('hour', occurred_at at time zone 'UTC') at time zone 'UTC',
  coalesce(sum(request_count),0),
  coalesce(sum(success_count),0),
  coalesce(sum(failure_count),0),
+ coalesce(sum(attempt_count),0),
  coalesce(sum(request_count) filter (where cost_usd is not null),0),
  coalesce(sum(total_tokens),0),
  coalesce(sum(input_tokens),0),
@@ -63,6 +64,7 @@ do update set
  requests = excluded.requests,
  success_requests = excluded.success_requests,
  failure_requests = excluded.failure_requests,
+ attempts = excluded.attempts,
  cost_known_requests = excluded.cost_known_requests,
  total_tokens = excluded.total_tokens,
  input_tokens = excluded.input_tokens,
