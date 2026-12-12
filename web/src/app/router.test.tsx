@@ -84,12 +84,25 @@ describe("application router", () => {
     expect(new URLSearchParams(router.state.location.search).get("scope")).toBe("live");
   });
   it("preserves a request deep link through the legacy requests redirect", async () => {
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(response(admin)));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((url: string) => {
+        if (url.startsWith("/api/requests?")) return Promise.resolve(response({ data: [] }));
+        if (url === "/api/requests/demo-request")
+          return Promise.resolve(
+            response({ error: { code: "not_found", message: "request not found" } }, 404),
+          );
+        if (url.startsWith("/api/upstreams") || url.startsWith("/api/models"))
+          return Promise.resolve(response({ data: [] }));
+        return Promise.resolve(response(admin));
+      }),
+    );
     const router = mount("/requests?request=demo-request");
     await waitFor(() => expect(router.state.location.pathname).toBe("/live/records"));
     const params = new URLSearchParams(router.state.location.search);
     expect(params.get("mode")).toBe("history");
     expect(params.get("request")).toBe("demo-request");
+    expect(await screen.findByRole("dialog", { name: "请求详情" })).toBeTruthy();
   });
   it("preserves the historical range through the legacy stats redirect", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(response(admin)));
