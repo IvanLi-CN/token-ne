@@ -41,24 +41,24 @@ afterEach(() => {
 });
 
 describe("HUB handoff window lifecycle", () => {
-  it("keeps the window open and reports completion after a save", () => {
+  it("closes the window once the save is confirmed", () => {
     const { hook, closeSpy } = setup();
     act(() => send("hub-companion:created", { id: "u1", name: "HUB upstream" }));
     expect(hook.result.current.done).toEqual({ name: "HUB upstream" });
-    // The save succeeded, so nothing may close the window behind the user's back;
-    // that is what produced the browser's "离开此网站？" prompt.
-    expect(closeSpy).not.toHaveBeenCalled();
+    // The handoff page renders the form without the drawer's beforeunload guard,
+    // so this close is not what produced the "离开此网站？" prompt.
+    expect(closeSpy).toHaveBeenCalledTimes(1);
   });
 
   it("does not cancel a finished handoff when the editor closes", () => {
-    const { hook, closeSpy, opener } = setup();
+    const { hook, opener } = setup();
     act(() => send("hub-companion:created", { id: "u1", name: "HUB upstream" }));
     act(() => hook.result.current.close());
+    // Closing the editor of a saved handoff must not archive the HUB Key.
     expect(opener.postMessage).not.toHaveBeenCalledWith(
       expect.objectContaining({ type: "token-ne:hub-cancel" }),
       expect.anything(),
     );
-    expect(closeSpy).not.toHaveBeenCalled();
   });
 
   it("still cancels and closes when the user abandons before saving", () => {
@@ -128,11 +128,11 @@ describe("HUB handoff window lifecycle", () => {
     );
   });
 
-  it("closes the window only when the user asks to", () => {
+  it("lets the user close a window the browser refused to close", () => {
     const { hook, closeSpy } = setup();
     act(() => send("hub-companion:created", { id: "u1", name: "HUB upstream" }));
-    expect(closeSpy).not.toHaveBeenCalled();
     act(() => hook.result.current.dismiss());
-    expect(closeSpy).toHaveBeenCalledTimes(1);
+    // One close from the automatic attempt, one from the explicit action.
+    expect(closeSpy).toHaveBeenCalledTimes(2);
   });
 });

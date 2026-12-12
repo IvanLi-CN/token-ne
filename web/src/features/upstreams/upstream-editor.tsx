@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { CheckCircle2, Loader2 } from "lucide-react";
-import { type FormEvent, useEffect, useRef, useState } from "react";
+import { type FormEvent, type ReactNode, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Button, ErrorState, Spinner } from "../../components/primitives";
 import { effectiveRequestCompression, requestCompressionAlgorithmOf } from "../../lib/compression";
@@ -46,6 +46,59 @@ import {
 
 export { timeouts } from "./upstream-editor-fields";
 
+/**
+ * The one upstream form, in either shell. `drawer` keeps the list's overlay and
+ * its close/discard affordances; `page` renders the same fields inline so a
+ * dedicated route can own the whole window (the HUB handoff popup) and close it
+ * after a save instead of relying on an overlay that blocks the close.
+ */
+export function UpstreamFormFrame({
+  frame,
+  title,
+  description,
+  onClose,
+  dirty,
+  pending,
+  children,
+}: {
+  frame: "drawer" | "page";
+  title: string;
+  description: string;
+  onClose: () => void;
+  dirty: boolean;
+  pending: boolean;
+  children: ReactNode;
+}) {
+  if (frame === "drawer") {
+    return (
+      <Editor
+        drawer
+        title={title}
+        description={description}
+        onClose={onClose}
+        pending={pending}
+        dirty={dirty}
+      >
+        {children}
+      </Editor>
+    );
+  }
+  return (
+    <section className="flex flex-col gap-4">
+      <header className="flex flex-wrap items-start justify-between gap-3">
+        <div className="flex flex-col gap-1">
+          <h1 className="text-xl font-semibold">{title}</h1>
+          <p className="text-sm text-muted-foreground">{description}</p>
+        </div>
+        <Button className="rounded-xl" type="button" disabled={pending} onClick={onClose}>
+          取消
+        </Button>
+      </header>
+      {children}
+    </section>
+  );
+}
+
 export function UpstreamEditor({
   upstream,
   draft,
@@ -53,6 +106,7 @@ export function UpstreamEditor({
   initialFetch,
   onSubmitOverride,
   lockConnection = false,
+  frame = "drawer",
   onClose,
   onSaved,
 }: {
@@ -62,6 +116,8 @@ export function UpstreamEditor({
   initialFetch?: ModelFetchState;
   onSubmitOverride?: (body: UpstreamInput & { api_key: string }) => Promise<void>;
   lockConnection?: boolean;
+  /** `drawer` keeps the overlay used by the list; `page` renders the same form inline. */
+  frame?: "drawer" | "page";
   onClose: () => void;
   onSaved: () => Promise<void>;
 }) {
@@ -263,8 +319,8 @@ export function UpstreamEditor({
 
   return (
     <>
-      <Editor
-        drawer
+      <UpstreamFormFrame
+        frame={frame}
         title={upstream ? "编辑上游" : "创建上游"}
         description="API Key 只写不读；保存时整体替换下面的列表。"
         onClose={closeEditor}
@@ -387,7 +443,7 @@ export function UpstreamEditor({
             </Button>
           </div>
         </form>
-      </Editor>
+      </UpstreamFormFrame>
       {toast &&
         createPortal(
           <div
