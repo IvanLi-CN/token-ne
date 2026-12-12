@@ -22,6 +22,10 @@
     {
       "workflow": "ci",
       "class": "excluded"
+    },
+    {
+      "workflow": "version-impact",
+      "class": "generic"
     }
   ],
   "excluded_workflows": [

@@ -31,7 +31,7 @@
 
 ### Release workflow
 
-`.github/workflows/release.yml` 使用 `workflow_dispatch` 的单一 `target` 输入，job graph 为：
+`.github/workflows/release.yml` 使用 `workflow_dispatch` 的单一 `target` 输入（`patch`、`minor`、`major`、`X.Y.Z`、`rc`、`X.Y.Z-rc.N`），job graph 为：
 
 ```text
 resolve -> tag -> (web, core-image) -> api-image -> publish
@@ -47,6 +47,18 @@ resolve -> tag -> (web, core-image) -> api-image -> publish
 - `resolve` 的 `Verify source and CI` 校验 `ci` 的**全部** required checks（`core`、`core-smoke`、`server`、`e2e-tools`、`closure`、`web`、`userscript`、`contracts`、`release-policy`），与 `.github/quality-gates.json` 的声明保持一致；同一 job 在 `always()` 下写出 `release-context` artifact（`repository`、`workflow`、`run_id`、`run_attempt`、`run_url`、`actor`、`event`、`target`、`source_sha`、`version`、`tag`、`recovery`；未解析时写 `unresolved`）。
 - `failure-context`：任一阶段失败时把 `release-context` 转存为 7 天的 `release-failure` artifact；不重试、不发布、不改 identity。
 - `notify-failure`：读取 `release-failure`，写出 metadata-only step summary。transport 为 GitHub 原生（run 失败即通过 GitHub 通知设置送达），选择记录在 `.github/release-failure-notification.json`，无 secret、无外部 notifier、不 checkout 调用方代码。
+
+### Pre-release channel
+
+- `ops/release/version_policy.py` 用同一 target 字段解析 final 与 `-rc.N`；符号 `rc` 从 baseline 的下一个 final 切出，序号按 base 递增，`rc.0` 非法。
+- 预发布 tag 不推进 trusted final baseline；`release.yml` 的 `publish` 在 `prerelease=true` 时跳过 `latest` 别名更新，并以 `--prerelease` 创建 Release。
+- `deploy-demo.yml` 在 `workflow_run` 路径上检测到预发布 tag 即跳过站点发布。
+- final 与预发布在 source 维度互斥；恢复仍只允许同一 identity 的 re-run。
+
+### Compatibility assessment
+
+- `.github/workflows/version-impact.yml` + `ops/release/version_impact.py` 生成 `version-impact.json`，记录 `public-api` 与 `persistent-state` 的 planned/current/verified 影响。
+- 该记录显式声明 `target_selection: out-of-scope`，不作为 required check、不写 `main`、不参与发布解析（`docs/specs/version-compatibility/SPEC.md`）。
 
 ### Quality gates
 

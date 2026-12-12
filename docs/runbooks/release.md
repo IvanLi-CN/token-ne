@@ -19,6 +19,8 @@
    - `minor`：向后兼容能力
    - `major`：破坏性变更
    - `X.Y.Z`：bootstrap 或明确版本
+   - `rc`：预发布，从 baseline 的下一个 final 切出 `-rc.N`
+   - `X.Y.Z-rc.N`：明确预发布版本
 2. 从仓库根目录触发：
 
 ```bash
@@ -52,6 +54,33 @@ curl -fsS https://$PUBLIC_DOMAIN/api/version
 ```
 
 返回值中的 `version` 必须等于 release version，`commit` 必须是本次 merge/source SHA 的前缀。
+
+## 预发布（`rc`）
+
+预发布用于在不推进生产的前提下验证完整发布链路。
+
+```bash
+gh workflow run release.yml --ref main -f target=rc
+```
+
+- 解析：`v1.24.2` 之上执行 `rc` 得到 `1.24.3-rc.1`；再次执行得到 `-rc.2`（按 base 下可达的最高序号递增）。
+- 不推进 trusted final baseline：`v1.24.3-rc.2` 存在时，final `patch` 仍解析为 `1.24.3`。
+- **`latest` 不移动**：预发布不会进入部署通道，控制面不会自动更新。
+- **demo 站点不跟随**：`deploy-demo.yml` 检测到预发布 tag 时直接跳过。
+- Release 带 `--prerelease` 标记，notes 记录 base baseline 与「`latest` 未移动」。
+- 互斥：同一个 source 只能发一种；带 final tag 的 source 不能发预发布，反之亦然。
+- 恢复：与 final 相同，只有在原 run 上 **Re-run all jobs**（`run_attempt > 1`）才能复用同一预发布 identity。
+
+## 兼容性评估（可选）
+
+`version-impact.yml` 记录 `public-api` 与 `persistent-state` 的兼容性结论，**不影响发布**：
+
+```bash
+gh workflow run version-impact.yml -f scope=public-api,persistent-state \
+  -f impact=minor -f reasoning="add optional field" -f state_applicable=false
+```
+
+它不是 required check，不写 `main`，不产生版本号；`version-impact.json` artifact 只供审查与 release note 参考。分类规则见 `docs/specs/version-compatibility/SPEC.md`。
 
 ## 版本解析
 
@@ -138,6 +167,8 @@ workflow 的 `Verify the served site` 步骤会做同样的检查，失败即报
 - 不把 `latest` 当作 release identity、回滚目标或审计事实；`latest` 只是部署通道。
 - 不从 `latest` 启动动态 core；动态 core 必须使用精确版本或 digest。
 - 不使用 `<semver>-<sha>` 作为生产镜像标签。
+- 不让预发布推进 `latest` 或触发 demo 部署；预发布不是可部署版本。
+- 不把兼容性评估当作发布目标的来源。
 - 不通过修改 `main` 或版本文件触发发布。
 - 不把产品版本写入 `protocol_version`、`config_schema_version` 或数据库迁移版本。
 - 发布失败后不要手工推送同名镜像覆盖 identity；先检查现有 tag、digest 和 OCI revision。

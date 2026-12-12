@@ -1,0 +1,106 @@
+name: version-impact
+
+# Records an optional SemVer compatibility classification for an explicitly
+# chosen scope. This is independent of the release route: it never selects a
+# release target, never acts as a required check, and never writes to the
+# default branch (see `semver-change-governance` and ADR 0051).
+on:
+  workflow_dispatch:
+    inputs:
+      scope:
+        description: "Comma-separated contracts: public-api, persistent-state"
+        required: true
+        default: "public-api,persistent-state"
+        type: string
+      base:
+        description: "Baseline ref; defaults to the newest reachable final tag"
+        required: false
+        type: string
+      head:
+        description: "Candidate ref; defaults to the dispatched commit"
+        required: false
+        type: string
+      impact:
+        description: "Owner-declared planned impact"
+        required: true
+        default: patch
+        type: choice
+        options:
+          - patch
+          - minor
+          - major
+      reasoning:
+        description: "Owner rationale for the planned impact"
+        required: true
+        type: string
+      state_applicable:
+        description: "Does the change touch durable state read by later versions?"
+        required: true
+        default: "false"
+        type: choice
+        options:
+          - "false"
+          - "true"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: version-impact-${{ github.sha }}
+  cancel-in-progress: true
+
+jobs:
+  assess:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Resolve base
+        id: refs
+        env:
+          BASE_INPUT: ${{ inputs.base }}
+          HEAD_INPUT: ${{ inputs.head }}
+        run: |
+          set -euo pipefail
+          head_sha=$(git rev-parse --verify "${HEAD_INPUT:-${GITHUB_SHA}}^{commit}")
+          if [ -n "${BASE_INPUT}" ]; then
+            base_ref="${BASE_INPUT}"
+          else
+            base_ref=$(git describe --tags --abbrev=0 \
+              --match 'v[0-9]*.[0-9]*.[0-9]*' "${head_sha}")
+          fi
+          echo "base=${base_ref}" >> "$GITHUB_OUTPUT"
+          echo "head=${head_sha}" >> "$GITHUB_OUTPUT"
+      - name: Build impact record
+        env:
+          BASE: ${{ steps.refs.outputs.base }}
+          HEAD_SHA: ${{ steps.refs.outputs.head }}
+          SCOPE: ${{ inputs.scope }}
+          IMPACT: ${{ inputs.impact }}
+          REASONING: ${{ inputs.reasoning }}
+          STATE_APPLICABLE: ${{ inputs.state_applicable }}
+        run: |
+          set -euo pipefail
+          python3 ops/release/version_impact.py \
+            --base "$BASE" \
+            --head "$HEAD_SHA" \
+            --contracts "$SCOPE" \
+            --impact "$IMPACT" \
+            --reasoning "$REASONING" \
+            --state-applicable "$STATE_APPLICABLE" \
+            --description "compatibility assessment dispatches ${GITHUB_RUN_ID}" \
+            > version-impact.json
+          {
+            echo '### Version impact'
+            echo
+            echo '```json'
+            jq '{contracts: .change.affected_contracts, planned: .classification.planned.impact, current: .classification.current.impact, verified: .classification.verified.impact, drift: .classification.current.scope_drift}' version-impact.json
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          jq -e '.usage.target_selection == "out-of-scope"' version-impact.json >/dev/null
+      - uses: actions/upload-artifact@v4
+        with:
+          name: version-impact
+          path: version-impact.json
+          retention-days: 30
