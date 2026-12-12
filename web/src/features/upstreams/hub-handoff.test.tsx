@@ -56,7 +56,7 @@ describe("HUB handoff window lifecycle", () => {
     act(() => hook.result.current.close());
     expect(opener.postMessage).not.toHaveBeenCalledWith(
       expect.objectContaining({ type: "token-ne:hub-cancel" }),
-      HUB,
+      expect.anything(),
     );
     expect(closeSpy).not.toHaveBeenCalled();
   });
@@ -90,10 +90,29 @@ describe("HUB handoff window lifecycle", () => {
     expect(hook.result.current.done).toBeNull();
   });
 
-  it("keeps the window open and the editor usable after a failed save", () => {
+  it("rejects the pending save and stays open when the parent reports a failure", async () => {
     const { hook, closeSpy } = setup();
-    act(() => send("hub-companion:error", { message: "上游创建失败" }));
-    // A retry stays possible only while the editor is still mounted.
+    const failure = await act(async (): Promise<Error | null> => {
+      const pending = hook.result.current.submit({
+        name: "HUB upstream",
+        kind: "api_key",
+        auth_style: "bearer",
+        base_url: "https://hub.linux.do",
+        api_key: "hub-llm-secret",
+        enabled: true,
+        models: [{ upstream_model_id: "gpt-4o", model_id: "gpt-4o", enabled: true }],
+        wire_protocol: null,
+        egress_proxy_id: null,
+      });
+      send("hub-companion:error", { message: "上游创建失败" });
+      return pending.then(
+        () => null,
+        (error: unknown) => error as Error,
+      );
+    });
+    // A swallowed error would leave the editor spinning until the 60s ack timeout.
+    expect(failure?.message).toContain("上游创建失败");
+    // A retry stays possible only while the window is still open.
     expect(hook.result.current.done).toBeNull();
     expect(closeSpy).not.toHaveBeenCalled();
   });
@@ -105,13 +124,14 @@ describe("HUB handoff window lifecycle", () => {
     // Dismissing a finished handoff must not archive the Key on the HUB side.
     expect(opener.postMessage).not.toHaveBeenCalledWith(
       expect.objectContaining({ type: "token-ne:hub-cancel" }),
-      HUB,
+      expect.anything(),
     );
   });
 
   it("closes the window only when the user asks to", () => {
     const { hook, closeSpy } = setup();
     act(() => send("hub-companion:created", { id: "u1", name: "HUB upstream" }));
+    expect(closeSpy).not.toHaveBeenCalled();
     act(() => hook.result.current.dismiss());
     expect(closeSpy).toHaveBeenCalledTimes(1);
   });

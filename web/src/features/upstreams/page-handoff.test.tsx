@@ -108,6 +108,18 @@ describe("handoff completion panel", () => {
     expect(screen.getByText(/「HUB upstream」已通过 token-ne 创建完成/)).toBeTruthy();
   });
 
+  it("refreshes the upstream list and focuses the result", async () => {
+    const { client } = renderPage(`/upstreams/new?hub_handoff=${HANDOFF}`);
+    prefill();
+    await screen.findByRole("heading", { name: "上游模型绑定" });
+    const invalidate = vi.spyOn(client, "invalidateQueries");
+    complete();
+    const heading = await screen.findByRole("heading", { name: "上游已创建" });
+    // The upstream is created on the HUB side, so nothing else refreshes this list.
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ["upstreams"] });
+    await waitFor(() => expect(document.activeElement).toBe(heading));
+  });
+
   it("lets the create form open again once the handoff URL is left behind", async () => {
     const { router } = renderPage(`/upstreams/new?hub_handoff=${HANDOFF}`);
     prefill();

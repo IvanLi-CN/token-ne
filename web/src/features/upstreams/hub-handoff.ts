@@ -66,9 +66,11 @@ export function useHubHandoff(createMatch: boolean) {
   const pending = useRef<HandoffPending | null>(null);
   useEffect(() => {
     if (!handoffId || !createMatch) return;
-    // Browsing back to the handoff URL after completion must not re-arm the ready
-    // ping: the parent already consumed the ack and is not driving the handshake.
-    if (settled.current) return;
+    // Browsing back to a completed handoff must not re-arm the ready ping: the
+    // parent already consumed the ack and stopped listening. Deliberately keyed on
+    // `done`, not `settled`: `settled` is also set by the cleanup cancel, and a
+    // handoff abandoned that way must re-arm so the 15s timeout can explain it.
+    if (done) return;
     const currentRun = ++run.current;
     const opener = window.opener;
     if (!opener) {
@@ -171,7 +173,7 @@ export function useHubHandoff(createMatch: boolean) {
       }, 0);
       finish(new Error("已关闭 HUB Companion 创建页。"));
     };
-  }, [handoffId, createMatch]);
+  }, [handoffId, createMatch, done]);
 
   const submit = (body: UpstreamInput & { api_key: string }) => {
     const opener = window.opener;
