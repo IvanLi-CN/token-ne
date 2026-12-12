@@ -4,7 +4,12 @@ import { MemoryRouter } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { LiveProvider } from "./context";
 import type { LiveConversation, LiveFrame, LiveTopicSpec, LiveUpstreamCard } from "./contract";
-import { ConversationCard, UpstreamLiveSection, WorkingSetSection } from "./panels-performance";
+import {
+  ConversationCard,
+  type SortKey,
+  UpstreamLiveSection,
+  WorkingSetSection,
+} from "./panels-performance";
 import {
   type LiveStreamOptions,
   type OpenLiveStream,
@@ -118,12 +123,16 @@ function workingSet(conversationsTick: string | null, upstreamsTick: string | nu
   };
 }
 
-function renderWorkSet(live: MockLive, initialEntries?: string[]) {
+function renderWorkSet(
+  live: MockLive,
+  initialEntries?: string[],
+  sort: SortKey = "last_invocation",
+) {
   setLiveTransport(live.open);
   return render(
     <MemoryRouter initialEntries={initialEntries}>
       <LiveProvider topics={topics}>
-        <WorkingSetSection sort="last_invocation" onSort={() => {}} limit={20} onLimit={() => {}} />
+        <WorkingSetSection sort={sort} onSort={() => {}} limit={20} onLimit={() => {}} />
       </LiveProvider>
     </MemoryRouter>,
   );
@@ -253,6 +262,12 @@ describe("conversation card structure", () => {
     renderWorkSet(mockLive(workingSet(TICK, TICK)));
     expect(await screen.findByText("demo-cache-1")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "上游" })).toBeNull();
+  });
+
+  it("carries the session sort into the conversation detail link", async () => {
+    renderWorkSet(mockLive(workingSet(TICK, TICK)), ["/live/sessions?sort=cost"], "cost");
+    const link = await screen.findByRole("link", { name: /打开会话 .* 详情/ });
+    expect(link.getAttribute("href")).toContain("?sort=cost");
   });
 });
 

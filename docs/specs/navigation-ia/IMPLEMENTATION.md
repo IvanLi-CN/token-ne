@@ -7,7 +7,7 @@ Web 已完成：7 项一级导航、共享实时工作区、总览/记录/分析
 ## 交付切片
 
 1. **共享实时工作区与路由骨架** — 已实现
-   - `features/live/params.tsx` 持有 URL 驱动的实时控件与 `LiveParamsProvider`；`features/live/workspace.tsx` 暴露 `LiveWorkspace` 与 `LiveSurfaceWorkspace`，两者都提供单一 `LiveProvider`。
+   - `features/live/params.tsx` 持有 URL 驱动的实时控件与 `LiveParamsProvider`；`features/live/workspace.tsx` 暴露唯一的 `LiveWorkspace`，为 `/`、`/live/*` 与 `/upstreams` 提供单一 `LiveProvider`。详情页共享该 provider，只按自身参数补充 topic。
    - `/`、`/live/*`、`/upstreams` 挂载同一个 workspace；详情页只按自身参数新增 topic，不重建共享连接。
    - 覆盖：`REQ-NAV-002`、`REQ-NAV-010`。
 
@@ -19,7 +19,7 @@ Web 已完成：7 项一级导航、共享实时工作区、总览/记录/分析
 3. **记录 + 上游合并** — 已实现
    - `/live/records` 使用 `mode=live|history`；历史侧内嵌原请求页，列偏好继续按 `requests` 与 `live.records` 分开。
    - `/live/records?mode=history&request=<id>` 为请求详情深链；`/requests` 重定向到该形式。
-   - `/upstreams` 使用 `presentation=live|list`，默认实时；列表侧内嵌原上游管理页，编辑子路由继续可用。会话页移除上游子视图。
+   - `/upstreams` 使用 `presentation=live|list`；一级导航进入实时，裸 `/upstreams` 重定向到 `?presentation=list`，并保留兼容查询。列表侧内嵌原上游管理页，编辑子路由继续可用。会话页移除上游子视图。
    - 覆盖：`REQ-NAV-004`、`REQ-NAV-005`、`REQ-NAV-008`。
 
 4. **导航收敛 + 访问密钥 + 收尾** — 已实现
@@ -38,7 +38,7 @@ Web 已完成：7 项一级导航、共享实时工作区、总览/记录/分析
 
 ## 验证入口
 
-- `web`：`bun run test`（83 文件 / 628 测试）、`bun run typecheck`、`bun run build`、`bunx playwright test`（7 个请求详情布局用例）。
+- `web`：`bun run test`（87 文件 / 654 测试）、`bun run typecheck`、`bun run build`、`bunx playwright test`（7 个请求详情布局用例）。
 - 路由与导航：`web/src/app/router.test.tsx`。
 - 实时连接与工作集：`web/src/features/live/page.test.tsx`、`web/src/features/live/panels-performance.test.tsx`。
 - demo：`web/src/demo/*.test.tsx`。

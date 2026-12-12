@@ -1,5 +1,5 @@
 import { ChevronLeft } from "lucide-react";
-import { Link } from "react-router";
+import { Link, useLocation } from "react-router";
 import { Tooltip } from "../../components/tooltip";
 
 /** The old working-set selector, kept for the legacy `/live` redirect mapping. */
@@ -25,7 +25,10 @@ export function BackLink({ to, label }: { to: string; label: string }) {
 
 /** 会话详情 returns to the session page. */
 export function BackToConversations() {
-  return <BackLink to="/live/sessions" label="返回会话列表" />;
+  const { search } = useLocation();
+  const sort = new URLSearchParams(search).get("sort");
+  const to = sort ? `/live/sessions?sort=${encodeURIComponent(sort)}` : "/live/sessions";
+  return <BackLink to={to} label="返回会话列表" />;
 }
 
 /** 上游详情 returns to the upstream live presentation it was opened from. */

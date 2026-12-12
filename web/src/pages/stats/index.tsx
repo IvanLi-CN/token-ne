@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router";
 import { Button, ErrorState, PageTitle, Spinner } from "../../components/primitives";
 import { Select } from "../../components/select";
@@ -25,9 +25,14 @@ const defaultRange: TimeRange = { preset: "全部历史" };
 
 export default function StatsPage({ embedded = false }: { embedded?: boolean }) {
   const [params, setParams] = useSearchParams();
+  const rangeParam = params.get("range");
   const range = timeRangeFromParams(params, defaultRange);
   const setRange = (next: TimeRange) =>
     setParams((current) => applyTimeRange(current, next), { replace: true });
+  useEffect(() => {
+    if (!rangeParam)
+      setParams((current) => applyTimeRange(current, defaultRange), { replace: true });
+  }, [rangeParam, setParams]);
   const [source, setSource] = useState("");
   const window = rangeWindow(range);
   // The equal-length window immediately before the selected one.

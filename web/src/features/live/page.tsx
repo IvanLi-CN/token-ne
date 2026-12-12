@@ -99,8 +99,3 @@ export function LiveViewPage({ view, title }: { view: LiveViewName; title: strin
     </>
   );
 }
-
-/** The old single-page live route is gone; this keeps direct imports harmless. */
-export default function LivePage() {
-  return <LiveViewPage view="conversations" title="会话" />;
-}

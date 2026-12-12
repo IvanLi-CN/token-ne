@@ -26,11 +26,13 @@ export function ConversationList({
   hasMore,
   limit,
   onLoadMore,
+  detailSearch = "",
 }: {
   conversations: LiveConversation[];
   hasMore: boolean;
   limit: number;
   onLoadMore: () => void;
+  detailSearch?: string;
 }) {
   const hostRef = useRef<HTMLUListElement | null>(null);
   const [width, setWidth] = useState(0);
@@ -135,7 +137,11 @@ export function ConversationList({
               }}
             >
               {row.items.map((conversation) => (
-                <ConversationCard key={conversation.key} conversation={conversation} />
+                <ConversationCard
+                  key={conversation.key}
+                  conversation={conversation}
+                  detailSearch={detailSearch}
+                />
               ))}
             </li>
           );

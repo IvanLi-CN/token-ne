@@ -61,6 +61,26 @@ describe("live page", () => {
     expect(screen.getAllByText("实时").length).toBeGreaterThan(0);
   });
 
+  it("keeps one live connection while switching top-level live pages", async () => {
+    const transport = mockTransport(basePayloads());
+    const { router } = renderLivePage(transport);
+    await screen.findByText("1,840");
+    expect(transport.calls.length).toBe(1);
+    for (const path of [
+      "/live/sessions",
+      "/live/records",
+      "/live/analytics",
+      "/live/operations",
+      "/upstreams",
+    ]) {
+      await act(async () => {
+        await router.navigate(path);
+      });
+      await waitFor(() => expect(router.state.location.pathname).toBe(path));
+    }
+    expect(transport.calls.length).toBe(1);
+  });
+
   it("shows one delegated tooltip for heatmap cells without native titles", async () => {
     const transport = mockTransport(basePayloads());
     const { container, router } = renderLivePage(transport);

@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { Activity } from "lucide-react";
-import { type CSSProperties, lazy, Suspense, useRef, useState } from "react";
+import { type CSSProperties, lazy, Suspense, useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import { type Column, DataTable } from "../../components/data-table";
 import { EmptyState, ErrorState, PageTitle, Spinner } from "../../components/primitives";
@@ -91,9 +91,14 @@ function Breakdown({ range, group }: { range: TimeRange; group: "model" | "upstr
 function HistoricalOverview() {
   const { zone } = useBusinessTimezone();
   const [params, setParams] = useSearchParams();
+  const rangeParam = params.get("range");
   const range = timeRangeFromParams(params, defaultRange);
   const setRange = (next: TimeRange) =>
     setParams((current) => applyTimeRange(current, next), { replace: true });
+  useEffect(() => {
+    if (!rangeParam)
+      setParams((current) => applyTimeRange(current, defaultRange), { replace: true });
+  }, [rangeParam, setParams]);
   const [metric, setMetric] = useState<Metric>("requests");
   const summary = useQuery({
     queryKey: [...queryKeys.overview(range), "summary"],

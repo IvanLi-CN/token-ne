@@ -83,6 +83,29 @@ describe("application router", () => {
     await waitFor(() => expect(router.state.location.pathname).toBe("/"));
     expect(new URLSearchParams(router.state.location.search).get("scope")).toBe("live");
   });
+  it("maps the legacy overview view to the live overview", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(response(admin)));
+    const router = mount("/live?view=overview");
+    await waitFor(() => expect(router.state.location.pathname).toBe("/"));
+    expect(new URLSearchParams(router.state.location.search).get("scope")).toBe("live");
+  });
+  it("maps the legacy conversations view to sessions", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(response(admin)));
+    const router = mount("/live?view=conversations");
+    await waitFor(() => expect(router.state.location.pathname).toBe("/live/sessions"));
+  });
+  it("maps the legacy records view to live records", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(response(admin)));
+    const router = mount("/live?view=records");
+    await waitFor(() => expect(router.state.location.pathname).toBe("/live/records"));
+    expect(new URLSearchParams(router.state.location.search).get("mode")).toBe("live");
+  });
+  it("maps the legacy insights view to live analytics", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(response(admin)));
+    const router = mount("/live?view=insights");
+    await waitFor(() => expect(router.state.location.pathname).toBe("/live/analytics"));
+    expect(new URLSearchParams(router.state.location.search).get("scope")).toBe("live");
+  });
   it("preserves a request deep link through the legacy requests redirect", async () => {
     vi.stubGlobal(
       "fetch",
@@ -349,14 +372,20 @@ describe("application router", () => {
         return Promise.resolve(response(admin));
       }),
     );
-    const router = mount("/upstreams");
+    const router = mount("/upstreams?demo=overview&demo_preset=default");
     await waitFor(() =>
       expect(new URLSearchParams(router.state.location.search).get("presentation")).toBe("list"),
     );
+    let params = new URLSearchParams(router.state.location.search);
+    expect(params.get("demo")).toBe("overview");
+    expect(params.get("demo_preset")).toBe("default");
     fireEvent.click(await screen.findByRole("button", { name: "实时" }));
     await waitFor(() =>
       expect(new URLSearchParams(router.state.location.search).get("presentation")).toBe("live"),
     );
+    params = new URLSearchParams(router.state.location.search);
+    expect(params.get("demo")).toBe("overview");
+    expect(params.get("demo_preset")).toBe("default");
   });
   it("renders the system settings subpage inside the system layout", async () => {
     vi.stubGlobal(
@@ -591,6 +620,20 @@ describe("shared boundaries", () => {
     mount("/live/analytics?scope=history&range=7d");
     const button = await screen.findByRole("button", { name: "近 7 天" });
     expect(button.getAttribute("aria-pressed")).toBe("true");
+  });
+  it("writes the default overview range into the URL", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(response(admin)));
+    const router = mount("/?scope=history");
+    await waitFor(() =>
+      expect(new URLSearchParams(router.state.location.search).get("range")).toBe("today"),
+    );
+  });
+  it("writes the default analytics range into the URL", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(response(admin)));
+    const router = mount("/live/analytics?scope=history");
+    await waitFor(() =>
+      expect(new URLSearchParams(router.state.location.search).get("range")).toBe("all"),
+    );
   });
   it("navigates the first command result with Enter", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(response(admin)));

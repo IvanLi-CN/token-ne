@@ -231,7 +231,13 @@ function TokenBreakdown({ conversation }: { conversation: LiveConversation }) {
   );
 }
 
-export function ConversationCard({ conversation }: { conversation: LiveConversation }) {
+export function ConversationCard({
+  conversation,
+  detailSearch = "",
+}: {
+  conversation: LiveConversation;
+  detailSearch?: string;
+}) {
   const navigate = useNavigate();
   const [expanded, setExpanded] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
@@ -239,10 +245,11 @@ export function ConversationCard({ conversation }: { conversation: LiveConversat
   const moreRef = useRef<HTMLButtonElement>(null);
   const recent = conversation.recent ?? [];
   const detailPath = conversationDetailPath(conversation);
+  const detailHref = detailPath ? `${detailPath}${detailSearch}` : null;
   const promptCacheKey = conversation.prompt_cache_key ?? null;
 
   const openDetail = () => {
-    if (detailPath) navigate(detailPath);
+    if (detailHref) navigate(detailHref);
   };
   // The card is one link plus its controls: the link is the whole-card hit
   // target and the chips row, the menu and the expander live outside it, so no
@@ -272,9 +279,9 @@ export function ConversationCard({ conversation }: { conversation: LiveConversat
     // `relative` is the containing block of the stretched link below: without
     // it the link would cover whatever ancestor happens to be positioned.
     <article className={`live-conversation${detailPath ? " is-navigable" : ""} relative`}>
-      {detailPath && (
+      {detailHref && (
         <Link
-          to={detailPath}
+          to={detailHref}
           className="absolute inset-0 rounded-[14px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[color:var(--accent)]"
           aria-label={`打开会话 ${promptCacheKey} 详情`}
           onKeyDown={openFromKey}
@@ -490,6 +497,7 @@ export function WorkingSetSection({
   const allConversations = conversations.payload?.conversations ?? [];
   const shownConversations = preview ? allConversations.slice(0, 4) : allConversations;
   const conversationCount = allConversations.length;
+  const detailSearch = sort === "last_invocation" ? "" : `?sort=${encodeURIComponent(sort)}`;
   return (
     <LiveSection
       id="live-working-set"
@@ -533,7 +541,11 @@ export function WorkingSetSection({
             {preview ? (
               <div className="live-conversation-grid">
                 {shownConversations.map((conversation) => (
-                  <ConversationCard key={conversation.key} conversation={conversation} />
+                  <ConversationCard
+                    key={conversation.key}
+                    conversation={conversation}
+                    detailSearch={detailSearch}
+                  />
                 ))}
               </div>
             ) : (
@@ -542,6 +554,7 @@ export function WorkingSetSection({
                 hasMore={conversations.payload?.has_more ?? false}
                 limit={limit}
                 onLoadMore={() => onLimit(Math.min(100, limit + 20))}
+                detailSearch={detailSearch}
               />
             )}
           </div>

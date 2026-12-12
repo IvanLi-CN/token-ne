@@ -12,7 +12,7 @@
 
 | 需求 | 状态 | 实现与证据 |
 | --- | --- | --- |
-| REQ-LIVE-001 | 导航由 navigation-ia 取代 | 原 `/live` 单页与五个二级视图已由 [`../navigation-ia/SPEC.md`](../navigation-ia/SPEC.md) 取代；实时通道、面板、时效与降级行为仍按本 spec 实现；共享 layout 与跨一级导航连接保持待 navigation-ia 落地。 |
+| REQ-LIVE-001 | 导航由 navigation-ia 取代 | 原 `/live` 单页与五个二级视图已由 [`../navigation-ia/SPEC.md`](../navigation-ia/SPEC.md) 取代；实时通道、面板、时效与降级行为仍按本 spec 实现；共享 layout 与跨一级导航连接已由 navigation-ia 的 `LiveWorkspace` 落地。 |
 | REQ-LIVE-002 | 已实现 | `server/internal/live/hub.go` 单一 SSE、`parseStream` topic/resume、15s 心跳、topic 级 `unavailable`；服务端帧顺序与客户端解析均有测试。 |
 | REQ-LIVE-003 | 已实现 | 每 topic 60s/512 帧/1MB replay 环、游标回放与缺口回 snapshot；2s→30s 退避、10 分钟停止、10s stale、2 分钟 offline、缓存快照由 `engine.test.ts` 覆盖。 |
 | REQ-LIVE-004 | 部分实现 | `core/src/live.rs` 200 条有界快照、溢出计数、guard 终态移除；控制面按 `request_id` 去重并在 5s 宽限后移除未知记录。在途记录的首次尝试亲和字段（`affinity_source`、`affinity_upstream_id`、`affinity_previous_upstream_id`）尚未落地。 |
