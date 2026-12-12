@@ -16,21 +16,32 @@ function response(body: unknown) {
   });
 }
 
-function renderPath(path: string, upstreams: unknown[] = []) {
+function renderPath(path: string, upstreams: unknown[] = [], opener = true) {
   vi.stubGlobal("close", vi.fn());
-  globalThis.fetch = vi.fn(async (url: string) => {
-    if (url === "/api/upstream-providers") return response({ version: 1, data: [] });
-    if (url === "/api/models") return response({ data: [] });
-    if (url === "/api/upstreams") return response({ data: upstreams });
-    if (url === "/api/cores/data-plane") {
-      return response({
-        stream_usage_injection: true,
-        affinity_standard_max_context_tokens: 50_000,
-      });
-    }
-    return response({ data: [], version: 1 });
-  }) as unknown as typeof globalThis.fetch;
-  Object.defineProperty(window, "opener", { value: { postMessage: vi.fn() }, configurable: true });
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string) => {
+      if (url === "/api/upstream-providers") return response({ version: 1, data: [] });
+      if (url === "/api/models") return response({ data: [] });
+      if (url === "/api/data-plane-settings") {
+        return response({
+          stream_usage_injection: true,
+          affinity_standard_max_context_tokens: 50_000,
+        });
+      }
+      // Upstreams are answered only for the exact list URL the page calls, so a
+      // changed query string cannot silently satisfy the missing-id guard below.
+      if (String(url) === "/api/upstreams") {
+        return response({ data: upstreams });
+      }
+      return response({ data: [], version: 1 });
+    }),
+  );
+  if (opener)
+    Object.defineProperty(window, "opener", {
+      value: { postMessage: vi.fn() },
+      configurable: true,
+    });
   const client = createQueryClient();
   client.setDefaultOptions({ queries: { retry: false }, mutations: { retry: false } });
   const router = createMemoryRouter(
@@ -100,8 +111,21 @@ describe("HUB handoff page", () => {
 
   it("does not fall back to creating an upstream for an unknown edit id", async () => {
     renderPath("/upstreams/hub-handoff/missing/edit", []);
-    // Create mode would add a second upstream for a stale or archived id.
-    expect(await screen.findByText(/该上游不存在或已归档/)).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "保存上游" })).toBeNull();
+    // Create mode would add a second upstream for a stale or archived id, so the
+    // form must not appear at all — the old bug rendered the create form here.
+    expect(
+      await screen.findByText(/该上游不存在或已归档；请回到 HUB Companion 重新选择/),
+    ).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "创建上游" })).toBeNull();
+    expect(screen.queryByRole("heading", { name: "编辑上游" })).toBeNull();
+  });
+
+  it("keeps a single page title when the prefill fails", async () => {
+    // No opener: the hook reports the failure and the page shows it as a header.
+    renderPath(`/upstreams/hub-handoff/new?hub_handoff=${HANDOFF}`, [], false);
+    expect(await screen.findByText(/未找到 HUB Companion 父窗口/)).toBeTruthy();
+    // `PageTitle` and `PageHeader` both own `#page-title`; rendering both pointed
+    // `getElementById` at the hidden one.
+    expect(document.querySelectorAll("#page-title")).toHaveLength(1);
   });
 });

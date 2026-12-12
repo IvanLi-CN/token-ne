@@ -21,7 +21,8 @@ async function open(page: Page, path: string, size: { width: number; height: num
 
 async function overflow(page: Page) {
   return page.evaluate(() => {
-    const limit = window.innerWidth;
+    // clientWidth, not innerWidth: a scrollbar would widen the tolerance by its own width.
+    const limit = document.documentElement.clientWidth;
     return {
       doc: [document.documentElement.scrollWidth, document.documentElement.clientWidth],
       outside: [...document.querySelectorAll("main#main-content *")]

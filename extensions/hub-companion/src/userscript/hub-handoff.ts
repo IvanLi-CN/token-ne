@@ -234,6 +234,8 @@ export class HubHandoff {
     const id = handoffId();
     // The hub-handoff page renders the form without the list and without the
     // drawer shell, so the window can close itself once the save is confirmed.
+    // This literal is shipped with the web app in one release (`make hub-userscript`
+    // embeds the build into the server), so it moves with web/src/app/router.tsx.
     const url = `${origin}/upstreams/hub-handoff/new?hub_handoff=${encodeURIComponent(id)}`;
     const popup = this.deps.pageWindow.open(
       url,

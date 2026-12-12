@@ -51,8 +51,10 @@ export default function UpstreamHubHandoffPage() {
     : undefined;
 
   const leave = () => {
-    handoff.close();
-    if (!handoff.handoffId) void navigate("/upstreams", { replace: true });
+    // `close()` is the handoff cancel path: without a handoff it would post a
+    // cancel for no flow and close a window it did not open.
+    if (handoff.handoffId) handoff.close();
+    else void navigate("/upstreams", { replace: true });
   };
 
   if (!createMatch && !editMatch) {
@@ -62,14 +64,17 @@ export default function UpstreamHubHandoffPage() {
     return <ErrorState message="上游加载失败。" onRetry={() => void upstreams.refetch()} />;
   }
   if (createMatch && handoff.handoffId && !handoff.prefill) {
+    // `PageHeader` and `PageTitle` both emit `#page-title`; rendering them
+    // together would duplicate the id and point focus at the hidden one.
+    if (handoff.error) {
+      return (
+        <PageHeader eyebrow="Upstreams" title="无法获取上游配置" description={handoff.error} />
+      );
+    }
     return (
       <>
         <PageTitle title="上游配置" />
-        {handoff.error ? (
-          <PageHeader eyebrow="Upstreams" title="无法获取上游配置" description={handoff.error} />
-        ) : (
-          <Spinner label="正在等待 HUB Companion 预填信息" />
-        )}
+        <Spinner label="正在等待 HUB Companion 预填信息" />
       </>
     );
   }
@@ -106,10 +111,10 @@ export default function UpstreamHubHandoffPage() {
         initialCapabilities={createMatch ? initialCapabilities : undefined}
         initialFetch={initialFetchState}
         onSubmitOverride={createMatch && handoff.handoffId ? handoff.submit : undefined}
-        lockConnection={Boolean(handoff.handoffId)}
+        lockConnection={Boolean(createMatch && handoff.handoffId)}
         onClose={leave}
         onSaved={
-          handoff.handoffId
+          createMatch && handoff.handoffId
             ? async () => {
                 handoff.settle();
               }
