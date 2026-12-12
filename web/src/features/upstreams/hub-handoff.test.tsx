@@ -68,6 +68,41 @@ describe("HUB handoff window lifecycle", () => {
     expect(closeSpy).toHaveBeenCalled();
   });
 
+  it("closes the window when HUB Companion cancels the flow", () => {
+    const { hook, closeSpy } = setup();
+    // Prefill must land first: that is when the editor replaces the waiting panel,
+    // so the cancel notice is not visible and the window is the only feedback.
+    act(() =>
+      send("hub-companion:prefill", {
+        name: "HUB upstream",
+        base_url: "https://hub.linux.do",
+        api_key: "hub-llm-secret",
+        capabilities: [],
+        candidates: [],
+      }),
+    );
+    act(() => send("hub-companion:canceled"));
+    // The parent has stopped listening; a window left open would hang a later save.
+    expect(closeSpy).toHaveBeenCalledTimes(1);
+    expect(hook.result.current.done).toBeNull();
+  });
+
+  it("keeps the window open and the editor usable after a failed save", () => {
+    const { hook, closeSpy } = setup();
+    act(() => send("hub-companion:error", { message: "上游创建失败" }));
+    // A retry stays possible only while the editor is still mounted.
+    expect(hook.result.current.done).toBeNull();
+    expect(closeSpy).not.toHaveBeenCalled();
+  });
+
+  it("clears the completion state when the handoff ends", () => {
+    const { hook, closeSpy } = setup();
+    act(() => send("hub-companion:created", { id: "u1", name: "HUB upstream" }));
+    expect(hook.result.current.done).toEqual({ name: "HUB upstream" });
+    act(() => hook.result.current.dismiss());
+    expect(closeSpy).toHaveBeenCalledTimes(1);
+  });
+
   it("closes the window only when the user asks to", () => {
     const { hook, closeSpy } = setup();
     act(() => send("hub-companion:created", { id: "u1", name: "HUB upstream" }));
