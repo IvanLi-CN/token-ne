@@ -102,7 +102,7 @@ describe("HubHandoff", () => {
     handoff.open();
     const url = (fake.pageWindow.open as ReturnType<typeof vi.fn>).mock.calls[0]?.[0] as string;
     const id = new URL(url).searchParams.get("hub_handoff");
-    expect(url).toContain("https://token.example.com/upstreams/new?hub_handoff=");
+    expect(url).toContain("https://token.example.com/upstreams/hub-handoff/new?hub_handoff=");
     expect(id).toBeTruthy();
 
     fake.emit({ type: "token-ne:hub-ready", handoff: id });

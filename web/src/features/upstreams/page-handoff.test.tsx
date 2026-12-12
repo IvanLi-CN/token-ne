@@ -125,15 +125,6 @@ describe("handoff completion panel", () => {
     await waitFor(() => expect(document.activeElement).toBe(heading));
   });
 
-  it("renders the form as a page, not a drawer, when the URL asks for it", async () => {
-    renderPage("/upstreams/new?frame=page");
-    // No handoff: the create route opens the form directly. A page frame renders
-    // it inline, so a popup can close itself after saving.
-    const heading = await screen.findByRole("heading", { name: "创建上游" });
-    expect(heading.closest("[role='dialog']")).toBeNull();
-    expect(screen.getByRole("button", { name: "取消" })).toBeTruthy();
-  });
-
   it("keeps the drawer overlay for the plain create route", async () => {
     renderPage("/upstreams/new");
     await screen.findByRole("heading", { name: "创建上游" });

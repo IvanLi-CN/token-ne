@@ -83,20 +83,10 @@ export function UpstreamFormFrame({
       </Editor>
     );
   }
-  return (
-    <section className="flex flex-col gap-4">
-      <header className="flex flex-wrap items-start justify-between gap-3">
-        <div className="flex flex-col gap-1">
-          <h1 className="text-xl font-semibold">{title}</h1>
-          <p className="text-sm text-muted-foreground">{description}</p>
-        </div>
-        <Button className="rounded-xl" type="button" disabled={pending} onClick={onClose}>
-          取消
-        </Button>
-      </header>
-      {children}
-    </section>
-  );
+  // A page owns its own heading and actions; the shell only lays the form out.
+  // Rendering a second title here would duplicate the route's page header, and a
+  // "取消" in the corner is not how this product ends a form.
+  return <section className="flex flex-col gap-4">{children}</section>;
 }
 
 export function UpstreamEditor({

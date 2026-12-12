@@ -232,7 +232,9 @@ export class HubHandoff {
       return;
     }
     const id = handoffId();
-    const url = `${origin}/upstreams/new?hub_handoff=${encodeURIComponent(id)}`;
+    // The hub-handoff page renders the form without the list and without the
+    // drawer shell, so the window can close itself once the save is confirmed.
+    const url = `${origin}/upstreams/hub-handoff/new?hub_handoff=${encodeURIComponent(id)}`;
     const popup = this.deps.pageWindow.open(
       url,
       "token-ne-hub-upstream",
