@@ -25,7 +25,7 @@
 
 ## Related Changes
 
-- None. Record PR, commit, review, and compatibility references here; do not add task history to `SPEC.md`.
+- 2026-12-11：一级导航与页面归属迁移到 [`../navigation-ia/SPEC.md`](../navigation-ia/SPEC.md)；`/live` 单页与 `view` 查询参数不再有效，实时通道、面板与时效契约继续由本 spec 承载。
 
 ## References
 

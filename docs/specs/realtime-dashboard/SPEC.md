@@ -5,16 +5,16 @@
 ## Context and Scope
 
 - Context: 控制面已有个请求终态落库的用量事实，但总览与统计都以 60 秒轮询读取聚合结果，且核心只暴露 `inflight` 计数。owner 需要一套 cvm 级完整的实时界面：看见正在发生的请求、当前消费速率、模型与上游表现、工作集、错误原因和系统新鲜度，并以 SSE 保证浏览器侧时效。
-- In scope: 新增 `/live` 页面；单一认证 SSE 通道；core 在途请求活跃快照；控制面 500ms 差量聚合；可选 `prompt_cache_key` 元数据；Dashboard + Live 的全部可迁移能力（KPI、趋势、在途时间线、热图、模型性能、工作集、实时记录、错误原因、路由尝试、出站代理运行态、数据新鲜度）；断线恢复、陈旧与离线状态；限流与容量边界；demo 与测试证据。
-- Out of scope: 请求/响应正文留证与正文面板、Prompt 内容检索、会话回放、可搜索的会话历史页与无锚点的跨会话列表、账号池管理、Xray 节点管理、cvm 专有的账号池与代理解析实体页、长期历史统计（仍在“统计”页）、告警与通知、多租户与 RBAC、PWA 与移动端原生安装。
+- In scope: 实时工作区（总览、会话、记录、分析、运行态与上游的实时面板）；单一认证 SSE 通道；core 在途请求活跃快照；控制面 500ms 差量聚合；可选 `prompt_cache_key` 元数据；Dashboard + Live 的全部可迁移能力（KPI、趋势、在途时间线、热图、模型性能、工作集、实时记录、错误原因、路由尝试、出站代理运行态、数据新鲜度）；断线恢复、陈旧与离线状态；限流与容量边界；demo 与测试证据。
+- Out of scope: 请求/响应正文留证与正文面板、Prompt 内容检索、会话回放、可搜索的会话历史页与无锚点的跨会话列表、账号池管理、Xray 节点管理、cvm 专有的账号池与代理解析实体页、长期历史统计（归属分析页的历史范围）、告警与通知、多租户与 RBAC、PWA 与移动端原生安装。
 - Out of scope（续）: cvm 的开发者性能诊断浮层、账号池分组/配额/健康评分、PWA 离线壳；这些不属于 token-ne 的产品能力。
 
 ## Terms and Interfaces
 
-- `Live view`（实时视图）：`/live` 页面，展示在途请求、近期完成事件与运行态；不承担历史区间分析。
+- `Live view`（实时视图）：**Live workspace** 中的一个实时页面或实时范围；不再是一个独立的 `/live` 单页或二级视图容器。
 - `In-flight request`（在途请求）：已进入 **Core**、尚未到达终态的下游请求；注册发生在认证与路由之后，本地拒绝不属于在途请求。
 - `Active snapshot`（活跃快照）：某个 **Core** 当前在途请求的有界只读列表；属于瞬时观测，不持久化。
-- `Live records`（实时记录）：`Live view` 的「记录」视图，默认展示在途请求与最近 5 分钟终态记录；与 `Request log` 共用列语义，但不做历史区间分析。
+- `Live records`（实时记录）：**Records** 页的实时模式，默认展示在途请求与最近 5 分钟终态记录；与 `Request log` 共用列语义，但不做历史区间分析。
 - `Terminal record`（终态记录）：已落库的终态用量行；在 `Live records` 中作为非在途行出现，既可能是网关事件，也可能是导入用量桶。
 - `Terminal-only mode`（仅终态模式）：`Live records` 的视图开关，只显示终态记录并隐藏在途请求。
 - `Paused live records`（暂停实时记录）：`Live records` 的视图状态，冻结行集合但不冻结已有行的状态更新；仅因视图筛选不可见的行不标记“状态未知”。
@@ -23,20 +23,19 @@
 - `Affinity summary`（亲和摘要）：**Live conversation** 每个模型的 **Effective affinity target**、绑定来源与 **Affinity switch** 瞬态；只来自 5 分钟工作集快照与当前绑定快照，不包含历史会话。
 - `Effective affinity target`（有效亲和目标）：该会话模型绑定优先的展示目标；精确桶优先，否则 fallback，否则“待分配”。它是展示与亲和统计口径，不是本次尝试的实际上游。
 - `Affinity switch`（亲和切换）：自动精确桶的目标与最近一次实际尝试的上游不一致，且 **Affinity source** 为 `temporary_failover`、`fault_failover` 或 `tier_preference` 的瞬态；下一次终态尝试回到精确桶目标（故障接管或档位偏好切换则为新绑定目标）时结束。
-- `Data freshness`（数据新鲜度）：事件发生到出现在 **Live view** 之间的时效；以最后事件时间、摄入延迟和连接状态表达。
+- `Data freshness`（数据新鲜度）：事件发生到出现在 **Live workspace** 页面之间的时效；以最后事件时间、摄入延迟和连接状态表达。
 - `Live channel`（实时通道）：已认证的单一 SSE 连接，按 topic 下发 snapshot、replay 与 live 更新。
-- Interfaces: `GET /api/events`（SSE）、`GET /internal/v1/live`（core 活跃快照）、`usage_events.prompt_cache_key`、`/live` 前端路由、`/live/conversations/:downstreamKeyId/:encodedPromptCacheKey`、`/live/upstreams/:id`、`GET /api/affinity-bindings/{downstream_key_id}/{encodedPromptCacheKey}/requests`、`live.upstream-detail`（上游详情的对话/模型页与 3×4 批量指标）、`live.conversations` 与 `live.upstreams` 的亲和摘要字段、demo runtime 的 `/api/events` mock。
+- Interfaces: `GET /api/events`（SSE）、`GET /internal/v1/live`（core 活跃快照）、`usage_events.prompt_cache_key`、`/live/sessions`、`/live/records`、`/live/analytics`、`/live/operations`、`/`（总览实时范围）、`/upstreams?presentation=live`（上游实时展示形式）前端路由（页面归属见 [`../navigation-ia/SPEC.md`](../navigation-ia/SPEC.md)）、`/live/conversations/:downstreamKeyId/:encodedPromptCacheKey`、`/live/upstreams/:id`、`GET /api/affinity-bindings/{downstream_key_id}/{encodedPromptCacheKey}/requests`、`live.upstream-detail`（上游详情的对话/模型页与 3×4 批量指标）、`live.conversations` 与 `live.upstreams` 的亲和摘要字段、demo runtime 的 `/api/events` mock。
 
 ## Requirements
 
 ### REQ-LIVE-001
 
-- 主导航 MUST 在“总览”之后新增“实时”，路径 `/live`；页面 MUST 使用视觉隐藏的 h1。
-- 实时页 MUST 分为“概览/会话/记录/分析/运行态”五个二级视图，切换写入 `view` 查询参数；概览只保留当前 KPI、活动/在途与工作集/实时记录的 4/5 条预览，会话与记录承载完整列表，分析放模型性能/错误原因/热图，运行态放完整数据链、路由、出站代理与核心。概览/会话/记录/分析顶部 MUST 只显示一行新鲜度摘要，完整详情在运行态。
-- “总览”与“统计” MUST 保持现有历史职责与轮询节奏；实时能力 MUST NOT 替换或隐藏二者。
-- 窄屏 MUST 通过全局抽屉进入该页；主导航顺序 MUST 稳定，不因实时状态自动重排。
-- Inputs: 主导航、路由表、视口宽度。
-- Outputs: 可达的 `/live` 页面、五个二级视图与稳定的导航。
+- 一级导航、页面归属、URL 与合并边界 MUST 遵循 [`../navigation-ia/SPEC.md`](../navigation-ia/SPEC.md)；本规范不再定义 `/live` 单页与 `view` 查询参数。
+- 实时工作区 MUST 复用共享 layout 与单一 **Live channel**；切换一级导航 MUST NOT 重建连接或丢失在途快照。
+- 总览、会话、记录、分析、运行态与上游的实时面板 MUST 继续满足本规范下述 topic、时效、降级、暂停、插入与可访问性要求。
+- Inputs: 一级导航、路由表、共享实时工作区、视口宽度。
+- Outputs: 稳定的实时数据行为与可达的实时页面。
 - covers: `../../prd.md#fr-28-实时管理界面`
 
 ### REQ-LIVE-002
@@ -87,7 +86,7 @@
 - Core MUST 从请求中采集可选 `prompt_cache_key`；显式键均无有效值时 MUST 回退请求头 `x-session-id`。使用量事实一并落库；该字段 MUST 只作为元数据，用于 **Live conversation** 聚合与会话亲和键，MUST NOT 携带或推导正文。
 - Core MUST 去除首尾空白、把空字符串归一化为 `null`、把超过 256 字符的值截断到 256 字符；同一归一化值用于 **Live conversation** 与 **Affinity key**。控制面 MUST NOT 仅因该字段拒绝整条用量事件，也 MUST NOT 让它参与费用或权限计算。
 - **Live conversation** 的键 MUST 为 `(downstream_key_id, prompt_cache_key)`；显式键与 `x-session-id` 均缺失或归一化为空的请求 MUST NOT 进入 `live.conversations` 会话列表，也 MUST NOT 被合并。这些单请求仍通过 `live.active` 与 `live.records` 展示。
-- **Working set** MUST 覆盖在途请求与最近 5 分钟完成事件；实时页 MUST NOT 提供可搜索的独立会话历史页或无锚点的跨会话列表。会话/上游详情页的 scoped 调用记录 MUST 只针对单一已寻址实体，且 MUST NOT 成为历史会话检索入口；上游详情的 5 分钟工作集对话/模型列表 MUST 锚定该上游，MUST NOT 跨上游汇总。
+- **Working set** MUST 覆盖在途请求与最近 5 分钟完成事件；会话页 MUST NOT 提供可搜索的独立会话历史页或无锚点的跨会话列表。会话/上游详情页的 scoped 调用记录 MUST 只针对单一已寻址实体，且 MUST NOT 成为历史会话检索入口；上游详情的 5 分钟工作集对话/模型列表 MUST 锚定该上游，MUST NOT 跨上游汇总。
 - 会话聚合 MUST NOT 跨越下游 Key，MUST NOT 把不同 `prompt_cache_key` 合并。
 - Inputs: 请求字段、`x-session-id`、用量事件、`downstream_key_id`。
 - Outputs: 只包含真实 key 的实时会话卡片；单请求只出现在在途与记录视图。
@@ -121,7 +120,7 @@
 - 列表 MUST 支持模型、解析后模型、上游、状态、下游 Key、来源筛选；筛选变化 MUST 立即重新订阅或重新查询；在途行的筛选由 REQ-LIVE-031 定义。
 - 模型、解析后模型、上游与下游 Key MUST 都是可搜索的下拉选择；触发器 MUST 只显示当前值与箭头，搜索框 MUST 位于下拉面板内而不是触发器本体；搜索 MUST 匹配上游名称或记录 ID、Key 名称或记录 ID 或 key 值（模型按模型 ID），并 MUST 提交所选记录的 ID 而不是输入文本。
 - 点击终态行 MUST 打开详情抽屉，显示端点、请求/解析/上游模型、上游、尝试次数、TTFT、总耗时、上游 TTFB、token 维度、费用、结果分类、错误分类/码、状态码改写、字节数与出站方式。
-- 详情 MUST NOT 显示请求/响应正文或请求头；MUST 提供跳转到“请求”页的入口。
+- 详情 MUST NOT 显示请求/响应正文或请求头；MUST 提供跳转到记录页历史模式的入口（`/live/records?mode=history&request=<request_id>`）。
 - 实时记录区 MUST 提供终态记录序列的请求量/Token/费用迷你趋势；图表口径 MUST 与活动图一致，样式遵循 `../../../DESIGN.md` 的趋势图几何。
 - Inputs: 用量终态事件、活跃快照、请求明细接口、筛选条件。
 - Outputs: 可暂停的实时列表与元数据详情。
@@ -165,7 +164,7 @@
 - 路由视图 MUST 按解析后模型展示候选上游、实际选中上游、尝试序号、重试原因、状态码改写与出站方式。
 - MUST 提供 15m/1h/6h/24h 窗口与最多 100 条决策记录；记录快照中的候选状态只有可用与协议降级（`protocol_demoted`），被排除的绑定以 `excluded.reason` 在请求详情展示；重算候选仍可显示禁用与代理不可用。
 - 路由视图 MUST NOT 引入账号池、权重或健康评分语义；`routing.route_trace` 启用且决策带有记录快照时，候选、排除原因与尝试链 MUST 使用记录事实；`routing.route_trace` 关闭时，轨迹专用读面 MUST 显示已关闭状态，MUST NOT 读取已存轨迹事实；仅当功能启用且决策没有记录快照（旧事件、旧 core）时才 MAY 使用按当前配置重算的候选，重算候选 MUST 按上游 ID 与上游模型 ID 稳定升序展示，并 MUST 标注“重算”，MUST NOT 被宣称成决策时快照。契约见 [`../route-trace/SPEC.md`](../route-trace/SPEC.md)。
-- 点击决策 MUST 打开路由决策抽屉；抽屉 MUST 保留候选、尝试与重试上下文，并提供 `/requests?request=<request_id>` 入口。
+- 点击决策 MUST 打开路由决策抽屉；抽屉 MUST 保留候选、尝试与重试上下文，并提供 `/live/records?mode=history&request=<request_id>` 入口。
 - Inputs: 活跃快照的尝试状态、终态事件的尝试字段、`downstream_key_id`、`affinity_source`、`affinity_epoch`、`affinity_generation`、`affinity_upstream_id`、已持久化的 `prompt_cache_key`（与亲和键同一归一化值）、解析后模型、当前绑定、上游与代理资格。
 - Outputs: 模型/上游泳道时间线与决策记录列表。
 - covers: `../../prd.md#fr-28-实时管理界面`
@@ -174,7 +173,7 @@
 
 - 出站代理运行态 MUST 显示可操作/绑定的出站代理的运行态（`pending|swapping|ready|degraded|disabled`）、有效启用状态、绑定上游数、最近测试结果、最近错误与 5m/1h/24h 直连/代理请求数。
 - 出站代理不可用时 MUST 明确显示受影响上游没有候选；MUST NOT 显示为直连或隐藏绑定。
-- 面板 MUST NOT 提供 Xray 节点管理、订阅导入或测速操作；管理入口属于 `系统 -> 代理`，Upstreams 只保留绑定选择器与跳转链接。
+- 面板 MUST NOT 提供 Xray 节点管理、订阅导入或测速操作；管理入口属于 `系统 -> 代理`，上游列表展示形式（含编辑页）只保留绑定选择器与跳转链接。
 - 每个展示的出站代理 MUST 提供 5m/1h/24h/7d 直连/代理请求趋势；无数据时 MUST 显示空态，MUST NOT 绘制零值趋势。面板最多展示 200 条，并按 degraded、bound、有效启用、其余 profile 的顺序稳定选择；序列化后 MUST 不超过实时单帧字节预算，超出时丢弃末尾档案并返回 `truncated` 计数。
 - Inputs: 出站代理与运行态、用量归属、测试结果。
 - Outputs: 可定位退化出站代理的运行态面板。
@@ -184,7 +183,7 @@
 
 - 页面 MUST 提供数据新鲜度条：最后事件时间、摄入延迟、spool 未确认事件数/字节/最早未确认时间、各 core 心跳年龄、配置 revision 与在途计数、SSE 连接状态、跳过帧与活跃快照溢出计数。
 - 任一实例不可达或字段缺失 MUST 显示“未知”并附年龄，MUST NOT 用旧值冒充当前值。
-- 新鲜度条 MUST 链接到 Cores 与请求页，便于继续排障。
+- 新鲜度条 MUST 链接到 Cores 与记录页历史模式（`/live/records?mode=history`），便于继续排障。
 - Inputs: `/api/cores`、spool 摘要、摄入指标、Live channel 状态。
 - Outputs: 可解释的数据新鲜度与系统运行态。
 - covers: `../../prd.md#fr-28-实时管理界面`
@@ -216,7 +215,7 @@
 - `prefers-reduced-motion: reduce` MUST 停用非必要动画与自动滚动；MUST NOT 依赖 hover 表达状态。
 - 状态 MUST 同时使用文字或形状，MUST NOT 只用颜色。
 - Inputs: 键盘、读屏、减少动态效果偏好。
-- Outputs: 可访问的实时页与连接反馈。
+- Outputs: 可访问的实时工作区页面与连接反馈。
 - covers: `../../prd.md#fr-28-实时管理界面`
 
 ### REQ-LIVE-019
@@ -231,12 +230,12 @@
 
 ### REQ-LIVE-020
 
-- Web demo MUST 提供实时页场景与预设：默认活跃、无请求、stale、offline、topic 不可用、多会话、core 不可达、代理退化。
+- Web demo MUST 提供实时工作区场景与预设：默认活跃、无请求、stale、offline、topic 不可用、多会话、core 不可达、代理退化。
 - mock MUST 在首次渲染前安装 `/api/events` 拦截，未覆盖的 topic MUST fail-closed，MUST NOT 回退真实网络。
 - MUST 覆盖连接/重连、暂停、筛选、空/陈旧/离线、会话展开与抽屉；MUST 产出真实页面快照证据。
 - demo 数据 MUST 为合成数据，MUST NOT 含真实凭据、上游、管理员或用量。
 - Inputs: demo runtime、场景/预设、URL 状态。
-- Outputs: 可审阅的实时页证据与稳定的 mock。
+- Outputs: 可审阅的实时工作区证据与稳定的 mock。
 - covers: `../../prd.md#fr-28-实时管理界面`
 
 ### REQ-LIVE-021
@@ -260,7 +259,7 @@
 ### REQ-LIVE-023
 
 - Core MUST 在 `/internal/v1/meta` 声明实时快照能力与版本；控制面 MUST 只向声明该能力的实例请求 `/internal/v1/live`。
-- 未声明能力的旧 core MUST 继续服务既有流量与用量上报；实时页 MUST 对该实例显示“不支持在途快照”，MUST NOT 阻止升级或改变权重。
+- 未声明能力的旧 core MUST 继续服务既有流量与用量上报；运行态页 MUST 对该实例显示“不支持在途快照”，MUST NOT 阻止升级或改变权重。
 - 新 core 的实时快照 MUST NOT 改变配置 revision、spool 语义或终态用量合同。
 - Inputs: core 能力声明、滚动升级。
 - Outputs: 兼容旧 core 的实时视图与安全升级。
@@ -269,7 +268,7 @@
 ### REQ-LIVE-024
 
 - 本主题 MUST NOT 采集、存储或展示请求/响应正文与请求头；详情抽屉只能展示元数据。
-- 正文留证 MUST 作为独立主题与 ADR 处理，MUST NOT 夹带进实时页验收。
+- 正文留证 MUST 作为独立主题与 ADR 处理，MUST NOT 夹带进实时工作区验收。
 - `usage_events`、spool、`/api/requests/{id}` 与 SSE MUST 保持正文缺席。
 - Inputs: 请求处理路径、用量事件、前端详情。
 - Outputs: 无正文的实时排障面与明确边界。
@@ -277,7 +276,7 @@
 
 ### REQ-LIVE-025
 
-- **Working set** MUST 支持“会话”与“上游”两种视图切换；上游视图 MUST 按上游展示启用状态、出站代理运行态、已启用绑定模型数、最近 5m/1h 请求数、成功/失败数、最后错误、最近测试状态/时间、**Affinity summary** 的对话数、模型列表与每模型有效目标。
+- 上游界面的实时展示形式 MUST 按上游展示启用状态、出站代理运行态、已启用绑定模型数、最近 5m/1h 请求数、成功/失败数、最后错误、最近测试状态/时间、**Affinity summary** 的对话数、模型列表与每模型有效目标；会话页 MUST NOT 承载上游视图，`work_set=upstreams` MUST 重定向到 `/upstreams?presentation=live`。
 - 上游卡片的亲和对话数 MUST 在 5 分钟工作集快照内按“至少一个模型的有效目标是该上游”的会话去重计数；同一会话 MAY 同时计入多个上游；fallback 算有效目标；无精确桶且无 fallback 的会话 MUST NOT 计入任何上游；模型列表 MUST 取这些会话涉及模型的去重集合，每模型 MUST 带该模型的有效目标与计入会话数（`affinity_targets`）。
 - 点击上游卡片 MUST 打开上游详情页，MUST NOT 再把实时记录就地筛选到该上游；详情页负责对话、模型与记录三类视图。
 - 不可用字段 MUST 显示“未知”并附年龄，MUST NOT 显示为零或直连。
@@ -377,9 +376,9 @@
 
 ### VER-LIVE-001
 
-- Method: 路由与导航测试，断言 `/live` 存在、位于“总览”之后，“总览”与“统计”仍可达且轮询配置未变。
+- Method: 导航与路由测试由 [`../navigation-ia/SPEC.md`](../navigation-ia/SPEC.md) 的 VER-NAV-001 覆盖；本节验证共享实时工作区在跨一级导航切换时保持单一 SSE 连接与在途快照。
 - covers: `REQ-LIVE-001`
-- Pass condition: 导航顺序、三页职责与概览/会话/记录/分析/运行态分配符合契约。
+- Pass condition: 连接计数不增加、在途行不丢失、返回页面后筛选/滚动可恢复。
 
 ### VER-LIVE-002
 
@@ -449,7 +448,7 @@
 
 ### VER-LIVE-013
 
-- Method: 构造多候选、重试、状态码改写、代理不可用与 `protocol_demoted` 的决策；构造有记录快照与无记录快照的决策，断言 `trace_source` 与“重算”标注；构造重算候选，断言按上游 ID 与上游模型 ID 稳定升序；构造无快照且不重算的决策，断言 `trace_source=missing`、`candidates=[]` 与“未记录”展示；关闭 `routing.route_trace`，分别构造一条有已存快照和一条功能关闭期间产生的无快照决策，断言两者都显示已关闭、`trace_source=closed`、`candidates=[]` 且不读取已存事实；点击决策断言抽屉保留候选上下文（含「候选上游」分区），且入口指向 `/requests?request=<request_id>`。
+- Method: 构造多候选、重试、状态码改写、代理不可用与 `protocol_demoted` 的决策；构造有记录快照与无记录快照的决策，断言 `trace_source` 与“重算”标注；构造重算候选，断言按上游 ID 与上游模型 ID 稳定升序；构造无快照且不重算的决策，断言 `trace_source=missing`、`candidates=[]` 与“未记录”展示；关闭 `routing.route_trace`，分别构造一条有已存快照和一条功能关闭期间产生的无快照决策，断言两者都显示已关闭、`trace_source=closed`、`candidates=[]` 且不读取已存事实；点击决策断言抽屉保留候选上下文（含「候选上游」分区），且入口指向 `/live/records?mode=history&request=<request_id>`。
 - covers: `REQ-LIVE-013`
 - Pass condition: 泳道与记录顺序符合 FR-6；候选状态、`trace_source`、重算标注与稳定顺序正确；`missing` 状态显示空候选与“未记录”；功能关闭时无论是否有快照，`trace_source=closed`、显示已关闭且候选为空；无账号池字段；决策抽屉与深链入口符合契约。
 
@@ -463,7 +462,7 @@
 
 - Method: 模拟核心心跳缺失、spool 非零、摄入延迟与连接断开。
 - covers: `REQ-LIVE-015`
-- Pass condition: 每项有明确读数或未知+年龄，链接可达 Cores 与请求页。
+- Pass condition: 每项有明确读数或未知+年龄，链接可达 Cores 与记录页历史模式。
 
 ### VER-LIVE-016
 
@@ -511,7 +510,7 @@
 
 - Method: 混合新旧 core 的滚动升级，旧 core 无实时能力。
 - covers: `REQ-LIVE-023`
-- Pass condition: 旧 core 继续服务与上报；实时页显示不支持；权重与 revision 不变。
+- Pass condition: 旧 core 继续服务与上报；运行态页显示不支持；权重与 revision 不变。
 
 ### VER-LIVE-024
 
@@ -521,9 +520,9 @@
 
 ### VER-LIVE-025
 
-- Method: 在会话/上游视图间切换；构造启用、禁用与代理退化的上游；构造同一会话多模型绑到不同上游；构造仅有 fallback 的会话与完全未绑定的会话；点击卡片打开上游详情页。
+- Method: 打开 `/upstreams?presentation=live`；构造启用、禁用与代理退化的上游；构造同一会话多模型绑到不同上游；构造仅有 fallback 的会话与完全未绑定的会话；点击卡片打开上游详情页。另打开 `/live/sessions`，断言不再出现上游子视图；访问旧 `work_set=upstreams`，断言重定向到 `/upstreams?presentation=live`。
 - covers: `REQ-LIVE-025`
-- Pass condition: 亲和对话数按会话去重且允许跨上游重叠、fallback-only 计入、未绑定不计入、模型列表去重、点击进入详情页而非就地筛选、未知不显示为零，且无账号池字段。
+- Pass condition: 亲和对话数按会话去重且允许跨上游重叠、fallback-only 计入、未绑定不计入、模型列表去重、点击进入详情页而非就地筛选、未知不显示为零，且无账号池字段；会话页无上游子视图，旧 `work_set=upstreams` 正确重定向。
 
 ### VER-LIVE-026
 

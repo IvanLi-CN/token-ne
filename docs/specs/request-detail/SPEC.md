@@ -14,7 +14,7 @@
 - **Imported usage bucket** (导入用量桶): 导入历史中按小时与来源聚合的用量行，代表多次请求而不是单次请求；Web 标注为“小时汇总桶”。
 - **Gateway error classification** (网关错误分类): Core 对转发失败的结构化归类，由 `error_class`、`error_code` 与固定安全消息组成。
 - **Upstream error detail** (上游错误详情): 上游响应中结构化 `error` 对象的 `code`、`type` 与截断后的 `message`；不包含原始响应体。
-- **Request detail deep link** (请求详情深链): `/requests?request=<request_id>` 形式的 URL 状态。
+- **Request detail deep link** (请求详情深链): `/live/records?mode=history&request=<request_id>` 形式的 URL 状态；旧 `/requests?request=` 重定向到该形式。
 - **Failure chain** (失败因果链): 一次转发失败的三段因果序列：**Upstream error detail**、**Gateway error classification** 与 **Rewrite outcome**。
 - **Rewrite outcome** (改写结果): 客户端最终收到的下游状态与错误码；由 **Core** 合成时来自状态改写规则或固定本地映射（如 401/403、编码/协议、1xx/3xx 映射为 502），透传时为原始上游状态且无改写错误码。
 - Interface: `GET /api/requests/{request_id}` 增加可空 `upstream_error_code`、`upstream_error_type`、`upstream_error_message`。
@@ -23,19 +23,19 @@
 - Interface: usage event v1 增加可空 `rewritten_code`；仅状态改写策略命中时写入。
 - Interface: `GET /api/requests/{request_id}` 增加可空 `reasoning_effort`；列表 MAY 不返回。
 - Interface: usage event v1 增加可空 `reasoning_effort`。
-- Interface: Web 路由 `/requests` 读取 `request` 查询参数。
+- Interface: Web 路由 `/live/records` 在历史模式读取 `request` 查询参数；旧 `/requests` 重定向到该路由。
 
 ## Requirements
 
 ### REQ-RD-001
 
-- `/requests?request=<request_id>` MUST 直接打开对应 **Request detail** 抽屉。
+- `/live/records?mode=history&request=<request_id>` MUST 直接打开对应 **Request detail** 抽屉。
 - 抽屉 MUST 按 `request_id` 独立获取详情，不要求该请求位于当前列表页、筛选条件或时间窗内。
 - 打开和关闭抽屉 MUST 保留其他查询参数，只增删 `request`。
 - 请求不存在或 ID 非法时，抽屉 MUST 显示错误状态；URL MUST 保留到用户关闭。
 - 从列表行打开时 MUST push 一条带 `location.state.fromRequestList=true` 的历史记录；关闭时若该标记存在 MUST `navigate(-1)`，否则 MUST `replace` 到移除 `request` 后的同一路径。
-- 浏览器后退 MUST 关闭抽屉且不离开请求页（从列表打开的场景）。
-- 关闭后 MUST 恢复焦点：行内打开回到触发按钮，深链打开回到请求列表标题。
+- 浏览器后退 MUST 关闭抽屉且不离开记录页的历史模式（从列表打开的场景）。
+- 关闭后 MUST 恢复焦点：行内打开回到触发按钮，深链打开回到记录页历史模式的列表标题。
 
 ### REQ-RD-002
 
@@ -68,8 +68,8 @@
 
 ### REQ-RD-005
 
-- Live 记录抽屉的“在‘请求’页查看” MUST 链接到 `/requests?request=<request_id>`。
-- 原有 `/requests?model=<model>` 入口 MUST 被移除；路由决策抽屉中的入口 MUST 改为 `/requests?request=<request_id>`。
+- Live 记录抽屉的“在记录历史中查看” MUST 链接到 `/live/records?mode=history&request=<request_id>`。
+- 原有 `/requests?model=<model>` 入口 MUST 被移除；路由决策抽屉中的入口 MUST 改为 `/live/records?mode=history&request=<request_id>`。
 - Live 记录缺少 `request_id` 时 MUST 不渲染该链接。
 
 ### REQ-RD-006
@@ -131,7 +131,7 @@
 
 ### REQ-RD-011
 
-- `/requests` 的请求详情与 Live 记录详情 MUST 使用同一抽屉组件。
+- `/live/records?mode=history` 的请求详情与 Live 记录详情 MUST 使用同一抽屉组件。
 - 两个入口的标题与数据来源 MAY 不同；字段集合、分区顺序与空值规则 MUST 一致。
 - Live 详情接口不可用时 MUST 按实时行已有字段渲染，MUST NOT 造值。
 - **Imported usage bucket** MUST 使用紧凑布局：只显示时间桶、来源、请求数、模型、总 Token、费用与「小时汇总桶」徽章；端点、亲和、压缩与失败链 MUST NOT 渲染。
@@ -174,9 +174,9 @@
 
 ### VER-RD-005
 
-- Method: Live 记录组件测试检查链接目标与缺少 `request_id` 的分支；路由决策面板测试断言入口目标为 `/requests?request=<request_id>` 且不再出现 `?model=`。
+- Method: Live 记录组件测试检查链接目标与缺少 `request_id` 的分支；路由决策面板测试断言入口目标为 `/live/records?mode=history&request=<request_id>` 且不再出现 `?model=`。
 - covers: `REQ-RD-005`
-- Pass condition: 两个入口的链接均为 `/requests?request=<id>`；旧 `?model=` 入口不再出现。
+- Pass condition: 两个入口的链接均为 `/live/records?mode=history&request=<id>`；旧 `?model=` 入口不再出现。
 
 ### VER-RD-006
 

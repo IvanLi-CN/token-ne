@@ -21,7 +21,7 @@
 
 ## Related Changes
 
-- None. Record PR, commit, review, and compatibility references here; do not add task history to `SPEC.md`.
+- 2026-12-11：请求详情深链随一级导航收敛迁移到 `/live/records?mode=history&request=<request_id>`；旧 `/requests?request=` 保留重定向。
 
 ## References
 
