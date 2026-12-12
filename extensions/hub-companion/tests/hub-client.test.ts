@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { HubClient } from "../src/core/hub-client";
+import { HubClient, localChannelId } from "../src/core/hub-client";
 import { graphqlRequest, jsonResponse, recordingTransport, textResponse } from "./support";
 
 const NOW = 1_700_000_000_000;
@@ -200,6 +200,64 @@ describe("HubClient GraphQL writes", () => {
     await expect(
       mismatched.hub.pinProfile({ keyId: "k1", profileName: "hub-companion", modelIds: ["gpt-4o"] }),
     ).rejects.toMatchObject({ kind: "schema" });
+  });
+
+  it("maps HUB global channel IDs onto the [Int!] channelIDs input", () => {
+    // HUB hands out `gid://axonhub/Channel/N`; APIKeyProfileInput.channelIDs is [Int!].
+    expect(localChannelId("gid://axonhub/Channel/25999")).toBe(25999);
+    expect(localChannelId("  42 ")).toBe(42);
+    expect(localChannelId("gid://axonhub/User/7")).toBeNull();
+    expect(localChannelId("Channel/7")).toBeNull();
+    expect(localChannelId("")).toBeNull();
+  });
+
+  it("sends local channel IDs with manual binding mode", async () => {
+    const { hub, requests } = makeHub(() =>
+      jsonResponse(200, {
+        data: {
+          updateAPIKeyProfiles: {
+            id: "k1",
+            profiles: {
+              activeProfile: "hub-companion",
+              profiles: [
+                { name: "hub-companion", modelIDs: ["gpt-4o"], channelIDs: [25999], channelBindingMode: "manual" },
+              ],
+            },
+          },
+        },
+      }),
+    );
+    await hub.pinProfile({
+      keyId: "k1",
+      profileName: "hub-companion",
+      modelIds: ["gpt-4o"],
+      channelIds: ["gid://axonhub/Channel/25999"],
+    });
+    const variables = graphqlRequest(requests[0]!).variables as {
+      input: { profiles: Array<Record<string, unknown>> };
+    };
+    expect(variables.input.profiles[0]).toMatchObject({
+      channelIDs: [25999],
+      channelBindingMode: "manual",
+    });
+  });
+
+  it("refuses to pin a listing whose channel ID is not numeric", async () => {
+    const { hub, requests } = makeHub(() =>
+      jsonResponse(200, {
+        data: {
+          updateAPIKeyProfiles: {
+            id: "k1",
+            profiles: { activeProfile: "hub-companion", profiles: [{ name: "hub-companion", modelIDs: ["gpt-4o"] }] },
+          },
+        },
+      }),
+    );
+    await expect(
+      hub.pinProfile({ keyId: "k1", profileName: "hub-companion", modelIds: ["gpt-4o"], channelIds: ["c-9"] }),
+    ).rejects.toMatchObject({ kind: "schema" });
+    // Pinning only the models would silently widen the Key to every channel.
+    expect(requests).toHaveLength(0);
   });
 
   it("disables a key through updateAPIKeyStatus", async () => {

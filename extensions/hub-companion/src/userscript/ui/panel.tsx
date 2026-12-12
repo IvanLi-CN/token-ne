@@ -6,6 +6,7 @@ import { FlowView } from "./flow-view";
 import { KeysView } from "./keys-view";
 import { MarketView } from "./market-view";
 import { SettingsView } from "./settings-view";
+import { useLauncherDrag } from "./use-launcher-drag";
 
 type Tab = PanelTab;
 
@@ -25,6 +26,7 @@ export function Panel({ runtime }: { runtime: CompanionRuntime }) {
   const closeRef = useRef<HTMLButtonElement | null>(null);
   const navRef = useRef<HTMLElement | null>(null);
   const launcherRef = useRef<HTMLButtonElement | null>(null);
+  const launcher = useLauncherDrag(runtime.settings.kv);
   const hadFlow = useRef(flow !== null);
   const wasOpen = useRef(false);
   const seenHijack = useRef(0);
@@ -83,6 +85,7 @@ export function Panel({ runtime }: { runtime: CompanionRuntime }) {
   };
 
   if (!open) {
+    const { position, dragging: isDragging, wasDragged } = launcher;
     return (
       <button
         ref={launcherRef}
@@ -90,7 +93,22 @@ export function Panel({ runtime }: { runtime: CompanionRuntime }) {
         type="button"
         aria-expanded={false}
         aria-haspopup="dialog"
-        onClick={() => setOpen(true)}
+        data-dragging={isDragging ? "true" : undefined}
+        title="拖动可移动位置；拖动后的位置会被记住"
+        style={position ? { right: `${position.right}px`, bottom: `${position.bottom}px` } : undefined}
+        onPointerDown={launcher.onPointerDown}
+        onPointerMove={launcher.onPointerMove}
+        onPointerUp={launcher.onPointerUp}
+        onPointerCancel={launcher.onPointerCancel}
+        onKeyDown={(event) => {
+          // Keyboard has no drag, so provide an explicit way back to the default corner.
+          if (event.key === "Home" && event.altKey) launcher.reset();
+        }}
+        onClick={() => {
+          // A drag ends on the launcher; it must not also open the panel.
+          if (wasDragged()) return;
+          setOpen(true);
+        }}
       >
         HUB Companion
       </button>

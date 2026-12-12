@@ -33,6 +33,7 @@ export interface UpstreamSourceInput {
   hub_key_name: string;
   hub_project_id: string | null;
   hub_listing_id: string | null;
+  hub_channel_ids: string[];
   hub_model_ids: string[];
   imported: boolean;
 }

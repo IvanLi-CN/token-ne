@@ -44,9 +44,11 @@ export const PANEL_CSS = `
   background: var(--bg, #fff); color: var(--text, #16181d);
   box-shadow: 0 8px 24px rgba(0, 0, 0, .18);
   font: 600 13px/1.2 ui-sans-serif, -apple-system, "Segoe UI", "PingFang SC", sans-serif;
-  cursor: pointer;
+  cursor: grab; touch-action: none; user-select: none;
 }
 .tnx-launcher:hover { border-color: var(--accent, #2f6feb); }
+.tnx-launcher:active, .tnx-launcher[data-dragging="true"] { cursor: grabbing; }
+.tnx-launcher[data-dragging="true"] { opacity: .88; box-shadow: 0 12px 32px rgba(0, 0, 0, .26); }
 .tnx-panel {
   position: fixed; right: 16px; bottom: 16px; z-index: 2147483001;
   width: min(560px, calc(100vw - 32px)); height: min(760px, calc(100vh - 32px));

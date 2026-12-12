@@ -69,6 +69,22 @@ function isAbortError(error: unknown): boolean {
   );
 }
 
+/**
+ * `channelIDs` in `APIKeyProfileInput` is `[Int!]` while HUB hands out channels as
+ * `gid://axonhub/Channel/<int>` (or a bare int in older payloads).
+ */
+export function localChannelId(raw: string): number | null {
+  const text = raw.trim();
+  if (/^\d+$/.test(text)) {
+    const value = Number(text);
+    return Number.isSafeInteger(value) ? value : null;
+  }
+  const match = /^gid:\/\/axonhub\/Channel\/(\d+)$/.exec(text);
+  if (!match) return null;
+  const value = Number(match[1]);
+  return Number.isSafeInteger(value) ? value : null;
+}
+
 export class HubClient {
   private readonly now: () => number;
   private readonly delay: (ms: number) => Promise<void>;
@@ -282,11 +298,27 @@ export class HubClient {
       name: input.profileName,
       modelIDs: input.modelIds,
     };
-    if (input.channelIds && input.channelIds.length > 0) {
-      const channelIDs = input.channelIds
-        .map((id) => Number.parseInt(String(id), 10))
-        .filter((id) => Number.isFinite(id));
-      if (channelIDs.length > 0) profile.channelIDs = channelIDs;
+    // HUB exposes channels as global IDs (`gid://axonhub/Channel/25999`) but
+    // `APIKeyProfileInput.channelIDs` is `[Int!]`, the local numeric ID. A
+    // channel we cannot localize must fail closed: pinning only the models
+    // would silently widen the Key to every channel of the listing.
+    const channelIDs = (input.channelIds ?? []).map((id) => {
+      const local = localChannelId(id);
+      if (local === null) {
+        throw new CompanionError(
+          "hub",
+          "schema",
+          `HUB channel ID 无法解析为数字渠道（${id}），未把 Key 固定到该渠道。`,
+        );
+      }
+      return local;
+    });
+    const uniqueChannelIDs = [...new Set(channelIDs)];
+    if (uniqueChannelIDs.length > 0) {
+      profile.channelIDs = uniqueChannelIDs;
+      // `manual` is the only binding mode where channelIDs constrain routing;
+      // under `dynamic` HUB may route the Key outside the pinned channel.
+      profile.channelBindingMode = "manual";
     }
     return this.graphql(
       DOCUMENTS.pinProfile,
@@ -294,7 +326,12 @@ export class HubClient {
         id: input.keyId,
         input: { activeProfile: input.profileName, profiles: [profile] },
       },
-      (data) => parsePinnedProfile(data, { profileName: input.profileName, modelIds: input.modelIds }),
+      (data) =>
+        parsePinnedProfile(data, {
+          profileName: input.profileName,
+          modelIds: input.modelIds,
+          channelIds: uniqueChannelIDs,
+        }),
     );
   }
 

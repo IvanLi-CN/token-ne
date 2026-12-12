@@ -27,7 +27,7 @@ export const DOCUMENTS = {
         createdAt
         profiles {
           activeProfile
-          profiles { name channelIDs modelIDs }
+          profiles { name channelIDs channelBindingMode modelIDs }
         }
       }
     }
@@ -47,7 +47,7 @@ export const DOCUMENTS = {
     id
     profiles {
       activeProfile
-      profiles { name channelIDs modelIDs }
+      profiles { name channelIDs channelBindingMode modelIDs }
     }
   }
 }`,
@@ -127,6 +127,7 @@ const keyNodeSchema = z.object({
           z.object({
             name: z.string(),
             channelIDs: z.array(z.union([z.number().int(), z.string()])).nullish(),
+            channelBindingMode: z.string().nullish(),
             modelIDs: z.array(z.string()).nullish(),
           }),
         )
@@ -162,6 +163,7 @@ export function parseHubKeyNode(input: z.infer<typeof keyNodeSchema>): HubKey {
       profiles: (input.profiles?.profiles ?? []).map((profile) => ({
         name: profile.name,
         channelIds: profile.channelIDs ?? null,
+        bindingMode: profile.channelBindingMode ?? null,
         modelIds: profile.modelIDs ?? null,
       })),
     },
@@ -229,6 +231,7 @@ const profileMutationSchema = z.object({
             z.object({
               name: z.string(),
               channelIDs: z.array(z.union([z.number().int(), z.string()])).nullish(),
+              channelBindingMode: z.string().nullish(),
               modelIDs: z.array(z.string()).nullish(),
             }),
           )
@@ -240,7 +243,7 @@ const profileMutationSchema = z.object({
 
 export function parsePinnedProfile(
   data: unknown,
-  expected: { profileName: string; modelIds: string[] },
+  expected: { profileName: string; modelIds: string[]; channelIds?: number[] },
 ): HubKeyProfile {
   const parsed = profileMutationSchema.safeParse(data);
   if (!parsed.success) throw graphqlSchemaError("updateAPIKeyProfiles 未返回 profiles");
@@ -251,6 +254,7 @@ export function parsePinnedProfile(
     profiles: (result.profiles.profiles ?? []).map((entry) => ({
       name: entry.name,
       channelIds: entry.channelIDs ?? null,
+      bindingMode: entry.channelBindingMode ?? null,
       modelIds: entry.modelIDs ?? null,
     })),
   };
@@ -263,6 +267,34 @@ export function parsePinnedProfile(
   }
   const active = profile.profiles.find((entry) => entry.name === expected.profileName);
   if (!active) throw graphqlSchemaError(`激活的 profile ${expected.profileName} 不在返回列表中`);
+  const expectedChannels = expected.channelIds ?? [];
+  if (expectedChannels.length > 0) {
+    // HUB echoes channelIDs as [Int!]; accept a local id or a global channel id.
+    const echoed = new Set(
+      (active.channelIds ?? [])
+        .map((id) => {
+          const text = String(id).trim();
+          const match = /^(?:gid:\/\/axonhub\/Channel\/)?(\d+)$/.exec(text);
+          return match ? Number(match[1]) : Number.NaN;
+        })
+        .filter(Number.isFinite),
+    );
+    const missingChannels = expectedChannels.filter((id) => !echoed.has(id));
+    if (missingChannels.length > 0) {
+      throw new CompanionError(
+        "hub",
+        "schema",
+        `profile 回读缺少渠道 ${missingChannels.join(", ")}，未将 Key 交给 token-ne。`,
+      );
+    }
+    if (active.bindingMode !== null && active.bindingMode !== "manual") {
+      throw new CompanionError(
+        "hub",
+        "schema",
+        `profile 渠道绑定模式为 ${active.bindingMode}，不是 manual；Key 可能被路由到其他渠道，未将 Key 交给 token-ne。`,
+      );
+    }
+  }
   const pinned = new Set(active.modelIds ?? []);
   const missing = expected.modelIds.filter((modelId) => !pinned.has(modelId));
   if (missing.length > 0) {
