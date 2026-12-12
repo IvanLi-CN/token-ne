@@ -29,7 +29,13 @@ func (s *Store) RollupUsage(ctx context.Context, from, to time.Time) (int64, err
 		return 0, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	startedAt := time.Now().UTC()
+	// Bound the marks this pass may clear before any aggregate statement runs:
+	// only rows whose creating transaction predates that snapshot are read by
+	// the aggregates below.
+	var snapshotXmin int64
+	if err := tx.QueryRow(ctx, `select pg_snapshot_xmin(pg_current_snapshot())::text::bigint`).Scan(&snapshotXmin); err != nil {
+		return 0, err
+	}
 	// The hour is deleted before it is rebuilt so no stale dimension bucket
 	// survives.
 	if err := deleteHourBuckets(ctx, tx, from, to); err != nil {
@@ -139,10 +145,14 @@ on conflict (bucket_start, source) do update set
 		return 0, err
 	}
 	// A mark raised while this pass was running stays: its event is not part of
-	// the aggregates above. Only marks that predate the pass are cleared, which
-	// is what marked_at distinguishes.
+	// the aggregates above. The test is transaction visibility, not wall time:
+	// an ingest transaction that started before this pass and commits after its
+	// snapshot is invisible to the aggregates yet would look older than any
+	// clock stamp, and comparing two clocks can also drop live marks outright.
+	// Marks written by transactions that committed before snapshotXmin are the
+	// only ones the aggregates above are guaranteed to cover.
 	if _, err := tx.Exec(ctx, `delete from usage_rollup_dirty_hours
-where bucket_start >= $1 and bucket_start < $2 and marked_at < $3`, from, to, startedAt); err != nil {
+where bucket_start >= $1 and bucket_start < $2 and xmin::text::bigint < $3`, from, to, snapshotXmin); err != nil {
 		return 0, err
 	}
 

@@ -262,7 +262,11 @@ func TestUsageOverviewRollupSplitsRawAndRollupAtReferenceTimeIntegration(t *test
 	if got := byModel[model]; got.Requests != 3 {
 		t.Fatalf("split requests = %d, want 3 (old rollup + cutoff rollup + raw), all = %+v", got.Requests, byModel)
 	}
-	overview, err := s.UsageOverviewRollup(ctx, window)
+	// The overview totals are global over the window, and the shared database
+	// carries other tests' hours inside it, so they are checked over this
+	// test's own three hours only.
+	narrow := UsageRange{From: oldHour, To: recentHour.Add(time.Hour), Now: reference, Source: &gateway}
+	overview, err := s.UsageOverviewRollup(ctx, narrow)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -274,5 +278,72 @@ func TestUsageOverviewRollupSplitsRawAndRollupAtReferenceTimeIntegration(t *test
 	}
 	if overview.AvgAttempts == nil || *overview.AvgAttempts != 1 {
 		t.Fatalf("split avg attempts = %v", overview.AvgAttempts)
+	}
+}
+
+// Re-aggregating an hour must drop dimension buckets that no longer come out of
+// the source rows; an upsert alone would keep them forever.
+func TestRollupReplacesVanishedDimensionIntegration(t *testing.T) {
+	ctx, s := priceTestStore(t)
+	suffix := uuid.NewString()[:8]
+	instance, version := registerUsageSource(t, ctx, s, suffix)
+	model := "rollup-vanish-" + suffix
+	hour := time.Now().UTC().Truncate(time.Hour).Add(-200 * time.Hour)
+	if _, err := s.Pool.Exec(ctx, `delete from usage_rollup_hourly where requested_model = $1`, model); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Pool.Exec(ctx, `delete from usage_events where requested_model = $1 and occurred_at >= $2 and occurred_at < $3`,
+		model, hour, hour.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+
+	high := "high"
+	event := testEvent(instance, version, model, nil, 100, 0, 10)
+	event.OccurredAt = hour.Add(5 * time.Minute)
+	event.ReasoningEffort = &high
+	ingestOne(t, ctx, s, instance, event)
+	if _, err := s.RollupUsage(ctx, hour, hour.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := s.Pool.Exec(ctx, `delete from usage_events where requested_model = $1 and occurred_at = $2`,
+		model, event.OccurredAt); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.RollupUsage(ctx, hour, hour.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+
+	var left int64
+	if err := s.Pool.QueryRow(ctx, `select count(*) from usage_rollup_hourly where bucket_start = $1 and requested_model = $2`,
+		hour, model).Scan(&left); err != nil {
+		t.Fatal(err)
+	}
+	if left != 0 {
+		t.Fatalf("vanished dimension left %d buckets, want 0", left)
+	}
+}
+
+// A mark whose creating transaction predates the pass is cleared by it; the
+// complement, a mark raised during the pass, is covered by the visibility rule
+// in RollupUsage rather than by a clock comparison.
+func TestRollupClearsMarkThatPredatesThePassIntegration(t *testing.T) {
+	ctx, s := priceTestStore(t)
+	hour := time.Now().UTC().Truncate(time.Hour).Add(-200 * time.Hour)
+
+	if _, err := s.Pool.Exec(ctx, `insert into usage_rollup_dirty_hours (bucket_start)
+values ($1) on conflict (bucket_start) do update set marked_at = now()`, hour); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.RollupUsage(ctx, hour, hour.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+
+	var dirty int64
+	if err := s.Pool.QueryRow(ctx, `select count(*) from usage_rollup_dirty_hours where bucket_start = $1`, hour).Scan(&dirty); err != nil {
+		t.Fatal(err)
+	}
+	if dirty != 0 {
+		t.Fatalf("mark that predates the pass survived: %d", dirty)
 	}
 }

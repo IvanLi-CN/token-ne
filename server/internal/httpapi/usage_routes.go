@@ -214,9 +214,20 @@ func usageBadQuery(w http.ResponseWriter, r *http.Request, reason string) {
 	fail(w, r, 400, "malformed_request", reason, nil)
 }
 
-func includeRollup(r *http.Request) bool {
-	v := r.URL.Query().Get("include_rollup")
-	return v == "1" || v == "true"
+// includeRollup parses the rollup switch strictly. A mistyped value must not
+// silently fall back to raw reads: on a range older than raw retention they
+// under-report instead of failing, which is what the flag exists to prevent.
+func includeRollup(w http.ResponseWriter, r *http.Request) (bool, bool) {
+	raw := r.URL.Query().Get("include_rollup")
+	if raw == "" {
+		return false, true
+	}
+	v, e := strconv.ParseBool(raw)
+	if e != nil {
+		usageBadQuery(w, r, "include_rollup must be a boolean")
+		return false, false
+	}
+	return v, true
 }
 
 func (a usageAPI) overview(w http.ResponseWriter, r *http.Request) {
@@ -224,9 +235,13 @@ func (a usageAPI) overview(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	rollup, ok := includeRollup(w, r)
+	if !ok {
+		return
+	}
 	var out store.UsageOverview
 	var err error
-	if includeRollup(r) {
+	if rollup {
 		repo, ok := a.repo.(usageRollupRepository)
 		if !ok {
 			fail(w, r, 503, "storage_unavailable", "usage rollups are unavailable", nil)
@@ -255,6 +270,10 @@ func (a usageAPI) timeseries(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	rollup, ok := includeRollup(w, r)
+	if !ok {
+		return
+	}
 	interval := r.URL.Query().Get("interval")
 	switch interval {
 	case "":
@@ -264,7 +283,7 @@ func (a usageAPI) timeseries(w http.ResponseWriter, r *http.Request) {
 		usageBadQuery(w, r, "interval must be 5m, 1h or 1d")
 		return
 	}
-	if includeRollup(r) && interval == "5m" {
+	if rollup && interval == "5m" {
 		days := a.cfg.UsageRetentionDays
 		if days <= 0 {
 			days = 30
@@ -292,7 +311,7 @@ func (a usageAPI) timeseries(w http.ResponseWriter, r *http.Request) {
 	}
 	var out []store.UsagePoint
 	var err error
-	if includeRollup(r) {
+	if rollup {
 		repo, ok := a.repo.(usageRollupRepository)
 		if !ok {
 			fail(w, r, 503, "storage_unavailable", "usage rollups are unavailable", nil)
@@ -310,6 +329,10 @@ func (a usageAPI) breakdown(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	rollup, ok := includeRollup(w, r)
+	if !ok {
+		return
+	}
 	group := r.URL.Query().Get("group_by")
 	switch group {
 	case "model", "upstream", "downstream_key", "source", "reasoning_effort":
@@ -319,7 +342,7 @@ func (a usageAPI) breakdown(w http.ResponseWriter, r *http.Request) {
 	}
 	var out []store.UsageGroup
 	var err error
-	if includeRollup(r) {
+	if rollup {
 		repo, ok := a.repo.(usageRollupRepository)
 		if !ok {
 			fail(w, r, 503, "storage_unavailable", "usage rollups are unavailable", nil)
