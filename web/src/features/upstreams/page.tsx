@@ -180,7 +180,26 @@ export default function UpstreamsPage() {
           />
         </div>
       </section>
-      {editorOpen && (
+      {handoff.done ? (
+        <section className="card flex flex-col gap-4 p-6" role="status">
+          <h2 className="text-lg font-semibold">上游已创建</h2>
+          <p className="text-sm text-muted-foreground">
+            {handoff.done.name
+              ? `「${handoff.done.name}」已通过 token-ne 创建完成。`
+              : "上游已通过 token-ne 创建完成。"}
+            HUB Companion 已在 HUB 侧显示结果。请手动关闭本窗口。
+          </p>
+          <div className="flex flex-wrap gap-2">
+            <Link className="button button-secondary rounded-xl" to="/upstreams">
+              查看上游列表
+            </Link>
+            <Button type="button" onClick={handoff.dismiss}>
+              关闭本窗口
+            </Button>
+          </div>
+        </section>
+      ) : null}
+      {!handoff.done && editorOpen && (
         <UpstreamEditor
           key={location.key}
           upstream={createMatch ? null : (editing ?? null)}

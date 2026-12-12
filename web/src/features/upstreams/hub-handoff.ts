@@ -58,6 +58,9 @@ export function useHubHandoff(createMatch: boolean) {
   const handoffId = new URLSearchParams(location.search).get(HUB_HANDOFF_PARAM);
   const [prefill, setPrefill] = useState<HubHandoffPrefill | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // A finished handoff keeps the window open: closing it from script raced the
+  // save and the browser asked "离开此网站？" over an upstream that did exist.
+  const [done, setDone] = useState<{ name: string } | null>(null);
   const settled = useRef(false);
   const run = useRef(0);
   const pending = useRef<HandoffPending | null>(null);
@@ -121,9 +124,12 @@ export function useHubHandoff(createMatch: boolean) {
         return;
       }
       if (data.type === "hub-companion:created") {
+        const payload = asHandoffRecord(data.payload);
         settled.current = true;
         finish();
-        window.close();
+        setDone({
+          name: typeof payload?.name === "string" && payload.name.trim() ? payload.name.trim() : "",
+        });
         return;
       }
       if (data.type === "hub-companion:error") {
@@ -139,7 +145,6 @@ export function useHubHandoff(createMatch: boolean) {
         settled.current = true;
         setError("HUB Companion 已取消该创建流程。");
         finish(new Error("HUB Companion 已取消该创建流程。"));
-        window.close();
         return;
       }
     };
@@ -202,18 +207,28 @@ export function useHubHandoff(createMatch: boolean) {
   };
 
   const close = () => {
+    // A settled handoff must not be canceled when the editor closes after a save.
     if (!settled.current) {
       window.opener?.postMessage(
         { type: "token-ne:hub-cancel", handoff: handoffId },
         HUB_COMPANION_ORIGIN,
       );
+      window.close();
+      return;
     }
-    window.close();
+    // After a successful save the page stays open and shows the result; the user
+    // closes the window themselves. Script-closing here raced the save and made
+    // the browser ask "离开此网站？" about an upstream that did exist.
   };
 
   const settle = () => {
     settled.current = true;
   };
 
-  return { handoffId, prefill, error, submit, close, settle };
+  /** User-initiated close of the finished handoff window. */
+  const dismiss = () => {
+    window.close();
+  };
+
+  return { handoffId, prefill, error, done, submit, close, dismiss, settle };
 }
