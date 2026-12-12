@@ -286,6 +286,10 @@ func (r *subscriptionRepo) RollupUsage(context.Context, time.Time, time.Time) (i
 	return 0, nil
 }
 
+func (r *subscriptionRepo) DeleteDirtyHoursBefore(context.Context, time.Time) error {
+	return nil
+}
+
 func (r *subscriptionRepo) RollupProgress(context.Context) (store.RollupProgress, error) {
 	return store.RollupProgress{}, nil
 }

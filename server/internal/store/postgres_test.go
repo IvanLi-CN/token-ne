@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"strings"
 	"testing"
@@ -234,6 +235,8 @@ type usageTxFake struct {
 	existing          bool
 	lastInsert        []byte
 	priceJSON         []byte
+	dirtyHours        []time.Time
+	dirtyExecs        int
 	insertArgs        []any
 }
 
@@ -271,8 +274,22 @@ func (t *usageTxFake) Query(_ context.Context, q string, args ...any) (pgx.Rows,
 	}
 	return &usageRows{ids: ids}, nil
 }
-func (t *usageTxFake) Exec(_ context.Context, q string, _ ...any) (pgconn.CommandTag, error) {
+func (t *usageTxFake) Exec(_ context.Context, q string, args ...any) (pgconn.CommandTag, error) {
 	if strings.Contains(q, "usage_rollup_dirty_hours") {
+		// The mark must be one array parameter of UTC-truncated hours, and the
+		// statement must skip the still-filling hour.
+		if len(args) != 1 {
+			return pgconn.CommandTag{}, fmt.Errorf("dirty hours exec args = %d, want 1", len(args))
+		}
+		hours, ok := args[0].([]time.Time)
+		if !ok {
+			return pgconn.CommandTag{}, fmt.Errorf("dirty hours arg is %T, want []time.Time", args[0])
+		}
+		t.dirtyHours = hours
+		t.dirtyExecs++
+		if !strings.Contains(q, "date_trunc('hour', now() at time zone 'UTC')") {
+			return pgconn.CommandTag{}, errors.New("dirty hours statement must skip the current hour in UTC")
+		}
 		return pgconn.NewCommandTag("INSERT 0 1"), nil
 	}
 	return pgconn.CommandTag{}, errors.New("unexpected exec")

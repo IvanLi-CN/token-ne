@@ -284,19 +284,10 @@ func (a usageAPI) timeseries(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if rollup && interval == "5m" {
-		days := a.cfg.UsageRetentionDays
-		if days <= 0 {
-			days = 30
-		}
-		// The store serves every hour before its rollup cutoff from the
-		// rollups, and that cutoff rounds up to the next whole hour. The guard
-		// has to use the same boundary, or the last partial hour before it is
-		// rejected here and never served at all.
-		cutoff := time.Now().UTC().AddDate(0, 0, -days)
-		if aligned := cutoff.Truncate(time.Hour); !aligned.Equal(cutoff) {
-			cutoff = aligned.Add(time.Hour)
-		}
-		if v.From.Before(cutoff) {
+		// Same boundary as the store, from the range's own reference instant:
+		// a second wall-clock read here would reject a window the store would
+		// have served whenever the two straddle the cutoff hour.
+		if v.From.Before(store.RollupCutoff(v.Now, a.cfg.UsageRetentionDays)) {
 			usageBadQuery(w, r, "5m interval cannot cover rollups; use 1h or 1d")
 			return
 		}

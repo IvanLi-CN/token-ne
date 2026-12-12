@@ -16,9 +16,12 @@ import (
 
 const retentionUsage = "usage: api retention prune [--batch N] [--max-batches N]"
 
-// retentionCommand runs bounded usage, audit and route-rejection pruning once. The API's built-in
-// retention.prune scheduled task owns the cadence; this command is the manual /
-// break-glass entry point and is never required for a default deployment.
+// retentionCommand aggregates pending gateway hours and then runs bounded
+// usage, rollup, audit and route-rejection pruning once. Aggregating first is
+// not optional: deleting raw events whose hours were never rolled up leaves a
+// permanent gap. The API's built-in retention.prune scheduled task owns the
+// cadence; this command is the manual / break-glass entry point and is never
+// required for a default deployment.
 func retentionCommand(args []string) error {
 	if len(args) == 0 || args[0] != "prune" {
 		return errors.New(retentionUsage)
@@ -44,8 +47,14 @@ func retentionCommand(args []string) error {
 	now := time.Now().UTC()
 	// Raw gateway events may only be deleted once their hours are aggregated;
 	// running straight into PruneUsage would leave gaps no rollup can fill.
+	// The first run on an existing deployment backfills the whole retained
+	// window, which is far more work than the prune passes that follow, so it
+	// gets its own deadline instead of sharing the short prune budget.
 	service := &retention.Service{Store: repo, RetentionDays: cfg.UsageRetentionDays}
-	if _, e := service.RollupBeforePrune(ctx, now, nil); e != nil {
+	rollupCtx, rollupCancel := context.WithTimeout(ctx, 30*time.Minute)
+	_, e = service.RollupBeforePrune(rollupCtx, now, nil)
+	rollupCancel()
+	if e != nil {
 		return fmt.Errorf("rollup before prune: %w", e)
 	}
 	var usage, rollups, audit, rejections int64

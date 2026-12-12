@@ -32,6 +32,7 @@ type fakeStore struct {
 	rollupProgress   store.RollupProgress
 	progressErr      error
 	dirtyHours       []time.Time
+	dirtyFloor       []time.Time
 	dirtyErr         error
 	rollupFrom       []time.Time
 	rollupTo         []time.Time
@@ -130,6 +131,11 @@ func (f *fakeStore) ClearRollupResume(_ context.Context, covered time.Time) erro
 
 func (f *fakeStore) DirtyRollupHours(context.Context, time.Time, time.Time) ([]time.Time, error) {
 	return f.dirtyHours, f.dirtyErr
+}
+
+func (f *fakeStore) DeleteDirtyHoursBefore(_ context.Context, floor time.Time) error {
+	f.dirtyFloor = append(f.dirtyFloor, floor)
+	return nil
 }
 
 func (f *fakeStore) PruneUsage(context.Context, time.Time, int) (int64, error) {

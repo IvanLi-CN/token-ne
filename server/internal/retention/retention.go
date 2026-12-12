@@ -45,6 +45,7 @@ type Store interface {
 	RenewScheduledTaskLease(context.Context, string, time.Duration, time.Time) error
 	RollupUsage(context.Context, time.Time, time.Time) (int64, error)
 	RollupProgress(context.Context) (store.RollupProgress, error)
+	DeleteDirtyHoursBefore(context.Context, time.Time) error
 	SetRollupResume(context.Context, time.Time) error
 	ClearRollupResume(context.Context, time.Time) error
 	DirtyRollupHours(context.Context, time.Time, time.Time) ([]time.Time, error)
@@ -293,6 +294,11 @@ func (s *Service) RollupBeforePrune(ctx context.Context, now time.Time, renew fu
 			return rows, fmt.Errorf("aggregate dirty %s: %w", hour, err)
 		}
 		rows += n
+	}
+	// Marks below the rebuild floor can never be listed by a later pass, so
+	// they are dropped here rather than accumulating.
+	if err := s.Store.DeleteDirtyHoursBefore(ctx, dirtyFrom); err != nil {
+		return rows, fmt.Errorf("drop stale dirty hours: %w", err)
 	}
 	if err := s.Store.ClearRollupResume(ctx, to); err != nil {
 		return rows, fmt.Errorf("clear rollup resume: %w", err)

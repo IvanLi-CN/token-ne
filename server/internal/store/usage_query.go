@@ -386,7 +386,14 @@ func (g *UsageGroup) normalize() {
 // minute-accurate cutoff out of both halves, which would otherwise count it
 // twice.
 func (s *Store) rollupCutoff(now time.Time) time.Time {
-	days := s.UsageRetentionDays
+	return RollupCutoff(now, s.UsageRetentionDays)
+}
+
+// RollupCutoff is the shared boundary between raw reads and rollup reads. The
+// API guard and the store must both call it: two hand-rolled copies drifted
+// once already, and the disagreement surfaced as a 5xx instead of the
+// documented 400.
+func RollupCutoff(now time.Time, days int) time.Time {
 	if days <= 0 {
 		days = 30
 	}
@@ -489,69 +496,80 @@ func histogramPercentile(hist []int64, p float64) *int {
 // rollupLatency merges recent raw latency samples with the stored histograms
 // for old gateway hours. Imported rows stay in the raw side, matching the
 // totals union.
+//
+// All three results come from one statement on purpose: separate reads take
+// separate snapshots, so a concurrent ingest could make latency_samples exceed
+// the request count, and avg_ttft could divide a later sum by an earlier
+// sample count.
 func (s *Store) rollupLatency(ctx context.Context, r UsageRange) ([]int64, []int64, int64, error) {
 	cutoff := s.rollupCutoff(r.now())
 	args := []any{r.From, r.To, cutoff, r.Source}
-	histogram := func(valueColumn, histColumn string) ([]int64, error) {
-		query := `
-select bucket, sum(n)::bigint from (
- select width_bucket(` + valueColumn + `, ` + latencyThresholdsSQL + `)::int as bucket, count(*)::bigint as n
+	rows, err := s.Pool.Query(ctx, `
+select kind, bucket, sum(n)::bigint from (
+ select 0 as kind, width_bucket(duration_ms, `+latencyThresholdsSQL+`)::int as bucket, count(*)::bigint as n
  from usage_events
  where occurred_at >= $1 and occurred_at < $2
   and (occurred_at >= $3 or source <> 'gateway')
-  and ($4::text is null or source = $4)
-  and ` + valueColumn + ` is not null
- group by 1
+  and ($4::text is null or source = $4) and duration_ms is not null
+ group by 1,2
  union all
- select (u.ordinality - 1)::int as bucket, u.n
+ select 0, (u.ordinality - 1)::int, u.n
  from usage_rollup_latency_hourly l
- cross join lateral unnest(l.` + histColumn + `) with ordinality as u(n, ordinality)
+ cross join lateral unnest(l.duration_hist) with ordinality as u(n, ordinality)
  where l.bucket_start >= date_trunc('hour', $1::timestamptz) and l.bucket_start < $2 and l.bucket_start < $3
   and l.source = 'gateway' and ($4::text is null or $4 = 'gateway')
-) h group by bucket`
-		rows, err := s.Pool.Query(ctx, query, args...)
-		if err != nil {
-			return nil, err
-		}
-		defer rows.Close()
-		out := make([]int64, latencyBuckets)
-		for rows.Next() {
-			var bucket int
-			var n int64
-			if err := rows.Scan(&bucket, &n); err != nil {
-				return nil, err
-			}
-			if bucket >= 0 && bucket < len(out) {
-				out[bucket] += n
-			}
-		}
-		return out, rows.Err()
-	}
-	duration, err := histogram("duration_ms", "duration_hist")
-	if err != nil {
-		return nil, nil, 0, err
-	}
-	ttft, err := histogram("ttft_ms", "ttft_hist")
-	if err != nil {
-		return nil, nil, 0, err
-	}
-	var ttftSum int64
-	err = s.Pool.QueryRow(ctx, `
-select coalesce(sum(n),0)::bigint from (
- select coalesce(sum(ttft_ms),0)::bigint as n
+ union all
+ select 1, width_bucket(ttft_ms, `+latencyThresholdsSQL+`)::int, count(*)::bigint
  from usage_events
  where occurred_at >= $1 and occurred_at < $2
   and (occurred_at >= $3 or source <> 'gateway')
-  and ($4::text is null or source = $4)
-  and ttft_ms is not null
+  and ($4::text is null or source = $4) and ttft_ms is not null
+ group by 1,2
  union all
- select coalesce(sum(ttft_sum_ms),0)::bigint as n
+ select 1, (u.ordinality - 1)::int, u.n
+ from usage_rollup_latency_hourly l
+ cross join lateral unnest(l.ttft_hist) with ordinality as u(n, ordinality)
+ where l.bucket_start >= date_trunc('hour', $1::timestamptz) and l.bucket_start < $2 and l.bucket_start < $3
+  and l.source = 'gateway' and ($4::text is null or $4 = 'gateway')
+ union all
+ select 2, 0, coalesce(sum(ttft_ms),0)::bigint
+ from usage_events
+ where occurred_at >= $1 and occurred_at < $2
+  and (occurred_at >= $3 or source <> 'gateway')
+  and ($4::text is null or source = $4) and ttft_ms is not null
+ union all
+ select 2, 0, coalesce(sum(ttft_sum_ms),0)::bigint
  from usage_rollup_latency_hourly
- where bucket_start >= date_trunc('hour', $1::timestamptz)
-  and bucket_start < $2 and bucket_start < $3
+ where bucket_start >= date_trunc('hour', $1::timestamptz) and bucket_start < $2 and bucket_start < $3
   and source = 'gateway' and ($4::text is null or $4 = 'gateway')
-) s`, args...).Scan(&ttftSum)
+) h group by 1,2`, args...)
 	if err != nil {
+		return nil, nil, 0, err
+	}
+	defer rows.Close()
+	duration := make([]int64, latencyBuckets)
+	ttft := make([]int64, latencyBuckets)
+	var ttftSum int64
+	for rows.Next() {
+		var kind, bucket int
+		var n int64
+		if err := rows.Scan(&kind, &bucket, &n); err != nil {
+			return nil, nil, 0, err
+		}
+		switch kind {
+		case 0:
+			if bucket >= 0 && bucket < len(duration) {
+				duration[bucket] += n
+			}
+		case 1:
+			if bucket >= 0 && bucket < len(ttft) {
+				ttft[bucket] += n
+			}
+		default:
+			ttftSum += n
+		}
+	}
+	if err := rows.Err(); err != nil {
 		return nil, nil, 0, err
 	}
 	return duration, ttft, ttftSum, nil
@@ -570,8 +588,10 @@ func (s *Store) UsageOverviewRollup(ctx context.Context, r UsageRange) (UsageOve
  null::int, null::int, null::int, 0::bigint, null::int, 0::bigint, null::float8,
  -- A rollup bucket stands for its own requests as attempts; a raw row carries
  -- its attempt_count. Both sides contribute the same quantity, so a window
- -- that mixes them still averages every request once.
- sum(attempts) filter (where attempts is not null)::float8 / nullif(sum(request_count),0)
+ -- that mixes them still averages every request once. Gateway only, matching
+ -- the raw path: imported history has no attempts and must not dilute it.
+ sum(attempts) filter (where attempts is not null and source = 'gateway')::float8
+ / nullif(sum(request_count) filter (where source = 'gateway'),0)
  from `+facts, args...).Scan(
 		append(v.fields(), &v.P95Latency, &v.P95TTFT, &v.P50Latency, &v.LatencySamples, &v.P50TTFT, &v.TTFTSamples,
 			&v.AvgTTFT, &v.AvgAttempts)...)
@@ -937,9 +957,17 @@ from usage_rollup_hourly where source = 'gateway' and `+where+` group by 1 order
 }
 
 // UsageSources lists every source that has reported usage, with its coverage.
+// The gateway coverage also spans the hourly rollups: its oldest raw rows are
+// pruned, and a picker that only read usage_events would claim gateway usage
+// starts at the retention cutoff.
 func (s *Store) UsageSources(ctx context.Context) ([]UsageSource, error) {
-	rows, err := s.Pool.Query(ctx, `select source, coalesce(sum(request_count),0), min(occurred_at), max(occurred_at)
- from usage_events group by 1 order by 1`)
+	rows, err := s.Pool.Query(ctx, `select source, sum(requests)::bigint, min(first), max(last) from (
+ select source, coalesce(sum(request_count),0) as requests, min(occurred_at) as first, max(occurred_at) as last
+ from usage_events group by 1
+ union all
+ select source, coalesce(sum(requests),0), min(bucket_start), max(bucket_start + interval '1 hour')
+ from usage_rollup_hourly group by 1
+) s group by 1 order by 1`)
 	if err != nil {
 		return nil, err
 	}
