@@ -18,7 +18,7 @@ const listing: HubListing = {
   priceValue: 0,
   successRate: 99,
   clientRestrictions: ["Codex"],
-  channelIds: null,
+  channelIds: ["gid://axonhub/Channel/42"],
 };
 
 type HubOp = "listKeys" | "createKey" | "pinProfile" | "archiveKeys" | "listProjects" | "other";
@@ -60,7 +60,7 @@ const DEFAULT_HUB: Record<HubOp, HubHandler> = {
           id: "key-1",
           profiles: {
             activeProfile: PINNED_PROFILE_NAME,
-            profiles: [{ name: PINNED_PROFILE_NAME, modelIDs: ["gpt-4o"] }],
+            profiles: [{ name: PINNED_PROFILE_NAME, modelIDs: ["gpt-4o"], channelIDs: [42], channelBindingMode: "manual" }],
           },
         },
       },
@@ -145,7 +145,7 @@ async function runCreateToModels(companion: Companion): Promise<void> {
 
 describe("Companion create flow", () => {
   it("creates, pins, discovers models and writes a Managed upstream in order", async () => {
-    const { companion, store, tokenNeRequests, order } = setup({});
+    const { companion, store, tokenNeRequests, hubRequests, order } = setup({});
     await runCreateToModels(companion);
     expect(store.getState()?.stage).toBe("profile_pinned");
     companion.selectModels([{ upstreamModelId: "gpt-4o", modelId: "gpt-4o" }]);
@@ -163,6 +163,14 @@ describe("Companion create flow", () => {
       "tn:POST /api/upstreams",
     ]);
 
+    const pinRequest = hubRequests.find(
+      (request) => graphqlRequest(request).query.includes("HubCompanionPinProfile"),
+    );
+    expect(graphqlRequest(pinRequest!).variables.input).toEqual({
+      activeProfile: PINNED_PROFILE_NAME,
+      profiles: [{ name: PINNED_PROFILE_NAME, modelIDs: ["gpt-4o"], channelIDs: [42], channelBindingMode: "manual" }],
+    });
+
     const create = tokenNeRequests.find(
       (request) => request.method === "POST" && request.url.endsWith("/api/upstreams"),
     );
@@ -179,10 +187,64 @@ describe("Companion create flow", () => {
         hub_key_name: "token-ne/fast-relay-abcd",
         hub_project_id: "p1",
         hub_listing_id: "listing-1",
+        hub_channel_ids: ["gid://axonhub/Channel/42"],
         hub_model_ids: ["gpt-4o"],
         imported: false,
       },
     });
+  });
+
+  it("pins the listing channel IDs so the Key is not usable on other channels", async () => {
+    const { companion, hubRequests } = setup({});
+    companion.selectListing(
+      { ...listing, channelIds: ["gid://axonhub/Channel/42", " gid://axonhub/Channel/42 ", ""] },
+      "p1",
+      ["gpt-4o"],
+    );
+    await companion.createKeyAndPin();
+    const pin = hubRequests.find((request) =>
+      graphqlRequest(request).query.includes("HubCompanionPinProfile"),
+    );
+    // Duplicates and blanks are dropped; the surviving channel is sent as a number.
+    expect(graphqlRequest(pin!).variables.input).toMatchObject({
+      profiles: [{ name: PINNED_PROFILE_NAME, channelIDs: [42] }],
+    });
+  });
+
+  it("keeps a model-only pin when the listing exposes no channel ID", async () => {
+    const { companion, hubRequests } = setup({});
+    companion.selectListing({ ...listing, channelIds: null }, "p1", ["gpt-4o"]);
+    await companion.createKeyAndPin();
+    const pin = hubRequests.find((request) =>
+      graphqlRequest(request).query.includes("HubCompanionPinProfile"),
+    );
+    expect(graphqlRequest(pin!).variables.input).toMatchObject({
+      profiles: [{ name: PINNED_PROFILE_NAME, modelIDs: ["gpt-4o"] }],
+    });
+  });
+
+  it("archives the Key when HUB does not echo back the pinned channel", async () => {
+    const { companion, store, order } = setup({
+      hub: {
+        pinProfile: () =>
+          jsonResponse(200, {
+            data: {
+              updateAPIKeyProfiles: {
+                id: "key-1",
+                profiles: {
+                  activeProfile: PINNED_PROFILE_NAME,
+                  profiles: [{ name: PINNED_PROFILE_NAME, modelIDs: ["gpt-4o"] }],
+                },
+              },
+            },
+          }),
+      },
+    });
+    companion.selectListing(listing, "p1", ["gpt-4o"]);
+    await expect(companion.createKeyAndPin()).rejects.toMatchObject({ kind: "schema" });
+    expect(store.getState()?.stage).toBe("archived");
+    expect(order).toEqual(["hub:listKeys", "hub:createKey", "hub:pinProfile", "hub:archiveKeys"]);
+    expect(JSON.stringify(store.getState())).not.toContain("hub-llm-secret");
   });
 
   it("creates an upstream from the web handoff draft with edited fields", async () => {

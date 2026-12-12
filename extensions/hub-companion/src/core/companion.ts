@@ -60,6 +60,12 @@ export interface UpstreamHandoffDraft {
   image_max_attempts?: number;
 }
 
+/** Channels a listing points at; the key profile is pinned to exactly these. */
+function channelIdsFor(listing: HubListing | null): string[] {
+  const ids = listing?.channelIds ?? [];
+  return [...new Set(ids.map((id) => id.trim()).filter((id) => id.length > 0))];
+}
+
 function asCompanionError(error: unknown, source: "hub" | "tokenne" | "flow"): CompanionError {
   if (error instanceof FlowTransitionError) {
     return new CompanionError("flow", "validation", error.message);
@@ -193,6 +199,7 @@ export class Companion {
         keyId: created.id,
         profileName: PINNED_PROFILE_NAME,
         modelIds,
+        channelIds: channelIdsFor(state.listing),
       });
       this.dispatch({ type: "PROFILE_PINNED" });
     } catch (error) {
@@ -389,6 +396,7 @@ export class Companion {
           hub_key_name: key.name,
           hub_project_id: projectId,
           hub_listing_id: listing?.id ?? null,
+          hub_channel_ids: channelIdsFor(listing),
           hub_model_ids: key.imported ? draft.models.map((binding) => binding.upstreamModelId) : profileModelIds,
           imported: key.imported,
         },

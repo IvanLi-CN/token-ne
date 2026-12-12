@@ -437,7 +437,7 @@ sequenceDiagram
 
 ## Open Questions
 
-- 市场 listing 的 `id` 是否等于用户项目内的 `channelID`；首版用 `modelIDs` 固定，`channelIDs` 需真实账号验证。
+- ~~市场 listing 的 `id` 是否等于用户项目内的 `channelID`~~：已确认 listing `id` 为 `gid://axonhub/Channel/<n>`，`APIKeyProfileInput.channelIDs` 为 `[Int!]`；脚本取 GID 尾部数字并配合 `channelBindingMode: manual`，真机写入与回读均通过。
 - `ListHUBKeys` MUST 返回 `projectID`；若 HUB 版本不返回，导入 MUST 要求用户选择项目而不是猜测或硬编码 `1`。
 - `apiKeys` 的 `APIKeyWhereInput` 是否支持名称前缀过滤；不支持时客户端过滤。
 - HUB 对市场/GraphQL 的速率限制与自动化条款。
