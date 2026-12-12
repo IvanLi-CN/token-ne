@@ -3,6 +3,7 @@ import { toCompanionError } from "../../core/errors";
 import { HUB_ORIGIN, HUB_SUPPORTED_VERSION } from "../metadata";
 import { SCRIPT_VERSION } from "../meta";
 import type { CompanionRuntime } from "../app";
+import { clearStoredPosition } from "../panel-position";
 import {
   ErrorNotice,
   useDiagnostics,
@@ -28,6 +29,7 @@ export function SettingsView({ runtime }: { runtime: CompanionRuntime }) {
   const [session, setSession] = useState(runtime.session());
   const [diagnosticsMessage, setDiagnosticsMessage] = useState<string | null>(null);
   const [statusBusy, setStatusBusy] = useState(false);
+  const [launcherMessage, setLauncherMessage] = useState<string | null>(null);
 
   const systemKeyConfigured = Boolean(runtime.settings.getSystemApiKey());
   const diagnosticsEnabled = runtime.settings.diagnosticsEnabled();
@@ -119,6 +121,30 @@ export function SettingsView({ runtime }: { runtime: CompanionRuntime }) {
         </div>
         <div className="tnx-meta">
           脚本只允许访问该 origin；切换 token-ne 地址时，请从目标实例重新安装 HUB Companion。
+        </div>
+      </div>
+
+      <div className="tnx-card tnx-section">
+        <div className="tnx-title-sm">入口位置</div>
+        <div className="tnx-meta">
+          关闭面板后，右下角的「HUB Companion」入口可以按住拖动；位置会保存在 GM 存储中，刷新后仍生效。
+        </div>
+        {launcherMessage ? (
+          <div className="tnx-notice" role="status">
+            {launcherMessage}
+          </div>
+        ) : null}
+        <div className="tnx-actions">
+          <button
+            className="tnx-button"
+            type="button"
+            onClick={() => {
+              clearStoredPosition(runtime.settings.kv);
+              setLauncherMessage("已清除入口位置；下次关闭面板时入口回到右下角。");
+            }}
+          >
+            重置入口位置
+          </button>
         </div>
       </div>
 

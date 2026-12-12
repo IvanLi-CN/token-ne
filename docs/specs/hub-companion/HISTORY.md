@@ -22,7 +22,8 @@
 
 ## Related Changes
 
-- None. Record PR, commit, review, and compatibility references here; do not add task history to `SPEC.md`.
+- Main 的 Key profile 固定改为同时固定 `channelIDs` 与 `modelIDs`：listing 的渠道 ID 是 `gid://axonhub/Channel/<n>`，而 `APIKeyProfileInput.channelIDs` 是 `[Int!]`，脚本取 GID 尾部本地 ID 并设置 `channelBindingMode: manual`；回读校验渠道与绑定模式，缺失则按固定失败归档。此前只固定 `modelIDs`，Key 在 listing 之外渠道仍然可用。
+- 面板入口改为可拖拽并持久化位置（`GM_setValue` 的 `hubCompanion.launcherPosition`），Settings 提供重置入口位置。 Record PR, commit, review, and compatibility references here; do not add task history to `SPEC.md`.
 
 ## References
 
