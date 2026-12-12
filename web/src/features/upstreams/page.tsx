@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, useLocation, useMatch, useNavigate } from "react-router";
 import { FieldFailure } from "../../components/field-errors";
 import { Button, ErrorState, PageTitle, Spinner } from "../../components/primitives";
@@ -55,6 +55,14 @@ export default function UpstreamsPage() {
     : undefined;
   const editorOpen = Boolean((createMatch && (!handoff.handoffId || handoff.prefill)) || editing);
   const [missingNotice, setMissingNotice] = useState(false);
+  const doneHeadingRef = useRef<HTMLHeadingElement | null>(null);
+  // The handoff creates the upstream through HUB Companion, so this page never
+  // runs upstreamsApi.create and the list would still show the pre-save state.
+  useEffect(() => {
+    if (!handoff.done) return;
+    void client.invalidateQueries({ queryKey: queryKeys.upstreams });
+    doneHeadingRef.current?.focus();
+  }, [handoff.done, client]);
   // A stale or unknown edit link returns to the list once the list has loaded.
   useEffect(() => {
     if (!editMatch || !upstreams.isSuccess || editing) return;
@@ -180,7 +188,28 @@ export default function UpstreamsPage() {
           />
         </div>
       </section>
-      {editorOpen && (
+      {handoff.handoffId && handoff.done ? (
+        <section className="card flex flex-col gap-4 p-6" role="status">
+          <h2 ref={doneHeadingRef} className="text-lg font-semibold" tabIndex={-1}>
+            上游已创建
+          </h2>
+          <p className="text-sm text-muted-foreground">
+            {handoff.done.name
+              ? `「${handoff.done.name}」已通过 token-ne 创建完成。`
+              : "上游已通过 token-ne 创建完成。"}
+            HUB Companion 已在 HUB 侧显示结果。请手动关闭本窗口。
+          </p>
+          <div className="flex flex-wrap gap-2">
+            <Link className="button button-secondary rounded-xl" to="/upstreams">
+              查看上游列表
+            </Link>
+            <Button type="button" onClick={handoff.dismiss}>
+              关闭本窗口
+            </Button>
+          </div>
+        </section>
+      ) : null}
+      {!(createMatch && handoff.handoffId && handoff.done) && editorOpen && (
         <UpstreamEditor
           key={location.key}
           upstream={createMatch ? null : (editing ?? null)}
