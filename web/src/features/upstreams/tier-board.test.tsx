@@ -33,7 +33,7 @@ function response(body: unknown, status = 200) {
   });
 }
 
-function baseUpstream(): Upstream {
+function baseUpstream(secondBinding = false): Upstream {
   return {
     id: "upstream-1",
     name: "Primary",
@@ -43,7 +43,12 @@ function baseUpstream(): Upstream {
     enabled: true,
     tier: "primary",
     capabilities_revision: 3,
-    models: [{ upstream_model_id: "provider-a", model_id: "model-a", tier: null }],
+    models: [
+      { upstream_model_id: "provider-a", model_id: "model-a", tier: null },
+      ...(secondBinding
+        ? [{ upstream_model_id: "provider-b", model_id: "model-b", tier: null }]
+        : []),
+    ],
     created_at: timestamp,
     updated_at: timestamp,
   };
@@ -52,11 +57,21 @@ function baseUpstream(): Upstream {
 function mountBoard({
   conflict = false,
   readOnly = false,
+  deferred = false,
+  secondBinding = false,
 }: {
   conflict?: boolean;
   readOnly?: boolean;
+  deferred?: boolean;
+  secondBinding?: boolean;
 } = {}) {
-  let upstreams = [baseUpstream()];
+  let upstreams = [baseUpstream(secondBinding)];
+  let release = () => {};
+  const wait = deferred
+    ? new Promise<void>((resolve) => {
+        release = resolve;
+      })
+    : Promise.resolve();
   const puts: { url: string; body: { tier: string | null; capabilities_revision: number } }[] = [];
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const raw = input instanceof Request ? input.url : String(input);
@@ -73,7 +88,9 @@ function mountBoard({
         tier: string | null;
         capabilities_revision: number;
       };
+      const modelId = decodeURIComponent(url.pathname.split("/")[5] ?? "");
       puts.push({ url: url.pathname, body });
+      await wait;
       if (conflict) {
         return response(
           {
@@ -92,7 +109,7 @@ function mountBoard({
               ...upstream,
               capabilities_revision: (upstream.capabilities_revision ?? 1) + 1,
               models: upstream.models.map((capability) =>
-                capability.model_id === "model-a"
+                capability.model_id === modelId
                   ? {
                       ...capability,
                       tier: body.tier as Upstream["models"][number]["tier"],
@@ -114,7 +131,7 @@ function mountBoard({
       <TierBoard readOnly={readOnly} />
     </QueryClientProvider>,
   );
-  return { puts };
+  return { puts, release };
 }
 
 function dataTransfer() {
@@ -152,6 +169,7 @@ describe("TierBoard", () => {
     const chip = within(source).getByRole("group", { name: /Primary/ });
     fireEvent.dragStart(chip, { dataTransfer: transfer });
     fireEvent.dragOver(target, { dataTransfer: transfer });
+    expect(target.className).toContain("is-over");
     fireEvent.drop(target, { dataTransfer: transfer });
     await waitFor(() => expect(puts).toHaveLength(1));
     expect(puts[0].body).toEqual({ tier: "standard", capabilities_revision: 3 });
@@ -189,6 +207,7 @@ describe("TierBoard", () => {
       dataTransfer: transfer,
     });
     fireEvent.dragOver(target, { dataTransfer: transfer });
+    expect(target.className).not.toContain("is-over");
     fireEvent.drop(target, { dataTransfer: transfer });
     await waitFor(() => expect(puts).toHaveLength(0));
     expect(within(source).getByRole("group", { name: /Primary/ })).toBeTruthy();
@@ -215,6 +234,46 @@ describe("TierBoard", () => {
     await waitFor(() =>
       expect(within(source).getByRole("group", { name: /Primary/ })).toBeTruthy(),
     );
+  });
+
+  it("serializes writes and uses the refreshed revision for the next drag", async () => {
+    const { puts, release } = mountBoard({ deferred: true, secondBinding: true });
+    const sourceA = await screen.findByRole("group", { name: "model-a · 主力" });
+    const targetA = screen.getByRole("group", { name: "model-a · 普通" });
+    const first = dataTransfer();
+    fireEvent.dragStart(within(sourceA).getByRole("group", { name: /Primary/ }), {
+      dataTransfer: first,
+    });
+    fireEvent.dragOver(targetA, { dataTransfer: first });
+    fireEvent.drop(targetA, { dataTransfer: first });
+    await waitFor(() => expect(puts).toHaveLength(1));
+
+    const sourceB = screen.getByRole("group", { name: "model-b · 主力" });
+    const targetB = screen.getByRole("group", { name: "model-b · 普通" });
+    const second = dataTransfer();
+    fireEvent.dragStart(within(sourceB).getByRole("group", { name: /Primary/ }), {
+      dataTransfer: second,
+    });
+    fireEvent.dragOver(targetB, { dataTransfer: second });
+    fireEvent.drop(targetB, { dataTransfer: second });
+    await Promise.resolve();
+    expect(puts).toHaveLength(1);
+
+    release();
+    await waitFor(() => {
+      const chip = within(targetA).getByRole("group", { name: /Primary/ });
+      expect(chip.getAttribute("data-pending")).toBeNull();
+    });
+
+    const refreshedSourceB = screen.getByRole("group", { name: "model-b · 主力" });
+    const refreshedTargetB = screen.getByRole("group", { name: "model-b · 普通" });
+    fireEvent.dragStart(within(refreshedSourceB).getByRole("group", { name: /Primary/ }), {
+      dataTransfer: second,
+    });
+    fireEvent.dragOver(refreshedTargetB, { dataTransfer: second });
+    fireEvent.drop(refreshedTargetB, { dataTransfer: second });
+    await waitFor(() => expect(puts).toHaveLength(2));
+    expect(puts[1].body).toEqual({ tier: "standard", capabilities_revision: 4 });
   });
 
   it("rolls back and explains a stale revision", async () => {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"mime"
 	"net"
@@ -298,6 +299,9 @@ func (a *API) saveUpstream(w http.ResponseWriter, r *http.Request) {
 	if !decodeObject(w, r, obj, raw, &body, required, nil) {
 		return
 	}
+	if !requireBindingTierFields(w, r, obj) {
+		return
+	}
 	if !validTierInput(w, r, obj, body.Tier) {
 		return
 	}
@@ -493,6 +497,28 @@ func validTierInput(w http.ResponseWriter, r *http.Request, obj map[string]json.
 	if hasTier && !store.ValidTier(tier) {
 		fail(w, r, 422, "validation_failed", "invalid upstream tier", detail("tier", "must be primary, standard, last_resort, blocked or disabled"))
 		return false
+	}
+	return true
+}
+
+// requireBindingTierFields enforces the OpenAPI contract that every binding
+// names tier explicitly (null means inherit); an omitted key would otherwise
+// silently clear an existing override.
+func requireBindingTierFields(w http.ResponseWriter, r *http.Request, obj map[string]json.RawMessage) bool {
+	raw, ok := obj["models"]
+	if !ok {
+		return true
+	}
+	var items []map[string]json.RawMessage
+	if e := json.Unmarshal(raw, &items); e != nil {
+		fail(w, r, 422, "validation_failed", "models must be an array", detail("models", "must be an array"))
+		return false
+	}
+	for i, item := range items {
+		if _, ok := item["tier"]; !ok {
+			fail(w, r, 422, "validation_failed", "binding tier is required", detail(fmt.Sprintf("models[%d].tier", i), "must be a tier or null"))
+			return false
+		}
 	}
 	return true
 }

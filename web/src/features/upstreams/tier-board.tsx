@@ -43,7 +43,7 @@ export function TierBoard({ readOnly = false }: { readOnly?: boolean }) {
   });
   const [filter, setFilter] = useState("");
   const [drag, setDrag] = useState<{ upstream: Upstream; modelId: string } | null>(null);
-  const [over, setOver] = useState<UpstreamTier | null>(null);
+  const [over, setOver] = useState<{ modelId: string; tier: UpstreamTier } | null>(null);
 
   const rows = useMemo<Row[]>(() => {
     const list = [...(models.data ?? [])].sort((a, b) => a.model_id.localeCompare(b.model_id));
@@ -114,7 +114,7 @@ export function TierBoard({ readOnly = false }: { readOnly?: boolean }) {
   }, [filter, rows]);
 
   function move(upstream: Upstream, modelId: string, target: UpstreamTier) {
-    if (readOnly) return;
+    if (readOnly || mutation.isPending) return;
     const binding = upstream.models.find((capability) => capability.model_id === modelId);
     if (!binding) return;
     // Dropping into the column the chip already occupies is a no-op. Dragging
@@ -125,7 +125,7 @@ export function TierBoard({ readOnly = false }: { readOnly?: boolean }) {
   }
 
   function reset(upstream: Upstream, modelId: string) {
-    if (readOnly) return;
+    if (readOnly || mutation.isPending) return;
     mutation.mutate({ upstream, modelId, tier: null });
   }
 
@@ -228,7 +228,10 @@ export function TierBoard({ readOnly = false }: { readOnly?: boolean }) {
                     ({ upstream, capability }) =>
                       bindingTier(upstreamTier(upstream), capability.tier) === tier.value,
                   );
-                  const isOver = over === tier.value && drag !== null;
+                  const isOver =
+                    over?.tier === tier.value &&
+                    over.modelId === row.model.model_id &&
+                    drag !== null;
                   return (
                     <fieldset
                       key={tier.value}
@@ -236,10 +239,16 @@ export function TierBoard({ readOnly = false }: { readOnly?: boolean }) {
                       data-tier={tier.value}
                       aria-label={`${row.model.model_id} · ${tier.label}`}
                       onDragOver={(event) => {
-                        if (readOnly || !drag || drag.modelId !== row.model.model_id) return;
+                        if (
+                          readOnly ||
+                          mutation.isPending ||
+                          !drag ||
+                          drag.modelId !== row.model.model_id
+                        )
+                          return;
                         event.preventDefault();
                         event.dataTransfer.dropEffect = "move";
-                        setOver(tier.value);
+                        setOver({ modelId: row.model.model_id, tier: tier.value });
                       }}
                       onDragLeave={(event) => {
                         if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
@@ -262,7 +271,7 @@ export function TierBoard({ readOnly = false }: { readOnly?: boolean }) {
                           <fieldset
                             key={`${upstream.id}:${capability.model_id}`}
                             className="tier-chip"
-                            draggable={!readOnly && !busy}
+                            draggable={!readOnly && !mutation.isPending}
                             data-override={capability.tier != null || undefined}
                             data-pending={busy || undefined}
                             title={`${upstream.name} · ${tierLabels[effective]} · ${
@@ -272,7 +281,7 @@ export function TierBoard({ readOnly = false }: { readOnly?: boolean }) {
                               capability.tier != null ? "显式覆盖" : "继承上游档位"
                             }`}
                             onDragStart={(event) => {
-                              if (readOnly) {
+                              if (readOnly || mutation.isPending) {
                                 event.preventDefault();
                                 return;
                               }
@@ -294,7 +303,7 @@ export function TierBoard({ readOnly = false }: { readOnly?: boolean }) {
                             >
                               {capability.tier != null ? "覆盖" : "继承"}
                             </span>
-                            {capability.tier != null && !readOnly && (
+                            {capability.tier != null && !readOnly && !mutation.isPending && (
                               <button
                                 type="button"
                                 className="tier-chip-reset"

@@ -367,11 +367,21 @@ export default function SystemModelList() {
     const routableCapabilities = capabilities.filter(({ upstream, capability }) =>
       tierRoutable(bindingTier(upstreamTier(upstream), capability.tier)),
     );
+    const explicitBindingDisabled = capabilities.some(
+      ({ capability }) => capability.tier != null && !tierRoutable(capability.tier),
+    );
     if (!routableCapabilities.length) {
+      if (explicitBindingDisabled) {
+        return {
+          label: "上游模型停用",
+          tone: "warning",
+          title: `${capabilities.length} 个上游模型都已停用。`,
+        };
+      }
       return {
-        label: "上游模型停用",
+        label: "上游停用",
         tone: "warning",
-        title: `${capabilities.length} 个上游模型都已停用。`,
+        title: "这些上游的缺省档位不可路由；检查上游档位或绑定覆盖。",
       };
     }
     const allowed = routableCapabilities.filter(({ upstream }) =>

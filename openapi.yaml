@@ -7834,7 +7834,7 @@ components:
         tier:
           type: string
           enum: [primary, standard, last_resort, blocked, disabled]
-          description: 手工路由档位。`enabled` 是管理/目录同步标志：`blocked` 仍为 true 但不参与路由，`disabled` 为 false；核心快照的 `enabled` 按可路由档位派生。
+          description: 上游的缺省路由档位，供未显式覆盖的绑定继承。`enabled` 是管理/目录同步标志：`blocked` 仍为 true 并保留目录同步，`disabled` 为 false 并停止批量目录同步；继承 `blocked`/`disabled` 的绑定不产生候选，绑定显式覆盖可改变该模型的路由参与。核心快照的上游 `enabled` 按上游档位派生，绑定 `enabled` 按有效绑定档位派生。
         connect_timeout_ms:
           type: integer
           minimum: 100

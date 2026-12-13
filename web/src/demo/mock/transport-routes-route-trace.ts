@@ -92,7 +92,7 @@ function trace(state: DemoState, record: DemoRecord, focusUpstreamId?: string): 
         : affinitySource === "fault_failover" || affinitySource === "temporary_failover"
           ? "automatic"
           : null;
-  const hasBinding = (upstream: DemoState["upstreams"][number]) =>
+  const hasRoutableBinding = (upstream: DemoState["upstreams"][number]) =>
     upstream.models.some(
       (model) =>
         model.model_id === bindingModel &&
@@ -111,7 +111,7 @@ function trace(state: DemoState, record: DemoRecord, focusUpstreamId?: string): 
       });
     }
   }
-  for (const upstream of state.upstreams.filter((item) => item.enabled && hasBinding(item))) {
+  for (const upstream of state.upstreams.filter((item) => hasRoutableBinding(item))) {
     const key = `${upstream.id}\u0000${modelName}`;
     if (!ordered.has(key)) {
       ordered.set(key, {
@@ -126,7 +126,9 @@ function trace(state: DemoState, record: DemoRecord, focusUpstreamId?: string): 
     upstream_model: candidate.upstreamModel,
     tier: candidate.tier,
     order: index + 1,
-    state: state.upstreams.find((upstream) => upstream.id === candidate.upstreamId)?.enabled
+    state: state.upstreams.some(
+      (upstream) => upstream.id === candidate.upstreamId && hasRoutableBinding(upstream),
+    )
       ? ("available" as const)
       : ("disabled" as const),
     selected: index === 0,
@@ -140,13 +142,17 @@ function trace(state: DemoState, record: DemoRecord, focusUpstreamId?: string): 
   const excluded = state.upstreams
     .filter(
       (upstream) =>
-        !candidateUpstreams.has(upstream.id) && !upstream.enabled && hasBinding(upstream),
+        !candidateUpstreams.has(upstream.id) &&
+        upstream.models.some((model) => model.model_id === bindingModel),
     )
-    .map((upstream) => ({
-      upstream_id: upstream.id,
-      upstream_model: modelName,
-      reason: "upstream_disabled",
-    }));
+    .map((upstream) => {
+      const binding = upstream.models.find((model) => model.model_id === bindingModel);
+      return {
+        upstream_id: upstream.id,
+        upstream_model: modelName,
+        reason: binding?.tier != null ? "binding_disabled" : "upstream_disabled",
+      };
+    });
   const affinity =
     affinityTarget && affinitySource
       ? {

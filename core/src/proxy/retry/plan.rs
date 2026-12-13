@@ -337,6 +337,24 @@ mod tests {
     }
 
     #[test]
+    fn binding_last_resort_raises_the_budget_to_four() {
+        let a = upstream("a", UpstreamTier::Primary);
+        let b = upstream("b", UpstreamTier::Standard);
+        let (ma, mb) = (model("a"), model("b"));
+        let candidates = vec![
+            candidate(&a, &ma),
+            Candidate {
+                upstream: &b,
+                capability: &mb,
+                tier: UpstreamTier::LastResort,
+            },
+        ];
+        let mut cursor =
+            AttemptCursor::new(candidates, Some(&selection(Some("a"), false)), 4, false);
+        assert_eq!(run(&mut cursor, &[500, 500, 500]), ["a", "a", "a", "b"]);
+    }
+
+    #[test]
     fn image_retries_repeat_the_same_candidate_within_its_budget() {
         let mut a = upstream("a", UpstreamTier::Standard);
         a.image_max_attempts = 3;

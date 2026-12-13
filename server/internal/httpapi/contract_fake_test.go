@@ -484,6 +484,12 @@ func (f *fakeRepo) SaveUpstream(_ context.Context, u store.Upstream, create bool
 	}
 	u.Created = time.Now().UTC()
 	u.Updated = u.Created
+	if f.revisions == nil {
+		f.revisions = map[string]int64{}
+	}
+	if f.revisions[u.ID] == 0 {
+		f.revisions[u.ID] = 1
+	}
 	f.upstreams[u.ID] = u
 	f.audits = append(f.audits, a)
 	return u, nil

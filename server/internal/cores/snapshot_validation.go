@@ -301,7 +301,6 @@ func validateUpstreamTiers(envelope snapshotEnvelope) error {
 	return nil
 }
 
-// validateSchemaTwoFields rejects the fields a schema 2 reader would ignore or
 func upstreamTierMap(envelope snapshotEnvelope) map[string]string {
 	out := make(map[string]string, len(envelope.Upstreams))
 	for _, item := range envelope.Upstreams {

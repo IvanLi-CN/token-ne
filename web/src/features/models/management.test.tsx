@@ -103,6 +103,23 @@ describe("models management", () => {
     mount(ModelsPage);
     await screen.findByText("上游模型停用");
   });
+  it("reports an upstream-level stop when bindings inherit a non-routable upstream", async () => {
+    mock((url) =>
+      url === "/api/upstreams"
+        ? response({
+            data: [
+              {
+                ...upstream,
+                tier: "disabled",
+                models: [{ ...upstream.models[0], tier: null }],
+              },
+            ],
+          })
+        : undefined,
+    );
+    mount(ModelsPage);
+    await screen.findByText("上游停用");
+  });
   it("names the policy when an upstream denies the model", async () => {
     mock((url) =>
       url === "/api/upstreams/upstream-1/model-policy"

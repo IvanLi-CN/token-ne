@@ -127,10 +127,14 @@ insert into model_route_rules(id,pattern,match_type,target_model_id,position)
 	}
 	var name string
 	var tier *string
-	if err = s.Pool.QueryRow(ctx, "select upstream_model_id,tier from upstream_models where upstream_id=$1 and model_id=$2", upstreamID, modelID).Scan(&name, &tier); err != nil {
+	var upstreamTier string
+	if err = s.Pool.QueryRow(ctx, `
+select um.upstream_model_id,um.tier,u.tier
+from upstream_models um join upstreams u on u.id=um.upstream_id
+where um.upstream_id=$1 and um.model_id=$2`, upstreamID, modelID).Scan(&name, &tier, &upstreamTier); err != nil {
 		t.Fatal(err)
 	}
-	enabled := tier != nil && *tier != TierDisabled
+	enabled := TierRoutable(BindingTier(upstreamTier, tier))
 	if name != "provider-b" || !enabled {
 		t.Fatalf("stale marking changed the capability: %q %v", name, enabled)
 	}
@@ -430,10 +434,14 @@ func TestCatalogImportBindingRulesIntegration(t *testing.T) {
 	}
 	var name string
 	var tier *string
-	if err = s.Pool.QueryRow(ctx, "select upstream_model_id,tier from upstream_models where upstream_id=$1 and model_id=$2", upstreamID, second).Scan(&name, &tier); err != nil {
+	var upstreamTier string
+	if err = s.Pool.QueryRow(ctx, `
+select um.upstream_model_id,um.tier,u.tier
+from upstream_models um join upstreams u on u.id=um.upstream_id
+where um.upstream_id=$1 and um.model_id=$2`, upstreamID, second).Scan(&name, &tier, &upstreamTier); err != nil {
 		t.Fatal(err)
 	}
-	enabled := tier != nil && *tier != TierDisabled
+	enabled := TierRoutable(BindingTier(upstreamTier, tier))
 	if name != "override-b" || !enabled {
 		t.Fatalf("bind_existing changed the capability: %q %v", name, enabled)
 	}
@@ -539,12 +547,14 @@ func TestSaveUpstreamPhaseTwoIntegration(t *testing.T) {
 	var catalogBinding *string
 	var tier *string
 	var name string
+	var upstreamTier string
 	if err = s.Pool.QueryRow(ctx, `
-select catalog_model_id,tier,upstream_model_id
-from upstream_models where upstream_id=$1 and model_id=$2`, upstreamID, modelID).Scan(&catalogBinding, &tier, &name); err != nil {
+select um.catalog_model_id,um.tier,um.upstream_model_id,u.tier
+from upstream_models um join upstreams u on u.id=um.upstream_id
+where um.upstream_id=$1 and um.model_id=$2`, upstreamID, modelID).Scan(&catalogBinding, &tier, &name, &upstreamTier); err != nil {
 		t.Fatal(err)
 	}
-	enabled := tier != nil && *tier != TierDisabled
+	enabled := TierRoutable(BindingTier(upstreamTier, tier))
 	if catalogBinding == nil || *catalogBinding != "caps-item" || enabled || name != "override-2" {
 		t.Fatalf("retained capability = %v %v %q", catalogBinding, enabled, name)
 	}

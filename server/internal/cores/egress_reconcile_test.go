@@ -664,8 +664,21 @@ values($1,'mix-provider',$2,'primary')`, upstreamID, modelID); err != nil {
 	if err = json.Unmarshal(fourth.Body, &v4Body); err != nil {
 		t.Fatal(err)
 	}
-	if v4Body.Schema != 4 || len(v4Body.Caps) != 1 || v4Body.Caps[0]["tier"] != "primary" || v4Body.Caps[0]["enabled"] != true {
-		t.Fatalf("schema 4 binding = %+v", v4Body)
+	if v4Body.Schema != 4 {
+		t.Fatalf("schema 4 shape = %d", v4Body.Schema)
+	}
+	found := false
+	for _, capability := range v4Body.Caps {
+		if capability["upstream_id"] != upstreamID || capability["model_id"] != modelID {
+			continue
+		}
+		found = true
+		if capability["tier"] != "primary" || capability["enabled"] != true {
+			t.Fatalf("schema 4 binding = %+v", capability)
+		}
+	}
+	if !found {
+		t.Fatalf("schema 4 binding for %s/%s missing: %+v", upstreamID, modelID, v4Body.Caps)
 	}
 	if err = ValidateSnapshot(fourth.Body); err != nil {
 		t.Fatalf("schema 4 body rejected: %v", err)
