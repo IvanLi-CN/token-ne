@@ -48,6 +48,11 @@ export type ArchiveBlockReason = "missing" | "archived" | "imported";
 export interface KeyActionState {
   canDisable: boolean;
   canArchive: boolean;
+  /**
+   * The row has a live upstream that the key can no longer authenticate, so the
+   * upstream still has to be archived even though the key itself is finished.
+   */
+  canArchiveUpstream: boolean;
   /** Non-null when `canArchive` is false; the view renders this reason instead of a button. */
   archiveBlocked: ArchiveBlockReason | null;
 }
@@ -62,13 +67,35 @@ export interface KeyActionState {
  */
 export function keyActionState(row: ManagedKeyRow): KeyActionState {
   const key = row.hubKey;
-  if (!key) return { canDisable: false, canArchive: false, archiveBlocked: "missing" };
+  if (!key) {
+    // The key is gone from the HUB list, so its upstream cannot be proven live.
+    // Archiving that upstream is the only way to reconcile the two sides.
+    return {
+      canDisable: false,
+      canArchive: false,
+      canArchiveUpstream: row.upstream !== null,
+      archiveBlocked: "missing",
+    };
+  }
   const status = key.status?.toLowerCase() ?? null;
   if (status === "archived") {
-    return { canDisable: false, canArchive: false, archiveBlocked: "archived" };
+    // The cascade only runs when this panel archives the key. A key archived
+    // directly in HUB leaves its upstream live, and that upstream is the reason
+    // the row is still listed, so archiving it stays available.
+    return {
+      canDisable: false,
+      canArchive: false,
+      canArchiveUpstream: row.upstream !== null,
+      archiveBlocked: "archived",
+    };
   }
   if (row.upstream?.source?.imported === true) {
-    return { canDisable: true, canArchive: false, archiveBlocked: "imported" };
+    return { canDisable: true, canArchive: false, canArchiveUpstream: false, archiveBlocked: "imported" };
   }
-  return { canDisable: status !== "disabled", canArchive: true, archiveBlocked: null };
+  return {
+    canDisable: status !== "disabled",
+    canArchive: true,
+    canArchiveUpstream: false,
+    archiveBlocked: null,
+  };
 }

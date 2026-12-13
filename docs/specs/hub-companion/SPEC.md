@@ -73,7 +73,7 @@
 - 脚本 MUST 显示由 `token-ne/` 前缀创建的 Key，以及关联到 `source.type=hub_companion` 上游的导入 Key，显示名称、状态、profile、创建时间和关联的 token-ne 上游。
 - 脚本 MUST 支持禁用 Key；在 HUB 提供归档接口时 MUST 支持归档，MUST NOT 假设存在删除接口。
 - 脚本 MUST 在禁用或归档前显示影响确认，说明关联上游会失去凭据；MUST NOT 自动删除 token-ne 上游。
-- 归档 Key 后 MUST 同时归档其关联上游（`POST /api/upstreams/{id}/archive`，可 `restore` 恢复）：已归档的 HUB LLM Key 无法再认证，留下启用的上游只会 100% 失败。该端点 MUST 接受带 `upstreams:write` scope 的 System API Key（脚本以 System API Key 而非管理员会话访问 token-ne），但该 Key MUST NOT 归档由其他主体创建的上游：仅当上游 `source.system_api_key_id` 等于当前 Key ID 时允许，否则 `403`；重复归档 MUST 保持幂等 `204`。禁用 Key 时 MUST NOT 归档上游（禁用通常是临时的），但 MUST 提示上游会持续报错。关联上游归档失败时 MUST 显式报错并给出上游名称与手动处理路径；MUST NOT 自动删除或 purge token-ne 上游。
+- 归档 Key 后 MUST 同时归档其关联上游（`POST /api/upstreams/{id}/archive`，可 `restore` 恢复）：已归档的 HUB LLM Key 无法再认证，留下启用的上游只会 100% 失败。级联只在脚本执行归档时发生；Key 已在 HUB 侧归档、或 Key 不在当前 HUB 列表而关联上游仍活动时，面板 MUST 提供显式的「归档关联上游」操作，使用户能在两侧不一致时操作成一致；MUST NOT 因 Key 已归档而封死该操作。该端点 MUST 接受带 `upstreams:write` scope 的 System API Key（脚本以 System API Key 而非管理员会话访问 token-ne），但该 Key MUST NOT 归档由其他主体创建的上游：仅当上游 `source.system_api_key_id` 等于当前 Key ID 时允许，否则 `403`；重复归档 MUST 保持幂等 `204`。禁用 Key 时 MUST NOT 归档上游（禁用通常是临时的），但 MUST 提示上游会持续报错。关联上游归档失败时 MUST 显式报错并给出上游名称与手动处理路径；MUST NOT 自动删除或 purge token-ne 上游。
 - Key 列表查询失败时 MUST 显示错误和重试；MUST NOT 把本地缓存当作当前 HUB 状态。
 - 脚本 MUST 提供跳转到 HUB LLM Key 管理页的人工处理入口；当 HUB 接口变更导致操作不可用时，MUST 降级为只读列表和外部链接。
 - Inputs: 筛选条件、用户操作、HUB 会话。

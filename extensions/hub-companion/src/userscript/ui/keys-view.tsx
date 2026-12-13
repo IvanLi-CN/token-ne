@@ -102,16 +102,23 @@ function KeyRow({
   const key = row.hubKey;
   const upstream = row.upstream;
   const actions = keyActionState(row);
-  const [confirm, setConfirm] = useState<"disable" | "archive" | null>(null);
+  const [confirm, setConfirm] = useState<"disable" | "archive" | "archiveUpstream" | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<{ message: string; recovery: string } | null>(null);
 
-  const act = async (action: "disable" | "archive") => {
+  const act = async (action: "disable" | "archive" | "archiveUpstream") => {
     if (!key) return;
     setBusy(true);
     setError(null);
     try {
-      if (action === "disable") {
+      if (action === "archiveUpstream") {
+        // The reverse of the cascade: the key is already finished, but this side
+        // still routes through it. Archiving the upstream is the only action that
+        // makes the two sides agree again.
+        if (!upstream) return;
+        await runtime.archiveUpstream(upstream.id);
+        onChanged(`已归档关联上游 ${upstream.name}（可在 token-ne 回收站恢复）。`);
+      } else if (action === "disable") {
         const status = await runtime.disableHubKey(key.id);
         onChanged(`已请求禁用 ${key.name}，HUB 返回状态：${statusLabel(status)}。`);
       } else {
@@ -192,9 +199,11 @@ function KeyRow({
           <div>
             {confirm === "disable"
               ? `确认禁用 ${key?.name ?? ""}？关联上游会失去凭据并持续报错，但不会被归档。`
-              : upstream
-                ? `确认归档 ${key?.name ?? ""}？HUB 侧不可恢复；关联上游 ${upstream.name} 会同时归档（token-ne 可恢复）。`
-                : `确认归档 ${key?.name ?? ""}？HUB 侧不可恢复；该 Key 没有关联的 token-ne 上游。`}
+              : confirm === "archiveUpstream"
+                ? `确认归档关联上游 ${upstream?.name ?? ""}？它仍指向已不可用的 Key，会持续 100% 失败；可在 token-ne 回收站恢复。`
+                : upstream
+                  ? `确认归档 ${key?.name ?? ""}？HUB 侧不可恢复；关联上游 ${upstream.name} 会同时归档（token-ne 可恢复）。`
+                  : `确认归档 ${key?.name ?? ""}？HUB 侧不可恢复；该 Key 没有关联的 token-ne 上游。`}
           </div>
           <div className="tnx-actions">
             <button
@@ -217,20 +226,22 @@ function KeyRow({
         </div>
       ) : (
         <div className="tnx-actions">
-          <button
-            className="tnx-button"
-            type="button"
-            disabled={!actions.canDisable || busy}
-            onClick={() => setConfirm("disable")}
-          >
-            禁用
-          </button>
+          {actions.canDisable || actions.canArchive ? (
+            <button
+              className="tnx-button"
+              type="button"
+              disabled={!actions.canDisable || busy}
+              onClick={() => setConfirm("disable")}
+            >
+              禁用
+            </button>
+          ) : null}
           {actions.archiveBlocked === "imported" ? (
             <span className="tnx-meta">导入 Key 只能从本地流程丢弃，不能归档。</span>
           ) : actions.archiveBlocked === "archived" ? (
-            <span className="tnx-meta">该 Key 已归档；HUB 没有删除接口，归档后不能再操作。</span>
+            <span className="tnx-meta">该 Key 已归档，HUB 侧不能再操作。</span>
           ) : actions.archiveBlocked === "missing" ? (
-            <span className="tnx-meta">该 Key 不在当前 HUB 列表，无法从这里归档。</span>
+            <span className="tnx-meta">该 Key 不在当前 HUB 列表。</span>
           ) : (
             <button
               className="tnx-button tnx-button--danger"
@@ -241,6 +252,16 @@ function KeyRow({
               归档
             </button>
           )}
+          {actions.canArchiveUpstream && upstream ? (
+            <button
+              className="tnx-button tnx-button--danger"
+              type="button"
+              disabled={busy}
+              onClick={() => setConfirm("archiveUpstream")}
+            >
+              归档关联上游
+            </button>
+          ) : null}
         </div>
       )}
     </article>

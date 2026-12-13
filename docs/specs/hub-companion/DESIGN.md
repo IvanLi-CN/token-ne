@@ -270,7 +270,7 @@ stateDiagram-v2
 注入式面板包含三个视图：
 
 - **Market**：搜索框、模型筛选、免费/价格/客户端限制筛选、listing 卡片、分页。
-- **Managed Keys**：由 `token-ne/` 创建的 Key，以及关联到 `source.type=hub_companion` 上游的导入 Key 列表、状态、profile、关联上游、禁用/归档；提供“导入已有 Key”入口，先从 HUB Key 列表选择 id/name/project，再粘贴明文。归档 Key 时同步归档其关联上游（`POST /api/upstreams/{id}/archive`，可 restore），否则已归档 Key 的上游会持续 100% 失败；禁用 Key 不归档上游，但提示会持续报错。已归档的 Key 行不再提供禁用/归档操作。
+- **Managed Keys**：由 `token-ne/` 创建的 Key，以及关联到 `source.type=hub_companion` 上游的导入 Key 列表、状态、profile、关联上游、禁用/归档；提供“导入已有 Key”入口，先从 HUB Key 列表选择 id/name/project，再粘贴明文。归档 Key 时同步归档其关联上游（`POST /api/upstreams/{id}/archive`，可 restore），否则已归档 Key 的上游会持续 100% 失败；禁用 Key 不归档上游，但提示会持续报错。已归档的 Key 行不再提供禁用/归档，但关联上游仍活动时 MUST 提供「归档关联上游」：两侧不一致时必须能在面板里操作成一致。Key 不在当前 HUB 列表且上游仍活动时同理。
 - **Settings**：只读的 token-ne 构建 origin、System API Key 配置状态（仅本地；保存前用候选 Key 调用 `GET /api/upstreams` 验证，失败显示原因并允许显式“仍然保存”；服务端状态与撤销通过“在 token-ne 中管理”链接完成）、HUB 登录状态、诊断开关。
 
 Listing 卡片至少显示：渠道名、模型、价格摘要、免费状态、成功率、客户端限制、listing ID。缺失字段显示“未知”。所有字段按纯文本渲染。
