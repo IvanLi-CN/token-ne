@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"testing"
 	"time"
 
@@ -35,7 +36,9 @@ func TestRollupUsageKeepsReasoningEffortAndExcludesImportedRowsIntegration(t *te
 		event.OccurredAt = hour.Add(5 * time.Minute)
 		event.ReasoningEffort = effort
 		event.Stream = ptr(true)
-		event.Duration = ptr(400)
+		// Deliberately two buckets apart: five samples all inside one bucket
+		// would make P50 and P95 identical for any percentile argument.
+		event.Duration = ptr(50)
 		event.TTFT = ptr(100)
 		return event
 	}
@@ -86,6 +89,7 @@ where bucket_start = $1 and requested_model = $2`, hour, model).Scan(&highReques
 
 	late := makeEvent(&high)
 	late.OccurredAt = hour.Add(30 * time.Minute)
+	late.Duration = ptr(400)
 	ingestOne(t, ctx, s, instance, late)
 	if rows, err := s.RollupUsage(ctx, hour, hour.Add(time.Hour)); err != nil || rows != 2 {
 		t.Fatalf("late-event rollup rows=%d err=%v", rows, err)
@@ -140,6 +144,12 @@ where bucket_start = $1 and requested_model = $2`, hour, model).Scan(&highReques
 	if overview.Requests != 9 || overview.CostKnownRequests != 5 || overview.LatencySamples != 5 || overview.P95Latency == nil || *overview.P95Latency != 512 {
 		t.Fatalf("rollup overview = %+v", overview)
 	}
+	// Three 50ms samples sit in the [32,64) bucket and two 400/500ms samples in
+	// [256,512). Pinning both percentiles is what makes a percentile argument
+	// that ignores p fail.
+	if overview.P50Latency == nil || *overview.P50Latency != 64 {
+		t.Fatalf("rollup p50 latency = %v, want 64", overview.P50Latency)
+	}
 	// Four gateway events at one attempt each come from the rollup buckets. The
 	// imported row stands for five requests with attempt_count 0 and must not
 	// dilute the average, matching the raw path's gateway-only filter; the
@@ -158,6 +168,11 @@ where bucket_start = $1 and requested_model = $2`, hour, model).Scan(&highReques
 	importedOverview, err := s.UsageOverviewRollup(ctx, UsageRange{From: hour, To: hour.Add(time.Hour), Source: &imported})
 	if err != nil || importedOverview.Requests != 5 {
 		t.Fatalf("imported rollup overview = %+v err=%v", importedOverview, err)
+	}
+	// The series must read the rollup buckets: with the gateway raw rows gone a
+	// raw-only implementation would report the five imported requests alone.
+	if _, err := s.Pool.Exec(ctx, `delete from usage_events where source = 'gateway' and occurred_at >= $1 and occurred_at < $2`, hour, hour.Add(2*time.Hour)); err != nil {
+		t.Fatal(err)
 	}
 	series, err := s.UsageTimeseriesRollup(ctx, UsageRange{From: hour, To: hour.Add(2 * time.Hour)}, "1h")
 	if err != nil || len(series) != 1 || series[0].Requests != 9 {
@@ -210,7 +225,10 @@ func TestUsageOverviewRollupSplitsRawAndRollupAtReferenceTimeIntegration(t *test
 	// RollupUsage replaces a whole hour, so re-running this test would delete
 	// the buckets the baseline counted. These hours sit around the retention
 	// cutoff, which no other test in this package uses.
-	for _, at := range []time.Time{oldHour, boundaryHour, recentHour} {
+	// The overview window spans [boundaryHour, recentHour+1h), so every hour it
+	// touches must be cleared, not just the two that hold this test's rows: a
+	// previous run's recent event lands in the hour between them.
+	for _, at := range []time.Time{oldHour, boundaryHour, boundaryHour.Add(time.Hour), recentHour} {
 		if _, err := s.Pool.Exec(ctx, `delete from usage_events where occurred_at >= $1 and occurred_at < $2`, at, at.Add(time.Hour)); err != nil {
 			t.Fatal(err)
 		}
@@ -226,6 +244,11 @@ func TestUsageOverviewRollupSplitsRawAndRollupAtReferenceTimeIntegration(t *test
 	s.UsageRetentionDays = 30
 	gateway := "gateway"
 	window := UsageRange{From: oldHour, To: recentHour.Add(time.Hour), Now: reference, Source: &gateway}
+	// Rows this model left in earlier runs land elsewhere in the 60-hour
+	// breakdown window; clear the window before inserting the pinned rows.
+	if _, err := s.Pool.Exec(ctx, `delete from usage_events where requested_model = $1 and occurred_at >= $2 and occurred_at < $3`, model, oldHour, recentHour.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
 
 	old := testEvent(instance, version, model, nil, 100, 0, 10)
 	old.OccurredAt = oldHour.Add(5 * time.Minute)
@@ -248,9 +271,11 @@ func TestUsageOverviewRollupSplitsRawAndRollupAtReferenceTimeIntegration(t *test
 	if _, err := s.RollupUsage(ctx, boundaryHour, boundaryHour.Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
-	// Only the pinned rows may live in these hours; the shared database could
-	// otherwise contribute unrelated gateway rows to the same buckets.
-	if _, err := s.Pool.Exec(ctx, `delete from usage_events where requested_model = $1 and occurred_at < $2`, model, recentHour); err != nil {
+	// Drop only the oldest hour's raw rows, the way the retention task prunes:
+	// its bucket stays. The boundary row must survive, or a minute-accurate
+	// cutoff has nothing left to count twice and the split assertion below
+	// cannot fail.
+	if _, err := s.Pool.Exec(ctx, `delete from usage_events where requested_model = $1 and occurred_at >= $2 and occurred_at < $3`, model, oldHour, oldHour.Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 
@@ -482,7 +507,15 @@ func TestUsageRollupKeepsPartialCostCoverageIntegration(t *testing.T) {
 	hour := time.Now().UTC().Truncate(time.Hour).Add(-30000 * time.Hour)
 	partial := "rollup-partial-" + suffix
 	full := "rollup-full-" + suffix
-	if _, err := s.Pool.Exec(ctx, `delete from usage_rollup_hourly where requested_model = any($1)`, []string{partial, full}); err != nil {
+	// The overview assertion below is window-wide, so every run of this test in
+	// the same hour must start from empty: the model names carry a fresh suffix
+	// but the window does not.
+	for _, table := range []string{"usage_rollup_hourly", "usage_rollup_latency_hourly"} {
+		if _, err := s.Pool.Exec(ctx, `delete from `+table+` where bucket_start >= $1 and bucket_start < $2`, hour, hour.Add(2*time.Hour)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := s.Pool.Exec(ctx, `delete from usage_events where occurred_at >= $1 and occurred_at < $2`, hour, hour.Add(2*time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 	for _, row := range []struct {
@@ -526,6 +559,18 @@ values($1,'gateway',$2,10,$3,$4,$5)`, row.at, row.model, row.known, row.tokens, 
 		t.Fatalf("fully priced bucket unknown=%d rate=%v, want 0 and a rate",
 			complete.CostUnknownRequests, complete.CostPerMillionTokens)
 	}
+	// The same rule lives a second time in the totals union that the overview and
+	// the trend read. Deriving known requests from `cost_usd is not null` there
+	// would report all twenty requests as priced and emit a rate from partial
+	// cost, which the model-scoped breakdown above cannot see.
+	overview, err := s.UsageOverviewRollup(ctx, window)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if overview.Requests != 20 || overview.CostKnownRequests != 13 || overview.CostUnknownRequests != 7 {
+		t.Fatalf("partial overview requests=%d known=%d unknown=%d, want 20/13/7",
+			overview.Requests, overview.CostKnownRequests, overview.CostUnknownRequests)
+	}
 }
 
 // Pruning must advance both rollup tables by the same hours. `limit` counts
@@ -540,7 +585,10 @@ func TestPruneUsageRollupsKeepsTablesPairedIntegration(t *testing.T) {
 	base := time.Now().UTC().Truncate(time.Hour).Add(-40000 * time.Hour)
 	next := base.Add(time.Hour)
 	for _, table := range []string{"usage_rollup_hourly", "usage_rollup_latency_hourly"} {
-		if _, err := s.Pool.Exec(ctx, `delete from `+table+` where bucket_start >= $1 and bucket_start < $2`, base, base.Add(2*time.Hour)); err != nil {
+		// Everything older goes, not just this run's two hours: the previous run
+		// left its `next` hour behind, and a later run's bounded delete would pick
+		// that hour instead of `base`.
+		if _, err := s.Pool.Exec(ctx, `delete from `+table+` where bucket_start < $1`, base.Add(2*time.Hour)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -599,6 +647,10 @@ values($1,'gateway',`+hist+`,`+hist+`)`, at); err != nil {
 // part of the aggregates, so the pass must leave it alone. Clearing it would
 // drop that event's hour for good: the hour is below the trailing refresh
 // window, so no later pass would list it again.
+//
+// This pins visibility only: an uncommitted row is invisible to the pass, so
+// the assertion holds for any clear predicate. The value match itself is
+// pinned by TestClearRollupMarksKeepsAReRaisedMarkIntegration below.
 func TestRollupKeepsMarkRaisedDuringThePassIntegration(t *testing.T) {
 	ctx, s := priceTestStore(t)
 	hour := time.Now().UTC().Truncate(time.Hour).Add(-220 * time.Hour)
@@ -642,5 +694,122 @@ values ($1, now() - interval '1 day')`, late); err != nil {
 	}
 	if _, err := s.Pool.Exec(ctx, `delete from usage_rollup_dirty_hours where bucket_start = $1`, late); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// The clear matches on (bucket_start, marked_at), not on the hour alone. A
+// transaction that re-raises a mark after the pass read it carries a newer
+// marked_at; deleting it would freeze that hour at the totals this pass
+// computed. Every other test in this file still passes with a bucket-only
+// predicate, so the predicate is pinned here.
+func TestClearRollupMarksKeepsAReRaisedMarkIntegration(t *testing.T) {
+	ctx, s := priceTestStore(t)
+	hour := time.Now().UTC().Truncate(time.Hour).Add(-230 * time.Hour)
+	if _, err := s.Pool.Exec(ctx, `delete from usage_rollup_dirty_hours where bucket_start = $1`, hour); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		cleanupCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		_, _ = s.Pool.Exec(cleanupCtx, `delete from usage_rollup_dirty_hours where bucket_start = $1`, hour)
+	})
+	markedAt := func() time.Time {
+		var at time.Time
+		if err := s.Pool.QueryRow(ctx, `select marked_at from usage_rollup_dirty_hours where bucket_start = $1`, hour).Scan(&at); err != nil {
+			t.Fatal(err)
+		}
+		return at
+	}
+	clear := func(at time.Time) {
+		t.Helper()
+		tx, err := s.Pool.Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tx.Rollback(ctx)
+		if err := clearRollupMarks(ctx, tx, []time.Time{hour}, []time.Time{at}); err != nil {
+			t.Fatal(err)
+		}
+		if err := tx.Commit(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	count := func() int64 {
+		var n int64
+		if err := s.Pool.QueryRow(ctx, `select count(*) from usage_rollup_dirty_hours where bucket_start = $1`, hour).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+
+	if _, err := s.Pool.Exec(ctx, `insert into usage_rollup_dirty_hours (bucket_start) values ($1)`, hour); err != nil {
+		t.Fatal(err)
+	}
+	stale := markedAt()
+	// Re-raise the mark the way a second transaction would after the pass read it.
+	if _, err := s.Pool.Exec(ctx, `update usage_rollup_dirty_hours set marked_at = $2 where bucket_start = $1`, hour, stale.Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	clear(stale)
+	if got := count(); got != 1 {
+		t.Fatalf("re-raised mark was cleared by a stale (bucket_start, marked_at) pair: %d", got)
+	}
+	clear(markedAt())
+	if got := count(); got != 0 {
+		t.Fatalf("current mark survived its own clear: %d", got)
+	}
+}
+
+// The "skip the in-progress hour" rule lives in the SQL predicate, so only a
+// real server can pin its direction: the fake that other ingest tests use
+// matches the query text and passes whichever way the comparison points.
+func TestMarkRollupHoursDirtySkipsTheRunningHourIntegration(t *testing.T) {
+	ctx, s := priceTestStore(t)
+	current := time.Now().UTC().Truncate(time.Hour)
+	past := current.Add(-2 * time.Hour)
+	if _, err := s.Pool.Exec(ctx, `delete from usage_rollup_dirty_hours where bucket_start = any($1)`, []time.Time{past, current}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		cleanupCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		_, _ = s.Pool.Exec(cleanupCtx, `delete from usage_rollup_dirty_hours where bucket_start = any($1)`, []time.Time{past, current})
+	})
+
+	tx, err := s.Pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	if err := markRollupHoursDirty(ctx, tx, []time.Time{past, current}); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	// Crossing the hour between the two reads would make `current` a finished
+	// hour, which the predicate is supposed to mark.
+	if time.Now().UTC().Truncate(time.Hour) != current {
+		t.Skip("the clock crossed the hour while the test ran")
+	}
+
+	var marked []time.Time
+	rows, err := s.Pool.Query(ctx, `select bucket_start from usage_rollup_dirty_hours where bucket_start = any($1) order by bucket_start`, []time.Time{past, current})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var at time.Time
+		if err := rows.Scan(&at); err != nil {
+			t.Fatal(err)
+		}
+		marked = append(marked, at)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	if len(marked) != 1 || !marked[0].Equal(past) {
+		t.Fatalf("marked hours = %v, want only %v", marked, past)
 	}
 }

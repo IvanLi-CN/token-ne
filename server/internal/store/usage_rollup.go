@@ -162,18 +162,29 @@ on conflict (bucket_start, source) do update set
 	if _, err := tx.Exec(ctx, latencySQL, from, to); err != nil {
 		return 0, err
 	}
-	if len(markedHours) > 0 {
-		if _, err := tx.Exec(ctx, `delete from usage_rollup_dirty_hours d
-using unnest($1::timestamptz[], $2::timestamptz[]) as v(bucket_start, marked_at)
-where d.bucket_start = v.bucket_start and d.marked_at = v.marked_at`, markedHours, markedAt); err != nil {
-			return 0, err
-		}
+	if err := clearRollupMarks(ctx, tx, markedHours, markedAt); err != nil {
+		return 0, err
 	}
 
 	if err := tx.Commit(ctx); err != nil {
 		return 0, err
 	}
 	return tag.RowsAffected(), nil
+}
+
+// clearRollupMarks drops the marks this pass consumed. Matching on both
+// bucket_start and marked_at is what keeps a mark re-raised by a transaction
+// that committed after the read: the re-raise carries a newer marked_at and
+// therefore survives to be re-aggregated. Matching on bucket_start alone would
+// delete it and freeze the hour at the totals this pass computed.
+func clearRollupMarks(ctx context.Context, tx pgx.Tx, hours, markedAt []time.Time) error {
+	if len(hours) == 0 {
+		return nil
+	}
+	_, err := tx.Exec(ctx, `delete from usage_rollup_dirty_hours d
+using unnest($1::timestamptz[], $2::timestamptz[]) as v(bucket_start, marked_at)
+where d.bucket_start = v.bucket_start and d.marked_at = v.marked_at`, hours, markedAt)
+	return err
 }
 
 // deleteHourBuckets drops every bucket of [from, to) so the following inserts

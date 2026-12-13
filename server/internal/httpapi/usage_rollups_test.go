@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/IvanLi-CN/token-ne/server/internal/config"
 	"github.com/IvanLi-CN/token-ne/server/internal/metrics"
 	"github.com/IvanLi-CN/token-ne/server/internal/store"
 )
@@ -78,21 +79,45 @@ func TestIncludeRollupParsingIsStrict(t *testing.T) {
 // The 5m guard must round the cutoff up like the store, so the documented 400
 // boundary is exactly where the store would stop serving rollups.
 func TestTimeseriesFiveMinuteGuardUsesRoundedCutoff(t *testing.T) {
-	_, repo, cfg, cookie := testAPI(t)
+	// A real window is what makes the straddling-hour probe reachable: with the
+	// default zero the minute-accurate line sits at now, above the rounded
+	// cutoff, and the (line, cutoff) interval is empty.
+	cfg := config.Config{PublicOrigin: "https://admin.example", SessionSecret: strings.Repeat("s", 32), MasterKey: make([]byte, 32), AllowPrivateUpstreams: true, LocalLoginEnabled: true, SessionTTLHours: 720, OIDCScopes: []string{"openid", "profile", "email"}, StreamUsageInjection: true, UsageRetentionDays: 30}
+	_, repo, cookie := testAPIWithConfig(t, cfg)
 	h := NewRouterWithUsage(cfg, repo, metrics.New())
 
-	cutoff := store.RollupCutoff(time.Now(), cfg.UsageRetentionDays)
-
-	inside := cutoff.Add(time.Hour).Format(time.RFC3339)
-	w := request(h, cfg, cookie, "GET", "/api/usage/timeseries?interval=5m&include_rollup=1&from="+inside, "")
-	if w.Code != 200 {
-		t.Fatalf("inside window: %d %s", w.Code, w.Body.String())
+	// The handler reads its own clock, so a probe is only meaningful if the
+	// boundary did not move while it ran: crossing an hour boundary between the
+	// two reads would compare the response against a stale cutoff.
+	guard := func(from time.Time) (int, bool) {
+		before := store.RollupCutoff(time.Now(), cfg.UsageRetentionDays)
+		w := request(h, cfg, cookie, "GET", "/api/usage/timeseries?interval=5m&include_rollup=1&from="+from.Format(time.RFC3339), "")
+		after := store.RollupCutoff(time.Now(), cfg.UsageRetentionDays)
+		return w.Code, before.Equal(after)
 	}
 
-	below := cutoff.Add(-time.Hour).Format(time.RFC3339)
-	w = request(h, cfg, cookie, "GET", "/api/usage/timeseries?interval=5m&include_rollup=1&from="+below, "")
-	if w.Code != 400 {
-		t.Fatalf("below cutoff: %d %s", w.Code, w.Body.String())
+	// The store serves raw rows when from is exactly the rounded cutoff, so the
+	// guard must accept that instant. A `!After` comparison instead of `Before`
+	// would reject it and is caught only here.
+	if code, stable := guard(store.RollupCutoff(time.Now(), cfg.UsageRetentionDays)); stable {
+		if code != 200 {
+			t.Fatalf("from == cutoff: %d, want 200", code)
+		}
+	}
+
+	// The hour containing the minute-accurate retention line is below the
+	// rounded cutoff, so the guard must reject it. A guard that forgot to round
+	// up would accept this instant and only fail later in the store, which is the
+	// 503-instead-of-400 drift the handler comment warns about. The probe needs a
+	// non-empty (retention line, cutoff) interval, which is empty only when the
+	// clock sits exactly on the hour.
+	raw := time.Now().UTC().AddDate(0, 0, -cfg.UsageRetentionDays)
+	if probe := raw.Add(time.Second); probe.Before(store.RollupCutoff(time.Now(), cfg.UsageRetentionDays)) {
+		if code, stable := guard(probe); stable {
+			if code != 400 {
+				t.Fatalf("from inside the straddling hour: %d, want 400", code)
+			}
+		}
 	}
 }
 
