@@ -70,22 +70,25 @@ describe("Managed Keys association", () => {
 });
 
 describe("Managed Keys actions", () => {
-  const row = (key: HubKey | null, imported = false): ManagedKeyRow => ({
+  const row = (key: HubKey | null, imported = false, linked = false): ManagedKeyRow => ({
     hubKey: key,
     upstream: imported
       ? {
           ...upstream("u1", "Imported [HUB key]", key?.id ?? "k"),
           source: { type: "hub_companion", hub_key_id: key?.id ?? "k", imported: true },
         }
-      : null,
+      : linked
+        ? upstream("u1", "Linked", key?.id ?? "k")
+        : null,
     prefixManaged: key?.name.startsWith("token-ne/") ?? false,
-    orphan: !imported,
+    orphan: !imported && !linked,
   });
 
   it("offers both actions for a live key", () => {
     expect(keyActionState(row(hubKey("k1", "token-ne/one")))).toEqual({
       canDisable: true,
       canArchive: true,
+      canArchiveUpstream: false,
       archiveBlocked: null,
     });
   });
@@ -95,15 +98,29 @@ describe("Managed Keys actions", () => {
     expect(keyActionState(row(hubKey("k1", "token-ne/one", "disabled")))).toEqual({
       canDisable: false,
       canArchive: true,
+      canArchiveUpstream: false,
       archiveBlocked: null,
     });
   });
 
-  it("blocks both actions once the key is archived", () => {
+  it("blocks both key actions once the key is archived", () => {
     // Re-archiving is a no-op at best; disabling would overwrite `archived`.
     expect(keyActionState(row(hubKey("k1", "token-ne/one", "Archived")))).toEqual({
       canDisable: false,
       canArchive: false,
+      canArchiveUpstream: false,
+      archiveBlocked: "archived",
+    });
+  });
+
+  it("still offers to archive the live upstream of an archived key", () => {
+    // The cascade only runs when this panel archives the key. A key archived in
+    // HUB leaves its upstream routing to a dead credential, and that upstream is
+    // the only thing left to act on.
+    expect(keyActionState(row(hubKey("k1", "token-ne/one", "archived"), false, true))).toEqual({
+      canDisable: false,
+      canArchive: false,
+      canArchiveUpstream: true,
       archiveBlocked: "archived",
     });
   });
@@ -112,14 +129,27 @@ describe("Managed Keys actions", () => {
     expect(keyActionState(row(hubKey("k1", "existing"), true))).toEqual({
       canDisable: true,
       canArchive: false,
+      canArchiveUpstream: false,
       archiveBlocked: "imported",
     });
   });
 
-  it("blocks both actions when the key is missing from the HUB list", () => {
+  it("blocks both key actions when the key is missing from the HUB list", () => {
     expect(keyActionState(row(null))).toEqual({
       canDisable: false,
       canArchive: false,
+      canArchiveUpstream: false,
+      archiveBlocked: "missing",
+    });
+  });
+
+  it("offers the upstream archive when the key is missing but its upstream is live", () => {
+    // Nothing proves the key still exists, so the only reconciling action left is
+    // archiving the upstream that points at it.
+    expect(keyActionState(row(null, false, true))).toEqual({
+      canDisable: false,
+      canArchive: false,
+      canArchiveUpstream: true,
       archiveBlocked: "missing",
     });
   });
