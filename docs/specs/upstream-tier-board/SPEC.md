@@ -25,7 +25,7 @@
 
 - 绑定 MUST 持有可空的档位：`upstream_models.tier` 为 `NULL` 时继承所属 **Upstream** 的 **Upstream tier**，非空时覆盖；有效 **Binding tier** MUST 为 `coalesce(binding.tier, upstream.tier)`。
 - 既有的绑定启用布尔 MUST 折叠进档位：`enabled=false` 迁移为 `tier='disabled'`，`enabled=true` 迁移为 `tier=NULL`；系统 MUST NOT 再保留独立的绑定启用开关。
-- 新建绑定的默认档位 MUST 为 `disabled`，与既有 `enabled=false` 的默认一致；管理员显式改为其他档位或清除为继承后才可路由。
+- 编辑器与目录新建绑定的默认档位 MUST 为 `disabled`，与既有 `enabled=false` 的默认一致；管理 API 的显式 `tier:null` MUST 表示继承。管理员显式改为其他档位或清除为继承后才可路由。
 - Inputs: 既有 `upstream_models` 行、上游档位、迁移输入。
 - Outputs: 每条绑定都有可计算的 **Binding tier**。
 - covers: `../../prd.md#fr-5-上游模型绑定与有效名称`

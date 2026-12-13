@@ -17,4 +17,4 @@
 - 2026-12-12：owner 要求系统 API Key 与下游密钥放进同一父组。系统子导航改为 Cores、代理、计划任务、功能、访问密钥（系统 API Key / 下游密钥）、模型、设置；分组标题不可导航，桌面树与移动抽屉同步。
 - 2026-12-12：owner 要求 `访问密钥` 与其它系统父项完全一致，不接受静态分组标签或折叠交互。改为 `/system/access-keys` 一级页面，页内依次承载系统 API Key 与下游密钥两个区块，子项为页内锚点；旧 `/system/api-keys`、`/system/downstream-keys` 与 `/keys` 重定向到对应锚点。
 - 2026-12-12：评审收尾：旧 URL 保留兼容查询；六个实时页面共用单一 `LiveWorkspace`；默认历史 `range` 写入 URL；会话详情返回保留排序；删除无 provider 的默认 `LivePage`；同步实现文档与测试计数。
-- 2026-12-13：契约层把 Presentation 枚举扩为 `live|list|model`；模型展示形式（档位看板）由 `upstream-tier-board` 主题承载，档位下移到绑定（上游 × 系统模型），上游档位成为缺省值。入口与看板的实现随该主题落地，尚未开始。
+- 2026-12-13：契约层把 Presentation 枚举扩为 `live|list|model`；模型展示形式（档位看板）由 `upstream-tier-board` 主题承载，档位下移到绑定（上游 × 系统模型），上游档位成为缺省值。入口与看板的实现已随该主题落地。

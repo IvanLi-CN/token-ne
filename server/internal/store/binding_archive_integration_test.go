@@ -42,14 +42,16 @@ func bindingTestCleanup(t *testing.T, ctx context.Context, s *Store, upstreamID 
 func bindingRow(t *testing.T, ctx context.Context, s *Store, upstreamID, modelID string) (name string, enabled bool, archived *time.Time, archivedBy, reason *string, catalog *string) {
 	t.Helper()
 	var tier *string
+	var upstreamTier string
 	err := s.Pool.QueryRow(ctx, `
-select upstream_model_id,tier,archived_at,archived_by,archive_reason,catalog_model_id
-from upstream_models where upstream_id=$1 and model_id=$2`, upstreamID, modelID).
-		Scan(&name, &tier, &archived, &archivedBy, &reason, &catalog)
+select m.upstream_model_id,m.tier,u.tier,m.archived_at,m.archived_by,m.archive_reason,m.catalog_model_id
+from upstream_models m join upstreams u on u.id=m.upstream_id
+where m.upstream_id=$1 and m.model_id=$2`, upstreamID, modelID).
+		Scan(&name, &tier, &upstreamTier, &archived, &archivedBy, &reason, &catalog)
 	if err != nil {
 		t.Fatal(err)
 	}
-	enabled = tier != nil && *tier != TierDisabled
+	enabled = TierRoutable(BindingTier(upstreamTier, tier))
 	return name, enabled, archived, archivedBy, reason, catalog
 }
 
@@ -526,5 +528,49 @@ func TestCatalogImportPreservesArchivedBindingNameIntegration(t *testing.T) {
 	}
 	if name, _, archived, _, _, _ = bindingRow(t, ctx, s, upstreamID, modelB); archived != nil || name != "a-name" {
 		t.Fatalf("live holder changed: %q archived=%v", name, archived)
+	}
+}
+
+func TestSetBindingTierIntegration(t *testing.T) {
+	ctx, s := priceTestStore(t)
+	suffix := uuid.NewString()[:8]
+	upstreamID := addUpstream(t, ctx, s, "tier-up-"+suffix)
+	modelID := "tier-model-" + suffix
+	testModel(t, ctx, s, modelID, Billing{})
+	bindingTestCleanup(t, ctx, s, upstreamID, []string{modelID})
+	if _, err := s.Pool.Exec(ctx, `insert into upstream_models(upstream_id,upstream_model_id,model_id,tier)
+values($1,$2,$3,'standard')`, upstreamID, "tier-"+suffix, modelID); err != nil {
+		t.Fatal(err)
+	}
+	audit := func() Audit {
+		return Audit{Actor: "tester", Action: "upstream.binding.tier", TargetType: "upstream", TargetID: &upstreamID}
+	}
+	tier := "primary"
+	updated, err := s.SetBindingTier(ctx, upstreamID, modelID, &tier, 1, audit())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var revision int64
+	if err = s.Pool.QueryRow(ctx, "select capabilities_revision from upstreams where id=$1", upstreamID).Scan(&revision); err != nil {
+		t.Fatal(err)
+	}
+	if revision != 2 || len(updated.Models) != 1 || updated.Models[0].Tier == nil || *updated.Models[0].Tier != TierPrimary {
+		t.Fatalf("set tier = %+v", updated)
+	}
+	if _, err = s.SetBindingTier(ctx, upstreamID, modelID, &tier, 1, audit()); !errors.Is(err, ErrCapabilitiesRevisionStale) {
+		t.Fatalf("stale set tier = %v", err)
+	}
+	updated, err = s.SetBindingTier(ctx, upstreamID, modelID, nil, 2, audit())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = s.Pool.QueryRow(ctx, "select capabilities_revision from upstreams where id=$1", upstreamID).Scan(&revision); err != nil {
+		t.Fatal(err)
+	}
+	if revision != 3 || len(updated.Models) != 1 || updated.Models[0].Tier != nil {
+		t.Fatalf("clear tier = %+v", updated)
+	}
+	if _, err = s.SetBindingTier(ctx, upstreamID, "missing", &tier, 3, audit()); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("missing binding = %v", err)
 	}
 }

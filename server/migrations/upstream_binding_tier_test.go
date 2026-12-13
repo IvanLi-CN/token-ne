@@ -30,7 +30,7 @@ func TestUpstreamBindingTierMigrationText(t *testing.T) {
 	}
 	for _, want := range []string{
 		"add column enabled boolean not null default false",
-		"set enabled = tier is distinct from 'disabled'",
+		"set enabled = tier is null or tier in ('primary', 'standard', 'last_resort')",
 		"drop column tier",
 	} {
 		if !strings.Contains(down, want) {

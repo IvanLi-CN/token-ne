@@ -453,6 +453,7 @@ type LiveCandidate struct {
 	UpstreamModelID string
 	BindingEnabled  bool
 	UpstreamEnabled bool
+	BindingTier     *string
 	ProxyID         *string
 	ProxyEnabled    bool
 	ProxyEffective  bool
@@ -509,6 +510,7 @@ func (s *Store) LiveRoutingCandidates(ctx context.Context, models []string) (map
 		}
 		c.BindingEnabled = TierRoutable(BindingTier(upstreamTier, bindingTier))
 		c.UpstreamEnabled = TierRoutable(upstreamTier)
+		c.BindingTier = bindingTier
 		p := policies[c.UpstreamID]
 		c.PolicyAllowed = true
 		if p.defaultAction == "deny" && !matchesAny(p.allow, c.ModelID) {

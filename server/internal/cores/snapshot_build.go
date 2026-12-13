@@ -338,9 +338,7 @@ func applyBindingTierCompatibility(raw json.RawMessage, upstreams []encryptedUps
 		effective := store.BindingTier(upstreamTier, tier)
 		switch {
 		case schema >= 4:
-			if _, ok := item["tier"]; !ok {
-				item["tier"] = json.RawMessage("null")
-			}
+			// The SQL always projects tier; a missing key must fail validation.
 		case schema == 3:
 			if tier != nil && store.TierRoutable(*tier) && *tier != upstreamTier {
 				gated = true

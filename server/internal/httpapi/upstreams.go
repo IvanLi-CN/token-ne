@@ -368,7 +368,6 @@ func (a *API) saveUpstream(w http.ResponseWriter, r *http.Request) {
 		u.Hint = oldUpstream.Hint
 		u.Source = old.Source
 	}
-	defaultNewBindingTiers(u.Models, oldUpstream.Models, create)
 	if !a.requireKnownProviderPreset(w, r, u, oldUpstream, create) {
 		return
 	}
@@ -496,25 +495,6 @@ func validTierInput(w http.ResponseWriter, r *http.Request, obj map[string]json.
 		return false
 	}
 	return true
-}
-
-// defaultNewBindingTiers keeps the old "new bindings start disabled"
-// guarantee after the enable boolean folded into the tier. Existing bindings
-// keep a nil override (inherit) unless the client sent an explicit tier.
-func defaultNewBindingTiers(models []store.Capability, old []store.Capability, create bool) {
-	existing := make(map[string]struct{}, len(old))
-	if !create {
-		for _, c := range old {
-			existing[c.ModelID] = struct{}{}
-		}
-	}
-	for i := range models {
-		if models[i].Tier == nil {
-			if _, ok := existing[models[i].ModelID]; !ok {
-				models[i].Tier = new(store.TierDisabled)
-			}
-		}
-	}
 }
 
 // setBindingTier writes one (upstream, system model) tier. The board uses this

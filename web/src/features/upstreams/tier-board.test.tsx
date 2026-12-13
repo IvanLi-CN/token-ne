@@ -174,7 +174,44 @@ describe("TierBoard", () => {
     const reset = await within(target).findByRole("button", { name: /恢复 Primary/ });
     fireEvent.click(reset);
     await waitFor(() => expect(puts).toHaveLength(2));
-    expect(puts[1].body.tier).toBeNull();
+    expect(puts[1].body).toEqual({ tier: null, capabilities_revision: 4 });
+    await waitFor(() =>
+      expect(within(source).getByRole("group", { name: /Primary/ })).toBeTruthy(),
+    );
+  });
+
+  it("does not write when a chip is dropped on another model's row", async () => {
+    const { puts } = mountBoard();
+    const source = await screen.findByRole("group", { name: "model-a · 主力" });
+    const target = screen.getByRole("group", { name: "model-b · 普通" });
+    const transfer = dataTransfer();
+    fireEvent.dragStart(within(source).getByRole("group", { name: /Primary/ }), {
+      dataTransfer: transfer,
+    });
+    fireEvent.dragOver(target, { dataTransfer: transfer });
+    fireEvent.drop(target, { dataTransfer: transfer });
+    await waitFor(() => expect(puts).toHaveLength(0));
+    expect(within(source).getByRole("group", { name: /Primary/ })).toBeTruthy();
+  });
+
+  it("writes an explicit override when dragged back to the inherit column", async () => {
+    const { puts } = mountBoard();
+    const source = await screen.findByRole("group", { name: "model-a · 主力" });
+    const target = screen.getByRole("group", { name: "model-a · 普通" });
+    const first = dataTransfer();
+    fireEvent.dragStart(within(source).getByRole("group", { name: /Primary/ }), {
+      dataTransfer: first,
+    });
+    fireEvent.dragOver(target, { dataTransfer: first });
+    fireEvent.drop(target, { dataTransfer: first });
+    await waitFor(() => expect(puts).toHaveLength(1));
+    const chip = await within(target).findByRole("group", { name: /Primary/ });
+    const second = dataTransfer();
+    fireEvent.dragStart(chip, { dataTransfer: second });
+    fireEvent.dragOver(source, { dataTransfer: second });
+    fireEvent.drop(source, { dataTransfer: second });
+    await waitFor(() => expect(puts).toHaveLength(2));
+    expect(puts[1].body).toEqual({ tier: "primary", capabilities_revision: 4 });
     await waitFor(() =>
       expect(within(source).getByRole("group", { name: /Primary/ })).toBeTruthy(),
     );

@@ -305,10 +305,11 @@ pub fn visible_models<'a>(config: &'a Config, key: &DownstreamKey) -> Vec<&'a Mo
                 && allowed(key, &m.model_id)
                 && config.upstream_models.iter().any(|r| {
                     r.model_id == m.model_id
-                        && r.enabled
                         && policy_allows(config, &r.upstream_id, &m.model_id)
                         && config.upstreams.iter().any(|u| {
-                            u.id == r.upstream_id && u.routable() && egress::routable(config, u)
+                            u.id == r.upstream_id
+                                && r.effective_tier(u, config.config_schema_version).routable()
+                                && egress::routable(config, u)
                         })
                 })
         })

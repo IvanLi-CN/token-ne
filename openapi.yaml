@@ -6763,7 +6763,7 @@ components:
         tier:
           type: [string, "null"]
           enum: [primary, standard, last_resort, blocked, disabled, null]
-          description: 绑定档位覆盖；null 表示继承上游档位。新建绑定默认 disabled。
+          description: 绑定档位覆盖；null 表示继承上游档位。编辑器新建行默认 disabled；显式 null 表示继承。
     UpstreamBindingTierInput:
       type: object
       required: [tier, capabilities_revision]

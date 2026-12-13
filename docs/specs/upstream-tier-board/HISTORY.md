@@ -18,7 +18,7 @@
 
 ## Related Changes
 
-- None
+- PR #151: feat(upstreams): add binding tier board and tier-aware routing.
 
 ## References
 

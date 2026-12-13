@@ -6,7 +6,7 @@
 
 - Implementation: 已实现；本地 Go、Rust、Web 测试通过，视觉证据已确认
 - Lifecycle: active
-- Catalog note: 已实现，视觉证据已确认；等待远端验证
+- Catalog note: 已实现，视觉证据已确认；CI 通过
 
 ## Implementation Coverage
 
@@ -30,17 +30,16 @@
 
 ## Coverage / rollout summary
 
-- 当前本地单测、类型检查、构建与 Web 全量测试通过；数据库迁移集成测试已更新，但本机未连接 PostgreSQL 运行。
+- 当前本地单测、类型检查、构建与 Web 全量测试通过；CI 的 `server` 与 `closure` 已覆盖 PostgreSQL 迁移集成与端到端。
 - 视觉证据已确认并落 `docs/specs/upstream-tier-board/assets/`，同时写入 `SPEC.md` 的 Visual Evidence。
 
 ## Remaining Gaps
 
-- 待远端验证：PostgreSQL 迁移集成测试与真实滚动升级未在本机执行；需要在有数据库的环境运行。
-- 未创建 PR/提交。
+- 真实滚动升级未在本机演练；上线时需先升级 core（schema 4），再滚动 server。
 
 ## Related Changes
 
-- None
+- PR #151: feat(upstreams): add binding tier board and tier-aware routing.
 
 ## References
 

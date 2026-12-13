@@ -236,7 +236,7 @@ export function TierBoard({ readOnly = false }: { readOnly?: boolean }) {
                       data-tier={tier.value}
                       aria-label={`${row.model.model_id} · ${tier.label}`}
                       onDragOver={(event) => {
-                        if (readOnly || !drag) return;
+                        if (readOnly || !drag || drag.modelId !== row.model.model_id) return;
                         event.preventDefault();
                         event.dataTransfer.dropEffect = "move";
                         setOver(tier.value);
@@ -248,7 +248,9 @@ export function TierBoard({ readOnly = false }: { readOnly?: boolean }) {
                       }}
                       onDrop={(event) => {
                         event.preventDefault();
-                        if (drag) move(drag.upstream, drag.modelId, tier.value);
+                        if (drag && drag.modelId === row.model.model_id) {
+                          move(drag.upstream, drag.modelId, tier.value);
+                        }
                         setDrag(null);
                         setOver(null);
                       }}
@@ -261,13 +263,13 @@ export function TierBoard({ readOnly = false }: { readOnly?: boolean }) {
                             key={`${upstream.id}:${capability.model_id}`}
                             className="tier-chip"
                             draggable={!readOnly && !busy}
-                            data-override={capability.tier !== null || undefined}
+                            data-override={capability.tier != null || undefined}
                             data-pending={busy || undefined}
                             title={`${upstream.name} · ${tierLabels[effective]} · ${
-                              capability.tier !== null ? "显式覆盖" : "继承上游档位"
+                              capability.tier != null ? "显式覆盖" : "继承上游档位"
                             }`}
                             aria-label={`${upstream.name}，${tierLabels[effective]}，${
-                              capability.tier !== null ? "显式覆盖" : "继承上游档位"
+                              capability.tier != null ? "显式覆盖" : "继承上游档位"
                             }`}
                             onDragStart={(event) => {
                               if (readOnly) {
@@ -287,12 +289,12 @@ export function TierBoard({ readOnly = false }: { readOnly?: boolean }) {
                             <span className="tier-chip-name">{upstream.name}</span>
                             <span
                               className={`tier-chip-marker ${
-                                capability.tier !== null ? "is-override" : "is-inherit"
+                                capability.tier != null ? "is-override" : "is-inherit"
                               }`}
                             >
-                              {capability.tier !== null ? "覆盖" : "继承"}
+                              {capability.tier != null ? "覆盖" : "继承"}
                             </span>
-                            {capability.tier !== null && !readOnly && (
+                            {capability.tier != null && !readOnly && (
                               <button
                                 type="button"
                                 className="tier-chip-reset"

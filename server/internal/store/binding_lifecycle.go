@@ -62,27 +62,6 @@ func replaceUpstreamBindings(ctx context.Context, tx pgx.Tx, upstreamID string, 
 	if !live {
 		return &FieldError{Path: "upstream", Reason: "upstream is archived or missing", Kind: ErrConflict}
 	}
-	// A binding created by the editor starts disabled, matching the old
-	// enabled=false default. Existing rows keep NULL (inherit) unless the caller
-	// sent an explicit override.
-	existing := map[string]struct{}{}
-	rows, e := tx.Query(ctx, "select model_id from upstream_models where upstream_id=$1 and archived_at is null", upstreamID)
-	if e != nil {
-		return normalize(e)
-	}
-	for rows.Next() {
-		var modelID string
-		if e = rows.Scan(&modelID); e != nil {
-			rows.Close()
-			return normalize(e)
-		}
-		existing[modelID] = struct{}{}
-	}
-	e = rows.Err()
-	rows.Close()
-	if e != nil {
-		return normalize(e)
-	}
 	seen := make(map[string]struct{}, len(models))
 	ids := make([]string, 0, len(models))
 	for _, c := range models {
@@ -119,13 +98,7 @@ where upstream_id=$1 and archived_at is null and not (model_id = any($2::text[])
 		return normalize(e)
 	}
 	for _, c := range models {
-		tier := c.Tier
-		if tier == nil {
-			if _, ok := existing[c.ModelID]; !ok {
-				tier = new(TierDisabled)
-			}
-		}
-		if e := upsertLiveBinding(ctx, tx, upstreamID, c.ModelID, c.UpstreamModelID, tier, nil); e != nil {
+		if e := upsertLiveBinding(ctx, tx, upstreamID, c.ModelID, c.UpstreamModelID, c.Tier, nil); e != nil {
 			return e
 		}
 	}

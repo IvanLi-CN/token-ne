@@ -22,7 +22,7 @@ alter table upstream_models
   add column enabled boolean not null default false;
 
 update upstream_models
-set enabled = tier is distinct from 'disabled';
+set enabled = tier is null or tier in ('primary', 'standard', 'last_resort');
 
 drop index if exists upstream_models_tier_idx;
 

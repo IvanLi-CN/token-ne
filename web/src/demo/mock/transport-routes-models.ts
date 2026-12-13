@@ -21,6 +21,18 @@ import { commitProxyImport, previewProxyImport } from "./proxy-imports";
 import { bodyString, failure, json, notFound, type Route } from "./transport-http";
 import { demoProviderCatalog } from "./upstream-providers";
 
+const BINDING_TIERS: Record<string, true> = {
+  primary: true,
+  standard: true,
+  last_resort: true,
+  blocked: true,
+  disabled: true,
+};
+
+function validTier(value: unknown): value is string | null {
+  return value === null || (typeof value === "string" && BINDING_TIERS[value] === true);
+}
+
 export const modelRoutes: Route[] = [
   {
     method: "GET",
@@ -154,11 +166,37 @@ export const modelRoutes: Route[] = [
       const parts = call.path.split("/");
       const upstreamId = decodeURIComponent(parts[2] ?? "");
       const modelId = decodeURIComponent(parts[4] ?? "");
-      const body = call.body as { tier: Parameters<typeof setBindingTier>[3] };
-      const updated = setBindingTier(state, upstreamId, modelId, body.tier);
-      return updated
-        ? { response: json(updated), label: `设置 ${modelId} 档位` }
-        : notFound("上游绑定");
+      const body = call.body;
+      if (!body || typeof body !== "object") {
+        return failure(422, "validation_failed", "invalid binding tier", [
+          { path: "tier", reason: "must be a tier or null" },
+        ]);
+      }
+      const tier = Reflect.get(body, "tier");
+      const revision = Reflect.get(body, "capabilities_revision");
+      if (!validTier(tier)) {
+        return failure(422, "validation_failed", "invalid binding tier", [
+          {
+            path: "tier",
+            reason: "must be primary, standard, last_resort, blocked, disabled or null",
+          },
+        ]);
+      }
+      if (typeof revision !== "number" || !Number.isInteger(revision) || revision < 1) {
+        return failure(422, "validation_failed", "capabilities revision is invalid", [
+          { path: "capabilities_revision", reason: "must be at least 1" },
+        ]);
+      }
+      const result = setBindingTier(
+        state,
+        upstreamId,
+        modelId,
+        tier as Parameters<typeof setBindingTier>[3],
+        revision,
+      );
+      return result.ok
+        ? { response: json(result.upstream), label: `设置 ${modelId} 档位` }
+        : failure(result.status, result.code, result.message);
     },
   },
   {

@@ -592,7 +592,7 @@ async fn apply_config(State(state): State<ServerState>, req: Request) -> Respons
     if value.get("protocol_version").and_then(Value::as_u64) != Some(1)
         || !matches!(
             value.get("config_schema_version").and_then(Value::as_u64),
-            Some(2 | 3)
+            Some(2..=4)
         )
     {
         return control_json_error(
