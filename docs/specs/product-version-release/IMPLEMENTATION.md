@@ -44,7 +44,7 @@ resolve -> tag -> (web, core-image) -> api-image -> publish
 - `core-image`：Buildx 构建并推送 `token-ne-core:X.Y.Z`；若 tag 已存在，校验 OCI revision/version 后复用原 digest，不覆盖。
 - `api-image`：下载 `web/dist`，构建并推送 `token-ne-api:X.Y.Z`；不在 Docker 内重建前端；已有镜像同样校验后复用。
 - `publish`：重新校验 tag 指向 source SHA，对两个 GHCR 精确镜像执行匿名 `docker pull`，对比拉取 digest 与构建 digest；随后发布并匿名验证 `latest` 部署通道，再创建 GitHub Release。新 package 默认 private，首次发布需要 owner 在 package settings 中切到 public 后重跑同 identity 发布。
-- `resolve` 的 `Verify source and CI` 校验 `ci` 的**全部** required checks（`core`、`core-smoke`、`server`、`e2e-tools`、`closure`、`web`、`userscript`、`contracts`、`release-policy`），与 `.github/quality-gates.json` 的声明保持一致；同一 job 在 `always()` 下写出 `release-context` artifact（`repository`、`workflow`、`run_id`、`run_attempt`、`run_url`、`actor`、`event`、`target`、`source_sha`、`version`、`tag`、`recovery`；未解析时写 `unresolved`）。
+- `resolve` 的 `Verify source and CI` 由 `ops/release/ci_gate.py` 执行：按 SHA 读取最新 `ci` workflow run 的 jobs，要求 `.github/quality-gates.json` 的**全部** `required_checks` 为 `completed:success`。它不读取 `commits/{sha}/check-runs`，因此其它 workflow（包括 release 自身的同名 job）无法满足或污染门禁；同一 job 在 `always()` 下写出 `release-context` artifact（`repository`、`workflow`、`run_id`、`run_attempt`、`run_url`、`actor`、`event`、`target`、`source_sha`、`version`、`tag`、`recovery`；未解析时写 `unresolved`）。
 - `failure-context`：任一阶段失败时把 `release-context` 转存为 7 天的 `release-failure` artifact；不重试、不发布、不改 identity。
 - `notify-failure`：读取 `release-failure`，写出 metadata-only step summary。transport 为 GitHub 原生（run 失败即通过 GitHub 通知设置送达），选择记录在 `.github/release-failure-notification.json`，无 secret、无外部 notifier、不 checkout 调用方代码。
 

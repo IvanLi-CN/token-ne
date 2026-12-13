@@ -4,7 +4,7 @@
 
 ## 前置条件
 
-- `main` 上的 `ci` 检查全部成功，包括 `release-policy`。
+- `main` 上的 `ci` 检查全部成功，包括 `release-policy`。门禁只读取该 SHA 上最新 `ci` workflow run 的 job 结果，required check 名单来自 `.github/quality-gates.json` 的 `required_checks`；其它 workflow（包括 release 自身的同名 job）产生的 check-run 不参与判定。
 - GitHub Actions 有 `contents: write` 和 `packages: write` 权限。
 - 已确认当前没有其他 release workflow 在运行；workflow 使用 `concurrency: release` 串行化。
 - GHCR 新 package 的默认可见性是 private；首次推送后必须在 GitHub package settings 中把 `token-ne-core` 与 `token-ne-api` 改为 public。控制面匿名拉取依赖 public，release workflow 会在创建 GitHub Release 前用匿名 `docker pull` 校验精确标签和 `latest`；未公开时发布会失败。
@@ -88,7 +88,7 @@ gh workflow run version-impact.yml -f scope=public-api,persistent-state \
 - 没有 final tag 时 baseline 为 `0.0.0`；首个 `minor` 得到 `0.1.0`。
 - 精确 `X.Y.Z` 只能大于 baseline，或在当前 source 已有同 tag 时用于恢复。
 - 已存在 tag 指向其他 SHA 时 fail closed，不移动 tag。
-- workflow 会检查当前 SHA 的 `ci` 结果；未完成或失败的 SHA 不允许发布。
+- workflow 会检查当前 SHA 上最新 `ci` workflow run 的 job 结果；未完成、失败或没有 `ci` run 的 SHA 不允许发布。
 
 ## 首次发布
 
@@ -108,6 +108,8 @@ gh workflow run version-impact.yml -f scope=public-api,persistent-state \
 - `latest` 只向前移动；恢复旧版本的同 identity 发布时，如果当前 `latest` 已是更高版本，workflow 不把通道回退。
 - GitHub Release 只在两个镜像都成功后创建；已存在时跳过重复创建。
 - 不删除 tag、不移动 tag、不重新计算 successor、不生成下一个版本。
+- CI 门禁只认 `ci` workflow：release 失败后自身下游 job 产生的同名 `skipped` check-run 不会污染后续判定，不需要为了解除自锁去重跑 `ci`。门禁读取同一 SHA 上最新（按 `created_at`）的 `ci` run 的 job 结果；没有该 run、run 未完成，或任一 required job 不是 `completed:success` 时都会 fail closed。需要刷新结果时，重跑该最新 run 或重新 dispatch `ci.yml`，不要只重跑更旧的 run。
+- 检查失败信息形如 `CI check <name>: <state>`；`state` 为 `missing`、非 success 的 `completed:<conclusion>`（如 `completed:failure`、`completed:skipped`），或运行中的状态（如 `in_progress`、`queued`、`waiting`、`pending`）。门禁无法判定时（quality-gates 不可读、`gh api` 或 git 失败）以退出码 2 输出 `release gate: <error>`。门禁实现在 `ops/release/ci_gate.py`，回归测试随 `release-policy` job 运行。
 
 ### 失败通知
 
