@@ -78,13 +78,13 @@ values($1,$2,'https://example.test',$3,$4,'hint')`,
 		}
 	}
 	if _, err := db.ExecContext(ctx, `
-insert into upstream_models(upstream_id,upstream_model_id,model_id,enabled)
-values($1,'shared-upstream-model',$2,true),($1,'shared-upstream-model',$3,true)`, upstreamID, modelA, modelB); err != nil {
+insert into upstream_models(upstream_id,upstream_model_id,model_id,tier)
+values($1,'shared-upstream-model',$2,'standard'),($1,'shared-upstream-model',$3,'standard')`, upstreamID, modelA, modelB); err != nil {
 		t.Fatalf("repeated upstream model: %v", err)
 	}
 	if _, err := db.ExecContext(ctx, `
-insert into upstream_models(upstream_id,upstream_model_id,model_id,enabled)
-values($1,'another-name',$2,true)`, upstreamID, modelA); err == nil {
+insert into upstream_models(upstream_id,upstream_model_id,model_id,tier)
+values($1,'another-name',$2,'standard')`, upstreamID, modelA); err == nil {
 		t.Fatal("duplicate system model was accepted")
 	}
 	if _, err := provider.DownTo(ctx, 52); err == nil || !strings.Contains(err.Error(), "duplicate (upstream_id, upstream_model_id)") {

@@ -602,7 +602,7 @@ select $1,true,r.id,l.id,'0001-01-01 00:00:00+00'::timestamptz from r,l`, modelI
 	if err != nil {
 		t.Fatalf("build for the schema 3 core: %v", err)
 	}
-	if older.Schema != 1 || newer.Schema != SchemaCurrent {
+	if older.Schema != 1 || newer.Schema != 3 {
 		t.Fatalf("shapes = %d and %d", older.Schema, newer.Schema)
 	}
 
@@ -617,7 +617,7 @@ select $1,true,r.id,l.id,'0001-01-01 00:00:00+00'::timestamptz from r,l`, modelI
 	if err = json.Unmarshal(newer.Body, &v2Body); err != nil {
 		t.Fatal(err)
 	}
-	if v1Body.Schema != 1 || v2Body.Schema != SchemaCurrent {
+	if v1Body.Schema != 1 || v2Body.Schema != 3 {
 		t.Fatalf("declared schemas = %d and %d", v1Body.Schema, v2Body.Schema)
 	}
 	// The older body must speak the older field names and omit the newer ones.

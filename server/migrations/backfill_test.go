@@ -244,25 +244,29 @@ func TestUpstreamModelBindingBackfillPreservesV1Resolution(t *testing.T) {
 
 	for _, tc := range []struct {
 		model, wantID string
-		wantEnabled   bool
+		wantTier      string
 		note          string
 	}{
-		{explicit, "real-" + suffix, true, "explicit upstream_model_name wins, as it did in v1"},
-		{viaDefault, "default-name-" + suffix, true, "the model-level default is folded in, not dropped"},
-		{bare, bare, true, "no override anywhere falls back to the system model id"},
-		{disabled, disabled, false, "weight 0 was an off switch in v1 and must stay off"},
+		{explicit, "real-" + suffix, "", "explicit upstream_model_name wins, as it did in v1"},
+		{viaDefault, "default-name-" + suffix, "", "the model-level default is folded in, not dropped"},
+		{bare, bare, "", "no override anywhere falls back to the system model id"},
+		{disabled, disabled, "disabled", "weight 0 was an off switch in v1 and must stay off"},
 	} {
 		var gotID string
-		var gotEnabled bool
-		if e = db.QueryRowContext(ctx, "select upstream_model_id,enabled from upstream_models where upstream_id=$1 and model_id=$2", upstream, tc.model).
-			Scan(&gotID, &gotEnabled); e != nil {
+		var gotTier *string
+		if e = db.QueryRowContext(ctx, "select upstream_model_id,tier from upstream_models where upstream_id=$1 and model_id=$2", upstream, tc.model).
+			Scan(&gotID, &gotTier); e != nil {
 			t.Fatalf("%s: %v", tc.model, e)
 		}
 		if gotID != tc.wantID {
 			t.Fatalf("%s: upstream_model_id = %q, want %q (%s)", tc.model, gotID, tc.wantID, tc.note)
 		}
-		if gotEnabled != tc.wantEnabled {
-			t.Fatalf("%s: enabled = %v, want %v (%s)", tc.model, gotEnabled, tc.wantEnabled, tc.note)
+		got := "NULL"
+		if gotTier != nil {
+			got = *gotTier
+		}
+		if (tc.wantTier == "" && gotTier != nil) || (tc.wantTier != "" && got != tc.wantTier) {
+			t.Fatalf("%s: tier = %s, want %s (%s)", tc.model, got, tc.wantTier, tc.note)
 		}
 	}
 }

@@ -116,8 +116,8 @@ values($1,$2,'https://example.test',$3,$4,'hint')`,
 		}
 	}
 	if _, err := db.ExecContext(ctx, `
-insert into upstream_models(upstream_id,upstream_model_id,model_id,enabled)
-values($1,$2,$3,true)`, upstreamID, bindingName, modelA); err != nil {
+insert into upstream_models(upstream_id,upstream_model_id,model_id,tier)
+values($1,$2,$3,'standard')`, upstreamID, bindingName, modelA); err != nil {
 		t.Fatalf("insert binding: %v", err)
 	}
 	if _, err := db.ExecContext(ctx, `
@@ -136,8 +136,8 @@ where upstream_id=$1 and upstream_model_id=$2`, upstreamID, bindingName); err !=
 		}
 	}
 	if _, err := db.ExecContext(ctx, `
-insert into upstream_models(upstream_id,upstream_model_id,model_id,enabled)
-values($1,$2,$3,true)`, upstreamID, bindingName, modelB); err != nil {
+insert into upstream_models(upstream_id,upstream_model_id,model_id,tier)
+values($1,$2,$3,'standard')`, upstreamID, bindingName, modelB); err != nil {
 		t.Fatalf("archived binding name must not block another model: %v", err)
 	}
 	if _, err := db.ExecContext(ctx, `
@@ -145,8 +145,8 @@ delete from upstream_models where upstream_id=$1 and model_id=$2`, upstreamID, m
 		t.Fatalf("delete replacement binding: %v", err)
 	}
 	_, err := db.ExecContext(ctx, `
-insert into upstream_models(upstream_id,upstream_model_id,model_id,enabled)
-values($1,$2,$3,true)`, upstreamID, "renamed-"+bindingName, modelA)
+insert into upstream_models(upstream_id,upstream_model_id,model_id,tier)
+values($1,$2,$3,'standard')`, upstreamID, "renamed-"+bindingName, modelA)
 	requireUnique("archived binding keeps its model reservation", err, "upstream_models_pkey")
 
 	adminID := uuid.NewString()

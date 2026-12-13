@@ -292,7 +292,7 @@ func TestUpstreamMultiBindingRequiresServingCore(t *testing.T) {
 	}
 	upstreamID := env.addUpstream(t, "p4-mb-"+suffix, "https://example.com/v1")
 	coreID := env.addServingCore(t, `{"features":[]}`)
-	body := `{"name":"p4-mb-` + suffix + `","kind":"api_key","base_url":"https://example.com/v1","auth_style":"bearer","api_key":null,"enabled":true,"image_max_attempts":1,"models":[{"upstream_model_id":"shared","model_id":"` + modelA + `","enabled":true},{"upstream_model_id":"shared","model_id":"` + modelB + `","enabled":true}],"capabilities_revision":1}`
+	body := `{"name":"p4-mb-` + suffix + `","kind":"api_key","base_url":"https://example.com/v1","auth_style":"bearer","api_key":null,"enabled":true,"image_max_attempts":1,"models":[{"upstream_model_id":"shared","model_id":"` + modelA + `","tier":null},{"upstream_model_id":"shared","model_id":"` + modelB + `","tier":null}],"capabilities_revision":1}`
 	w := request(env.router, env.cfg, env.cookie, "PUT", "/api/upstreams/"+upstreamID, body)
 	if w.Code != 409 {
 		t.Fatalf("multi-binding without a serving core: %d %s", w.Code, w.Body.String())
@@ -337,7 +337,7 @@ func TestUpstreamMultiBindingCreateRequiresServingCore(t *testing.T) {
 	}
 	coreID := env.addServingCore(t, `{"features":[]}`)
 	name := "p4-mb-create-" + suffix
-	body := `{"name":"` + name + `","kind":"api_key","base_url":"https://example.com/v1","auth_style":"bearer","api_key":"secret","enabled":true,"image_max_attempts":1,"models":[{"upstream_model_id":"shared","model_id":"` + modelA + `","enabled":true},{"upstream_model_id":"shared","model_id":"` + modelB + `","enabled":true}]}`
+	body := `{"name":"` + name + `","kind":"api_key","base_url":"https://example.com/v1","auth_style":"bearer","api_key":"secret","enabled":true,"image_max_attempts":1,"models":[{"upstream_model_id":"shared","model_id":"` + modelA + `","tier":null},{"upstream_model_id":"shared","model_id":"` + modelB + `","tier":null}]}`
 	w := request(env.router, env.cfg, env.cookie, "POST", "/api/upstreams", body)
 	if w.Code != 409 {
 		t.Fatalf("multi-binding create without a serving core: %d %s", w.Code, w.Body.String())

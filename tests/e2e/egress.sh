@@ -420,10 +420,10 @@ fi
 # name, binding and encrypted key are real control-plane facts.
 expect_code "$(call POST /api/models "{\"model_id\":\"$MODEL_ID\",\"enabled\":true,\"billing\":{\"input_usd_per_mtok\":1.0,\"cached_input_usd_per_mtok\":0.5,\"output_usd_per_mtok\":5.0}}" "$RESP/model.json")" 201 "create model" "$RESP/model.json"
 psql "$TEST_DATABASE_URL" -v ON_ERROR_STOP=1 -q -c \
-  "insert into upstream_models(upstream_id,upstream_model_id,model_id,enabled) values('$UPSTREAM_ID','$UPSTREAM_MODEL','$MODEL_ID',true)"
+  "insert into upstream_models(upstream_id,upstream_model_id,model_id,tier) values('$UPSTREAM_ID','$UPSTREAM_MODEL','$MODEL_ID','standard')"
 get_json "/api/upstreams/$UPSTREAM_ID" "$RESP/upstream-enabled.json"
 check "the capability is enabled and the upstream still binds the profile" \
-  jq -e --arg m "$MODEL_ID" --arg p "$EGRESS_ID" '.egress_proxy_id == $p and (.models | any(.model_id == $m and .enabled == true))' "$RESP/upstream-enabled.json"
+  jq -e --arg m "$MODEL_ID" --arg p "$EGRESS_ID" '.egress_proxy_id == $p and (.models | any(.model_id == $m and .tier == "standard"))' "$RESP/upstream-enabled.json"
 
 expect_code "$(call POST /api/downstream-keys "{\"name\":\"egress\",\"allowed_models\":[\"*\"]}" "$RESP/key.json")" 201 "create key" "$RESP/key.json"
 DOWNSTREAM_KEY="$(jq -r '.plaintext_key' "$RESP/key.json")"
