@@ -36,15 +36,10 @@ func rollupCommand(args []string) error {
 	if *timeout <= 0 {
 		return errors.New("--timeout must be positive")
 	}
-	now := time.Now().UTC()
-	to := now
-	if *toRaw != "" {
-		parsed, e := time.Parse(time.RFC3339, *toRaw)
-		if e != nil {
-			return fmt.Errorf("--to: %w", e)
-		}
-		to = parsed
-	}
+	// wall keeps its minutes: the retention prune line is minute accurate, and
+	// rounding it away would move the rebuild floor into the hour it straddles.
+	wall := time.Now().UTC()
+	now := wall.Truncate(time.Hour)
 	cfg, e := config.LoadForRetentionCLI()
 	if e != nil {
 		return e
@@ -52,6 +47,20 @@ func rollupCommand(args []string) error {
 	days := cfg.UsageRetentionDays
 	if days <= 0 {
 		days = 30
+	}
+	// The default end is the current hour. Clamping --to before the default
+	// start is derived keeps a future --to from pushing the window into hours
+	// that have not happened.
+	to := now
+	if *toRaw != "" {
+		parsed, e := time.Parse(time.RFC3339, *toRaw)
+		if e != nil {
+			return fmt.Errorf("--to: %w", e)
+		}
+		to = parsed.UTC().Truncate(time.Hour)
+		if to.After(now) {
+			to = now
+		}
 	}
 	from := to.AddDate(0, 0, -days)
 	if *fromRaw != "" {
@@ -62,19 +71,8 @@ func rollupCommand(args []string) error {
 		from = parsed
 	}
 	from = from.UTC().Truncate(time.Hour)
-	to = to.UTC().Truncate(time.Hour)
 	if !from.Before(to) {
 		return errors.New("--from must be earlier than --to")
-	}
-	// The hour containing the prune cutoff is partly deleted already, so
-	// re-aggregating it would shrink a complete bucket. Every window, explicit
-	// or default, starts at the first whole retained hour. The boundary follows
-	// the wall clock, not --to: a past --to would otherwise let the range reach
-	// hours whose raw rows the retention task already deleted, and the rebuild
-	// would replace complete buckets with nothing.
-	now = now.Truncate(time.Hour)
-	if to.After(now) {
-		to = now
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), *timeout)
 	defer cancel()
@@ -84,17 +82,21 @@ func rollupCommand(args []string) error {
 	}
 	defer repo.Close()
 
-	// The floor is the oldest hour whose raw gateway rows still exist, not the
-	// configured window: USAGE_RETENTION_DAYS may have been smaller before (or
-	// this process may read a different value than the server), and rebuilding
-	// an hour whose rows are already pruned would delete a complete bucket and
-	// insert nothing.
+	// The floor is the first whole hour above the minute-accurate prune line.
+	// OldestGatewayHour alone is not enough: ingestion accepts an event whose
+	// occurred_at is arbitrarily old, so one replayed row drags min(occurred_at)
+	// below the real frontier, the clamp below stops applying, and the rebuild
+	// replaces the hour that straddles the prune line with the surviving tail of
+	// its rows. Both bounds are required, so the later one wins.
 	floor, e := repo.OldestGatewayHour(ctx)
 	if e != nil {
 		return e
 	}
 	if floor.IsZero() {
 		return errors.New("no raw gateway rows survive to re-aggregate")
+	}
+	if retentionFloor := store.RollupCutoff(wall, days); floor.Before(retentionFloor) {
+		floor = retentionFloor
 	}
 	if from.Before(floor) {
 		from = floor

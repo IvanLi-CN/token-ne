@@ -466,6 +466,98 @@ func TestRollupFailureKeepsCursorOnFailedHour(t *testing.T) {
 	}
 }
 
+// The daily steady state: the last successful run covered everything up to its
+// own `to`, so the next run starts from that watermark rather than the trailing
+// refresh window. Dropping the branch would leave ~22 hours unaggregated while
+// ClearRollupResume still advances the watermark past them, and the same run
+// then prunes their raw rows.
+func TestRollupResumesFromCoveredWatermark(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Hour)
+	covered := now.Add(-24 * time.Hour)
+	fake := &fakeStore{
+		rollupProgress: store.RollupProgress{CoveredThrough: &covered},
+		rollupRows:     1,
+	}
+	service := &Service{Store: fake, RetentionDays: 30}
+
+	rows, err := service.RollupBeforePrune(context.Background(), now, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(fake.rollupFrom) == 0 || !fake.rollupFrom[0].Equal(covered) {
+		t.Fatalf("first chunk starts at %v, want the covered watermark %s", fake.rollupFrom, covered)
+	}
+	if last := fake.rollupTo[len(fake.rollupTo)-1]; !last.Equal(now) {
+		t.Fatalf("last chunk ends at %s, want %s", last, now)
+	}
+	if len(fake.clearCovered) != 1 || !fake.clearCovered[0].Equal(now) {
+		t.Fatalf("clear covered = %v, want only %s", fake.clearCovered, now)
+	}
+	if rows != int64(len(fake.rollupFrom)) {
+		t.Fatalf("rows = %d, chunks = %d", rows, len(fake.rollupFrom))
+	}
+}
+
+// A pass that commits some chunks and then fails must still skip every prune:
+// the hours after the failure are unaggregated, and pruning them would destroy
+// the only copy of their events.
+func TestRollupFailureAfterCommittedChunkSkipsPrune(t *testing.T) {
+	task := scheduledTask()
+	fake := &fakeStore{task: task, rollupRows: 1}
+	service := &Service{Store: fake, RetentionDays: 30}
+
+	// Fail the second chunk of the first backfill, so the first one commits.
+	first := time.Now().UTC().AddDate(0, 0, -30).Truncate(time.Hour)
+	failed := first.Add(24 * time.Hour)
+	fake.rollupFailFrom = &failed
+
+	run, err := service.runOnce(context.Background(), "scheduled", store.Audit{}, task)
+	if err == nil || !strings.Contains(err.Error(), "rollup usage before prune") {
+		t.Fatalf("run error = %v", err)
+	}
+	if fake.usageCalls != 0 || fake.auditCalls != 0 || fake.rollupPruneCalls != 0 {
+		t.Fatalf("prune ran after a partial rollup failure: usage=%d rollups=%d audit=%d",
+			fake.usageCalls, fake.rollupPruneCalls, fake.auditCalls)
+	}
+	if len(fake.clearCovered) != 0 {
+		t.Fatalf("covered cursor advanced after a partial rollup failure: %v", fake.clearCovered)
+	}
+	if run.Status != "failed" || fake.finishArgs.success {
+		t.Fatalf("run=%q finish success=%v", run.Status, fake.finishArgs.success)
+	}
+}
+
+// Every chunk and every late hour renews the lease first. A dirty hour can carry
+// a large batch of late events, so a lease lost mid-pass must stop it before
+// that hour rather than after the remaining ones.
+func TestRollupRenewsLeaseBeforeEveryDirtyHour(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Hour)
+	cutoff := now.AddDate(0, 0, -30)
+	dirty := []time.Time{cutoff.Add(2 * time.Hour), cutoff.Add(5 * time.Hour)}
+	fake := &fakeStore{rollupRows: 1, dirtyHours: dirty}
+	service := &Service{Store: fake, RetentionDays: 30}
+
+	var renews int
+	rows, err := service.RollupBeforePrune(context.Background(), now, func() error {
+		renews++
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	chunks := len(fake.rollupFrom) - len(dirty)
+	if chunks < 1 {
+		t.Fatalf("rollup calls = %d, dirty hours = %d", len(fake.rollupFrom), len(dirty))
+	}
+	if renews != chunks+len(dirty) {
+		t.Fatalf("renews = %d, want %d (chunks %d + dirty hours %d)",
+			renews, chunks+len(dirty), chunks, len(dirty))
+	}
+	if rows != int64(len(fake.rollupFrom)) {
+		t.Fatalf("rows = %d, calls = %d", rows, len(fake.rollupFrom))
+	}
+}
+
 // A cursor left behind the retention cutoff must still be honoured: clamping it
 // forward would leave those hours unaggregated and the same run would prune
 // their raw events, which no rollup could ever recover.
