@@ -199,7 +199,7 @@ impl Config {
 
     fn validate_identity(&self, instance: &str) -> Result<()> {
         require(
-            self.protocol_version == 1 && matches!(self.config_schema_version, 2 | 3 | 4),
+            self.protocol_version == 1 && matches!(self.config_schema_version, 2..=4),
             "config_schema_version",
         )?;
         canonical_uuid(&self.instance_id, "instance_id")?;
