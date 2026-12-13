@@ -24,6 +24,7 @@ import type {
   LiveStreamOptions,
   OpenLiveStream,
 } from "../../features/live/transport";
+import { bindingTier, tierRoutable, upstreamTier } from "../../features/upstreams/tier";
 import type { DemoRuntime } from "../runtime";
 import { demoConversationAffinity, withAffinityCounts } from "./live-affinity";
 import { createDemoInflightTracker, demoPhase } from "./live-inflight";
@@ -313,7 +314,9 @@ function makeUpstreams(state: DemoState, now: number, preset: string): LiveUpstr
       enabled: upstream.enabled,
       egress_proxy_id: upstream.egress_proxy_id ?? null,
       runtime_state: degraded ? "degraded" : (profile?.runtime_state ?? null),
-      bound_models: upstream.models.filter((model) => model.enabled).length,
+      bound_models: upstream.models.filter((model) =>
+        tierRoutable(bindingTier(upstreamTier(upstream), model.tier)),
+      ).length,
       windows: {
         m5: { requests: 12 + index * 3, success: 11 + index * 3, failure: 1 },
         h1: { requests: 140 + index * 21, success: 132 + index * 21, failure: 8 },

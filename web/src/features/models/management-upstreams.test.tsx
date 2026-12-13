@@ -105,7 +105,7 @@ describe("upstreams management", () => {
       kind: "api_key",
       auth_style: "bearer",
       api_key: "write-only-secret",
-      models: [{ upstream_model_id: "fresh-model", model_id: "typed-model", enabled: true }],
+      models: [{ upstream_model_id: "fresh-model", model_id: "typed-model", tier: "disabled" }],
     });
     // Creating an upstream has no saved row to borrow a key from.
     expect(body).not.toHaveProperty("upstream_id");
@@ -319,8 +319,8 @@ describe("upstreams management", () => {
     modelFetch();
     mountUpstreams("/upstreams/new", {
       initialCapabilities: [
-        { upstream_model_id: "atlas-1", model_id: "demo-scene-atlas", enabled: true },
-        { upstream_model_id: "atlas-1", model_id: "demo-scene-atlas-mini", enabled: true },
+        { upstream_model_id: "atlas-1", model_id: "demo-scene-atlas", tier: null },
+        { upstream_model_id: "atlas-1", model_id: "demo-scene-atlas-mini", tier: null },
       ],
       // Two fetched names and two local rows sharing one upstream model
       // separate the unique missing formula (1) from the row count (2).
@@ -386,9 +386,9 @@ describe("upstreams management", () => {
     fireEvent.click(within(list).getByRole("button", { name: "添加 1 个" }));
     const item = within(list).getAllByRole("listitem")[0];
     expect(within(list).getByText("only-upstream")).toBeTruthy();
-    expect((within(item).getByRole("switch") as HTMLElement).getAttribute("aria-checked")).toBe(
-      "true",
-    );
+    expect(
+      within(item).getByRole("combobox", { name: /only-upstream.*档位/ }).textContent,
+    ).toContain("关闭");
     expect(within(item).getByText("不可用")).toBeTruthy();
     // The system model defaults to the same ID; because it does not exist yet,
     // it is offered with a plain "将新建" note and created at save time.
@@ -407,7 +407,8 @@ describe("upstreams management", () => {
     const preset = options.find((option) => option.textContent?.includes("example"));
     expect(preset).toBeTruthy();
     fireEvent.mouseDown(preset as HTMLElement);
-    await waitFor(() => expect(within(item).queryByText("不可用")).toBeNull());
+    // The system model is chosen, but the new binding still starts disabled.
+    expect(within(item).getByText("不可用")).toBeTruthy();
 
     fireEvent.click(within(item).getByRole("button", { name: /移除 only-upstream/ }));
     expect(screen.getByText("还没有绑定上游模型")).toBeTruthy();
@@ -442,7 +443,8 @@ describe("upstreams management", () => {
     expect(
       (within(item).getByRole("combobox", { name: "系统模型 ID" }) as HTMLInputElement).value,
     ).toBe("example");
-    expect(within(item).queryByText("不可用")).toBeNull();
+    // The new binding starts disabled, so the row is not routable yet.
+    expect(within(item).getByText("不可用")).toBeTruthy();
   });
   it("refuses to save while an upstream model has no system model", async () => {
     modelFetch();
@@ -625,9 +627,10 @@ describe("upstreams management", () => {
     );
     const { client } = mountUpstreams();
     await screen.findByText("Primary");
-    fireEvent.click(screen.getByRole("button", { name: "编辑" }));
-    await screen.findByRole("switch", { name: /example.*启用/ });
-    fireEvent.click(screen.getAllByRole("switch", { name: /example.*启用/ })[0]);
+    fireEvent.click(await screen.findByRole("button", { name: "编辑" }));
+    await screen.findByRole("combobox", { name: /example.*档位/ });
+    fireEvent.click(screen.getByRole("combobox", { name: /example.*档位/ }));
+    fireEvent.click(await screen.findByRole("option", { name: "关闭" }));
     fireEvent.change(screen.getByLabelText("替换 API Key"), {
       target: { value: "secret-upstream" },
     });
@@ -637,7 +640,7 @@ describe("upstreams management", () => {
     expect(JSON.parse(String(call?.[1]?.body))).toMatchObject({
       api_key: "secret-upstream",
       kind: "api_key",
-      models: [{ upstream_model_id: "example", model_id: "example", enabled: false }],
+      models: [{ upstream_model_id: "example", model_id: "example", tier: "disabled" }],
     });
     expect(
       JSON.stringify(
@@ -699,7 +702,7 @@ describe("upstreams management", () => {
     );
     const { router } = mountUpstreams();
     fireEvent.click(await screen.findByRole("button", { name: "编辑" }));
-    await screen.findByRole("switch", { name: /example.*启用/ });
+    await screen.findByRole("combobox", { name: /example.*档位/ });
     fireEvent.change(screen.getByLabelText("名称"), { target: { value: "Changed" } });
     fireEvent.change(screen.getByLabelText("替换 API Key"), { target: { value: "do-not-retain" } });
     fireEvent.click(screen.getByRole("button", { name: "保存上游" }));

@@ -488,6 +488,30 @@ func (f *fakeRepo) SaveUpstream(_ context.Context, u store.Upstream, create bool
 	return u, nil
 }
 
+func (f *fakeRepo) SetBindingTier(_ context.Context, upstreamID, modelID string, tier *string, expected int64, a store.Audit) (store.Upstream, error) {
+	if expected != 1 {
+		return store.Upstream{}, store.ErrCapabilitiesRevisionStale
+	}
+	u, ok := f.upstreams[upstreamID]
+	if !ok || u.ArchivedAt != nil {
+		return store.Upstream{}, store.ErrNotFound
+	}
+	found := false
+	for i := range u.Models {
+		if u.Models[i].ModelID == modelID {
+			u.Models[i].Tier = tier
+			found = true
+			break
+		}
+	}
+	if !found {
+		return store.Upstream{}, store.ErrNotFound
+	}
+	f.upstreams[upstreamID] = u
+	f.audits = append(f.audits, a)
+	return u, nil
+}
+
 func (f *fakeRepo) SystemAPIKeys(context.Context) ([]store.SystemAPIKey, error) {
 	out := []store.SystemAPIKey{}
 	for _, k := range f.systemKeys {

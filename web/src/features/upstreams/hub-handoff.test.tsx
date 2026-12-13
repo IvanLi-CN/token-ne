@@ -100,7 +100,7 @@ describe("HUB handoff window lifecycle", () => {
         base_url: "https://hub.linux.do",
         api_key: "hub-llm-secret",
         enabled: true,
-        models: [{ upstream_model_id: "gpt-4o", model_id: "gpt-4o", enabled: true }],
+        models: [{ upstream_model_id: "gpt-4o", model_id: "gpt-4o", tier: "standard" }],
         wire_protocol: null,
         egress_proxy_id: null,
       });

@@ -176,6 +176,7 @@ export function destinationPathMatches(destination: string, location: string): b
 export const navigationDestinations: readonly NavigationDestination[] = [
   ...mainSections.map(({ to, label }) => ({ path: to, label })),
   { path: "/upstreams?presentation=list", label: "上游 / 列表" },
+  { path: "/upstreams?presentation=model", label: "上游 / 模型" },
   ...systemSections.flatMap((section) => [
     { path: section.to, label: `系统 / ${section.label}` },
     ...section.children

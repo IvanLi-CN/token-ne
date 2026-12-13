@@ -148,6 +148,7 @@ func TestPhaseTwoSchemaIntegration(t *testing.T) {
 			{"price_sync_runs", "applied_at", "timestamptz", "", true},
 			{"upstreams", "capabilities_revision", "int8", "1", false},
 			{"upstream_models", "catalog_model_id", "text", "", true},
+			{"upstream_models", "tier", "text", "", true},
 			{"models", "billing_revision_id", "uuid", "", true},
 			{"models", "billing_revision_scope", "text", "global", false},
 			{"models", "price_ledger_id", "uuid", "", false},
@@ -191,6 +192,9 @@ func TestPhaseTwoSchemaIntegration(t *testing.T) {
 			if c.defaultPart != "" && !containsFold(got.defaultPart, c.defaultPart) {
 				t.Errorf("%s.%s: default %q missing %q", c.table, c.name, got.defaultPart, c.defaultPart)
 			}
+		}
+		if _, ok := found[key{"upstream_models", "enabled"}]; ok {
+			t.Error("upstream_models.enabled must be dropped after the binding tier migration")
 		}
 	})
 

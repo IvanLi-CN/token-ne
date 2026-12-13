@@ -31,6 +31,15 @@ func ValidTier(tier string) bool {
 	}
 }
 
+// BindingTier resolves a binding's effective tier: an explicit override wins,
+// otherwise the upstream's default applies.
+func BindingTier(upstreamTier string, override *string) string {
+	if override != nil {
+		return *override
+	}
+	return upstreamTier
+}
+
 // TierRoutable reports whether the tier can produce a core candidate. This is
 // the snapshot's `enabled` value, which differs from the management flag for
 // blocked upstreams.

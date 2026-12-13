@@ -30,7 +30,10 @@ const (
 	// SchemaCurrent 3 adds upstreams[].tier. Schema 2 readers keep receiving the
 	// older shape (no tier, enabled as the routability flag); schema 3 makes the
 	// tier authoritative and requires enabled to match its routability.
-	SchemaCurrent   = 3
+	// SchemaCurrent 4 adds upstream_models[].tier (nullable, inherited from the
+	// upstream). Schema 3 readers receive enabled derived from the effective
+	// binding tier and are gated when that tier would route differently.
+	SchemaCurrent   = 4
 	SchemaFloor     = 1
 	MaxSnapshot     = 8 << 20
 	ProtocolHeader  = "X-Token-Ne-Protocol-Version"
@@ -525,10 +528,11 @@ type Snapshot struct {
 	// the images capability must not keep a positive weight in that case, even
 	// though its snapshot carries features.images=false.
 	ImagesEnabled bool
-	// TierGated reports that this core cannot express the deployment's upstream
-	// tiers (schema < 3) and at least one tier is not standard/disabled. It must
-	// not keep a positive weight: a v2 reader would treat last_resort as an
-	// ordinary candidate and ignore blocked.
+	// TierGated reports that this core cannot express the deployment's routing
+	// tiers: schema < 3 cannot express upstream tiers beyond standard/disabled,
+	// and schema < 4 cannot express a binding tier that changes the effective
+	// route. It must not keep a positive weight: an older reader would route
+	// differently while still reporting healthy.
 	TierGated bool
 	// CompatibilityGated reports that at least one upstream was omitted because
 	// this core does not declare its compatibility capability. It must not keep a

@@ -16,6 +16,7 @@ import {
   updateModel,
   updateUpstream,
 } from "./mutations";
+import { setBindingTier } from "./mutations-upstream-tier";
 import { commitProxyImport, previewProxyImport } from "./proxy-imports";
 import { bodyString, failure, json, notFound, type Route } from "./transport-http";
 import { demoProviderCatalog } from "./upstream-providers";
@@ -144,6 +145,20 @@ export const modelRoutes: Route[] = [
       return updated
         ? { response: json(updated), label: `更新上游 ${updated.name}` }
         : notFound("上游");
+    },
+  },
+  {
+    method: "PUT",
+    pattern: /^\/upstreams\/([^/]+)\/models\/([^/]+)\/tier$/,
+    handler: (state, call) => {
+      const parts = call.path.split("/");
+      const upstreamId = decodeURIComponent(parts[2] ?? "");
+      const modelId = decodeURIComponent(parts[4] ?? "");
+      const body = call.body as { tier: Parameters<typeof setBindingTier>[3] };
+      const updated = setBindingTier(state, upstreamId, modelId, body.tier);
+      return updated
+        ? { response: json(updated), label: `设置 ${modelId} 档位` }
+        : notFound("上游绑定");
     },
   },
   {

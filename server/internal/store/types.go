@@ -148,7 +148,9 @@ type PriceProfile struct {
 type Capability struct {
 	UpstreamModelID string `json:"upstream_model_id"`
 	ModelID         string `json:"model_id"`
-	Enabled         bool   `json:"enabled"`
+	// Tier is the binding's explicit routing tier; nil inherits the upstream's
+	// default tier. The effective value is BindingTier(upstream.Tier, Tier).
+	Tier *string `json:"tier"`
 }
 
 // UpstreamSource records who created an upstream. It is immutable after

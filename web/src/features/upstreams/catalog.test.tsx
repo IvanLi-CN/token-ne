@@ -25,7 +25,7 @@ const upstream = {
   api_key_hint: "****1111",
   enabled: true,
   capabilities_revision: 4,
-  models: [{ upstream_model_id: "provider-example", model_id: "example", enabled: true }],
+  models: [{ upstream_model_id: "provider-example", model_id: "example", tier: null }],
   created_at: timestamp,
   updated_at: timestamp,
 };
@@ -482,7 +482,7 @@ describe("upstream model catalog", () => {
     mount();
     const edit = await screen.findAllByRole("button", { name: "编辑" });
     fireEvent.click(edit[0]);
-    await screen.findByLabelText(/provider-example.*启用/);
+    await screen.findByLabelText(/provider-example.*档位/);
     fireEvent.click(await screen.findByRole("button", { name: "保存上游" }));
     await screen.findByText("重新加载最新能力");
     fireEvent.click(screen.getByRole("button", { name: "重新加载最新能力" }));

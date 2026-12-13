@@ -33,7 +33,7 @@ type rowQuerier interface {
 }
 
 func capabilitiesFor(ctx context.Context, q rowQuerier, id string) ([]Capability, error) {
-	rows, e := q.Query(ctx, "select upstream_model_id,model_id,enabled from upstream_models where upstream_id=$1 and archived_at is null order by upstream_model_id,model_id", id)
+	rows, e := q.Query(ctx, "select upstream_model_id,model_id,tier from upstream_models where upstream_id=$1 and archived_at is null order by upstream_model_id,model_id", id)
 	if e != nil {
 		return nil, e
 	}
@@ -41,7 +41,7 @@ func capabilitiesFor(ctx context.Context, q rowQuerier, id string) ([]Capability
 	out := []Capability{}
 	for rows.Next() {
 		var c Capability
-		if e = rows.Scan(&c.UpstreamModelID, &c.ModelID, &c.Enabled); e != nil {
+		if e = rows.Scan(&c.UpstreamModelID, &c.ModelID, &c.Tier); e != nil {
 			return nil, e
 		}
 		out = append(out, c)

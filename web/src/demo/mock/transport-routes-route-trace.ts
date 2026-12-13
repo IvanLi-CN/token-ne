@@ -1,5 +1,6 @@
 import type { AttemptFact } from "../../features/requests/api";
 import type { RouteRejection, RouteTraceRequest } from "../../features/route-trace/api";
+import { bindingTier, tierRoutable, upstreamTier } from "../../features/upstreams/tier";
 import { fixtureId, iso } from "./fixture-kit";
 import { type DemoRecord, demoLiveRecords } from "./live-records";
 import type { DemoState } from "./state-types";
@@ -33,13 +34,18 @@ function routeAttempts(state: DemoState, record: DemoRecord): AttemptFact[] {
   const bindingModel = record.resolved_model ?? record.requested_model ?? "";
   const alternate = state.upstreams.find(
     (upstream) =>
-      upstream.enabled &&
       upstream.id !== record.upstream_id &&
-      upstream.models.some((model) => model.model_id === bindingModel && model.enabled),
+      upstream.models.some(
+        (model) =>
+          model.model_id === bindingModel &&
+          tierRoutable(bindingTier(upstreamTier(upstream), model.tier)),
+      ),
   );
   if (!alternate) return attempts;
   const capability = alternate.models.find(
-    (model) => model.model_id === bindingModel && model.enabled,
+    (model) =>
+      model.model_id === bindingModel &&
+      tierRoutable(bindingTier(upstreamTier(alternate), model.tier)),
   );
   return attempts.map((attempt, index) =>
     index === attempts.length - 1
@@ -87,7 +93,11 @@ function trace(state: DemoState, record: DemoRecord, focusUpstreamId?: string): 
           ? "automatic"
           : null;
   const hasBinding = (upstream: DemoState["upstreams"][number]) =>
-    upstream.models.some((model) => model.model_id === bindingModel && model.enabled);
+    upstream.models.some(
+      (model) =>
+        model.model_id === bindingModel &&
+        tierRoutable(bindingTier(upstreamTier(upstream), model.tier)),
+    );
   const ordered = new Map<string, { upstreamId: string; upstreamModel: string; tier: string }>();
   for (const attempt of attempts) {
     const key = `${attempt.upstream_id}\u0000${attempt.upstream_model ?? ""}`;

@@ -12,6 +12,7 @@ import { formatTime } from "../../lib/format";
 import { globMatches } from "../../lib/glob";
 import { queryKeys } from "../../lib/query-client";
 import { upstreamsApi } from "../upstreams/api";
+import { bindingTier, tierRoutable, upstreamTier } from "../upstreams/tier";
 import { type Billing, type Model, type ModelInput, modelsApi } from "./api";
 import { ActionGroup, DangerAction, Editor, errorMessage, Field, FormError } from "./management";
 import { ManagementTable } from "./management-table";
@@ -363,19 +364,17 @@ export default function SystemModelList() {
         title: "没有任何上游提供该模型；先在对应上游里添加上游模型。",
       };
     }
-    const enabledCapabilities = capabilities.filter(({ capability }) => capability.enabled);
-    if (!enabledCapabilities.length) {
+    const routableCapabilities = capabilities.filter(({ upstream, capability }) =>
+      tierRoutable(bindingTier(upstreamTier(upstream), capability.tier)),
+    );
+    if (!routableCapabilities.length) {
       return {
         label: "上游模型停用",
         tone: "warning",
         title: `${capabilities.length} 个上游模型都已停用。`,
       };
     }
-    const live = enabledCapabilities.filter(({ upstream }) => upstream.enabled);
-    if (!live.length) {
-      return { label: "上游禁用", tone: "warning", title: "提供该模型的上游都未启用。" };
-    }
-    const allowed = live.filter(({ upstream }) =>
+    const allowed = routableCapabilities.filter(({ upstream }) =>
       policyAllows(policies.data?.get(upstream.id), model.model_id),
     );
     if (!allowed.length) {

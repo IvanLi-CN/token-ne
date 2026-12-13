@@ -29,8 +29,9 @@ export const upstream = {
   auth_style: "bearer",
   api_key_hint: "****1234",
   enabled: true,
+  tier: "standard",
   capabilities_revision: 1,
-  models: [{ upstream_model_id: model.model_id, model_id: model.model_id, enabled: true }],
+  models: [{ upstream_model_id: model.model_id, model_id: model.model_id, tier: null }],
   created_at: model.created_at,
   updated_at: model.updated_at,
 };

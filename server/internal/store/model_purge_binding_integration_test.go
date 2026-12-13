@@ -42,14 +42,14 @@ func TestModelPurgeArchivedBindingIntegration(t *testing.T) {
 	})
 
 	if _, err := s.Pool.Exec(ctx, `
-insert into upstream_models(upstream_id,upstream_model_id,model_id,enabled,archived_at,archived_by,archive_reason)
-values($1,$2,$3,true,now(),'tester','removed from upstream editor')`,
+insert into upstream_models(upstream_id,upstream_model_id,model_id,tier,archived_at,archived_by,archive_reason)
+values($1,$2,$3,'standard',now(),'tester','removed from upstream editor')`,
 		upstreamID, archivedModel, archivedModel); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.Pool.Exec(ctx, `
-insert into upstream_models(upstream_id,upstream_model_id,model_id,enabled)
-values($1,$2,$3,true)`, upstreamID, liveModel, liveModel); err != nil {
+insert into upstream_models(upstream_id,upstream_model_id,model_id,tier)
+values($1,$2,$3,'standard')`, upstreamID, liveModel, liveModel); err != nil {
 		t.Fatal(err)
 	}
 	for _, id := range models {

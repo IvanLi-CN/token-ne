@@ -38,7 +38,9 @@ fn candidate<'a>(upstream: &'a Upstream) -> Candidate<'a> {
             model_id: "m".into(),
             upstream_model_id: "m".into(),
             enabled: true,
+            tier: None,
         })),
+        tier: upstream.tier(),
     }
 }
 

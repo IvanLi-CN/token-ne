@@ -64,14 +64,14 @@ fn order(
         let a_faulted = faulted_ids.contains(a.upstream.id.as_str());
         let b_faulted = faulted_ids.contains(b.upstream.id.as_str());
         let promote = if promote_primary {
-            let a_primary = a.upstream.tier() == UpstreamTier::Primary;
-            let b_primary = b.upstream.tier() == UpstreamTier::Primary;
+            let a_primary = a.tier == UpstreamTier::Primary;
+            let b_primary = b.tier == UpstreamTier::Primary;
             b_primary.cmp(&a_primary)
         } else {
             std::cmp::Ordering::Equal
         };
-        let a_resort = a.upstream.tier() == UpstreamTier::LastResort;
-        let b_resort = b.upstream.tier() == UpstreamTier::LastResort;
+        let a_resort = a.tier == UpstreamTier::LastResort;
+        let b_resort = b.tier == UpstreamTier::LastResort;
         a_faulted
             .cmp(&b_faulted)
             .then_with(|| promote)
@@ -80,7 +80,7 @@ fn order(
                 recent_index(&resolution.recent_upstreams, a)
                     .cmp(&recent_index(&resolution.recent_upstreams, b))
             })
-            .then_with(|| a.upstream.tier().rank().cmp(&b.upstream.tier().rank()))
+            .then_with(|| a.tier.rank().cmp(&b.tier.rank()))
             .then_with(|| {
                 rank_key(
                     downstream_key_id,
@@ -101,13 +101,13 @@ fn order(
 
 fn has_higher_tier(candidates: &[Candidate<'_>], faulted: &dyn Fn(&str) -> bool) -> bool {
     candidates.iter().any(|candidate| {
-        candidate.upstream.tier() != UpstreamTier::LastResort && !faulted(&candidate.upstream.id)
+        candidate.tier != UpstreamTier::LastResort && !faulted(&candidate.upstream.id)
     })
 }
 
 fn has_primary_tier(candidates: &[Candidate<'_>], faulted: &dyn Fn(&str) -> bool) -> bool {
     candidates.iter().any(|candidate| {
-        candidate.upstream.tier() == UpstreamTier::Primary && !faulted(&candidate.upstream.id)
+        candidate.tier == UpstreamTier::Primary && !faulted(&candidate.upstream.id)
     })
 }
 
@@ -236,7 +236,7 @@ pub fn rank_with_preferences(
             candidates.push(candidate);
             return selection;
         }
-        let tier = candidates[index].upstream.tier();
+        let tier = candidates[index].tier;
         // Missing observations keep the pre-preference behavior: last_resort
         // always yields, standard never upgrades. An absent preferences block
         // (an older snapshot) does the same.
@@ -392,8 +392,8 @@ pub fn rank_with_preferences(
         faulted,
     );
     let reason_code = if candidates.len() > 1
-        && candidates[0].upstream.tier() != UpstreamTier::LastResort
-        && candidates[1].upstream.tier() == UpstreamTier::LastResort
+        && candidates[0].tier != UpstreamTier::LastResort
+        && candidates[1].tier == UpstreamTier::LastResort
     {
         "affinity_last_resort_excluded"
     } else if candidates
@@ -401,8 +401,7 @@ pub fn rank_with_preferences(
         .is_some_and(|candidate| resolution.recent_upstreams.contains(&candidate.upstream.id))
     {
         "affinity_recent_success"
-    } else if candidates.len() > 1 && candidates[0].upstream.tier() != candidates[1].upstream.tier()
-    {
+    } else if candidates.len() > 1 && candidates[0].tier != candidates[1].tier {
         "affinity_tier"
     } else {
         "affinity_hash"

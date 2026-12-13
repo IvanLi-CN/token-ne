@@ -19,6 +19,7 @@ export const sceneIds = [
   "models",
   "models-edit",
   "upstreams",
+  "upstreams-model",
   "upstreams-new",
   "upstreams-edit",
   "keys",
@@ -100,6 +101,11 @@ export const scenes: Record<SceneId, SceneDefinition> = {
     label: "上游",
     path: "/upstreams?presentation=list",
     summary: "上游列表与连通性测试",
+  },
+  "upstreams-model": {
+    label: "上游档位看板",
+    path: "/upstreams?presentation=model",
+    summary: "系统模型 × 档位看板；拖动芯片改绑定档位",
   },
   "upstreams-new": { label: "创建上游", path: "/upstreams/new", summary: "创建上游抽屉" },
   "upstreams-edit": {
@@ -259,7 +265,9 @@ const missingUpstream: PresetDefinition = {
   label: "上游缺少已绑定模型",
   summary: "本地仍绑定 atlas-1，但本次 /v1/models 不再返回它",
   upstreamDraft: draft,
-  upstreamModels: [{ upstream_model_id: "atlas-1", model_id: "demo-scene-atlas", enabled: true }],
+  upstreamModels: [
+    { upstream_model_id: "atlas-1", model_id: "demo-scene-atlas", tier: "standard" },
+  ],
   modelFetch: missingUpstreamModels,
   fetchPreview: "models",
   fetchPreviewModels: missingUpstreamModels,
@@ -271,8 +279,8 @@ const bindingConflict: PresetDefinition = {
   summary: "两行复用同一个系统模型；保存前即被阻止",
   upstreamDraft: draft,
   upstreamModels: [
-    { upstream_model_id: "demo-scene-atlas", model_id: "demo-scene-atlas", enabled: true },
-    { upstream_model_id: "demo-scene-atlas-mini", model_id: "demo-scene-atlas", enabled: true },
+    { upstream_model_id: "demo-scene-atlas", model_id: "demo-scene-atlas", tier: "standard" },
+    { upstream_model_id: "demo-scene-atlas-mini", model_id: "demo-scene-atlas", tier: "standard" },
   ],
   modelFetch: demoFetchedModelIds,
   fetchPreview: "models",
@@ -433,6 +441,7 @@ export const presets: Record<SceneId, readonly PresetDefinition[]> = {
   models: [plain],
   "models-edit": [plain],
   upstreams: [plain],
+  "upstreams-model": [plain],
   "upstreams-new": [
     modelFetch,
     bindingConflict,

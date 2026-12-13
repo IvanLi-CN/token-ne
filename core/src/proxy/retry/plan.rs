@@ -71,7 +71,7 @@ impl<'a> AttemptCursor<'a> {
         }
         let has_last_resort = candidates
             .iter()
-            .any(|candidate| candidate.upstream.tier() == UpstreamTier::LastResort);
+            .any(|candidate| candidate.tier == UpstreamTier::LastResort);
         let cap = if has_last_resort { 4 } else { 3 };
         let budget = max_attempts.min(cap);
         let target = selection.and_then(|selection| selection.target_upstream_id.as_deref());
@@ -220,6 +220,7 @@ mod tests {
             model_id: "gpt".into(),
             upstream_model_id: "up".into(),
             enabled: true,
+            tier: None,
         }
     }
 
@@ -227,6 +228,7 @@ mod tests {
         Candidate {
             upstream,
             capability,
+            tier: upstream.tier(),
         }
     }
 

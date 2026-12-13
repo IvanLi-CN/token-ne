@@ -75,7 +75,7 @@ fn build_route_trace(
             crate::proxy::usage::RouteCandidate {
                 upstream_id: candidate.upstream.id.clone(),
                 upstream_model: candidate.capability.upstream_model_id.clone(),
-                tier: candidate.upstream.tier().as_str().to_owned(),
+                tier: candidate.tier.as_str().to_owned(),
                 order: (index + 1) as u32,
                 state: if protocol_demoted {
                     "protocol_demoted".to_owned()

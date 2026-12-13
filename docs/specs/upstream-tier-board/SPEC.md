@@ -171,7 +171,8 @@
 
 ## Visual Evidence
 
-- None
+- ![档位看板（深色）](./assets/tier-board-desktop.png)
+- ![档位看板（浅色）](./assets/tier-board-light.png)
 
 ## References
 

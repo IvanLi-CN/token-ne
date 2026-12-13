@@ -6,6 +6,7 @@
 
 - 新增主题，`Lifecycle=active`。它扩展 `navigation-ia` 的 **Presentation** 枚举为 `live|list|model`，并取代 ADR 0044 中“档位是上游级字段”的作用域部分；亲和重试行为仍由 ADR 0044 承载。
 - 绑定级档位需要数据库迁移、core snapshot schema 升级与旧 core 门禁；管理 API 的绑定载荷从独立启用布尔改为可空档位。上游级 `enabled` 保留为 `tier != 'disabled'` 的派生值。
+- 2026-12-13: 实现落地：迁移 00054、绑定档位 snapshot schema 4 与旧 core 门禁、窄写入接口、上游“模型”看板与 demo 场景；本地 Go/Rust/Web 测试通过。视觉证据已确认并落盘。
 
 ## Replacements / Background
 

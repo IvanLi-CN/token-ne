@@ -27,3 +27,15 @@ export const tierOptions: { value: UpstreamTier; label: string }[] = [
 export function upstreamTier(upstream: Upstream): UpstreamTier {
   return upstream.tier ?? (upstream.enabled ? "standard" : "disabled");
 }
+
+/** A binding's effective tier: an explicit override wins, otherwise inherit. */
+export function bindingTier(
+  upstreamTierValue: UpstreamTier,
+  override: UpstreamTier | null,
+): UpstreamTier {
+  return override ?? upstreamTierValue;
+}
+
+export function tierRoutable(tier: UpstreamTier): boolean {
+  return tier === "primary" || tier === "standard" || tier === "last_resort";
+}

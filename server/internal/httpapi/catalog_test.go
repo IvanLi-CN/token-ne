@@ -500,8 +500,8 @@ func TestUpstreamMultiBindingImportPreservedTombstoneName(t *testing.T) {
 	// holder has no catalog claim, so the old catalog-conflict path cannot
 	// produce the 409; only the new repeated-name gate can.
 	if _, err := env.store.Pool.Exec(env.ctx, `
-insert into upstream_models(upstream_id,upstream_model_id,model_id,enabled,catalog_model_id,archived_at,archived_by)
-values($1,'legacy-name',$2,true,null,null,null),($1,'legacy-name',$3,false,'shared',now(),'tester')`,
+insert into upstream_models(upstream_id,upstream_model_id,model_id,tier,catalog_model_id,archived_at,archived_by)
+values($1,'legacy-name',$2,'standard',null,null,null),($1,'legacy-name',$3,'disabled','shared',now(),'tester')`,
 		upstreamID, modelB, modelA); err != nil {
 		t.Fatal(err)
 	}
@@ -571,7 +571,7 @@ func TestUpstreamCatalogImportHTTP(t *testing.T) {
 		t.Fatalf("upstream after import = %+v", upstream)
 	}
 	capability := upstream.Models[0]
-	if capability.ModelID != target || capability.Enabled || capability.UpstreamModelID != "provider-raw" {
+	if capability.ModelID != target || capability.Tier == nil || *capability.Tier != "disabled" || capability.UpstreamModelID != "provider-raw" {
 		t.Fatalf("imported capability = %+v", capability)
 	}
 
@@ -604,7 +604,7 @@ func TestUpstreamCatalogImportHTTP(t *testing.T) {
 	}
 	mappings := map[string]string{}
 	for _, c := range upstream.Models {
-		if c.Enabled {
+		if c.Tier == nil || *c.Tier != "disabled" {
 			t.Fatalf("bound capability = %+v", c)
 		}
 		mappings[c.ModelID] = c.UpstreamModelID
@@ -689,7 +689,7 @@ func TestUpstreamRevisionHTTP(t *testing.T) {
 	if upstream.CapabilitiesRevision == nil || *upstream.CapabilitiesRevision != 2 {
 		t.Fatalf("revision after import = %v", upstream.CapabilitiesRevision)
 	}
-	base := `{"name":"p4-http-caps-` + suffix + `","kind":"api_key","base_url":"` + server.URL + `","auth_style":"bearer","api_key":null,"enabled":true,"image_max_attempts":1,"models":[{"upstream_model_id":"caps-raw","model_id":"` + target + `","enabled":true}]`
+	base := `{"name":"p4-http-caps-` + suffix + `","kind":"api_key","base_url":"` + server.URL + `","auth_style":"bearer","api_key":null,"enabled":true,"image_max_attempts":1,"models":[{"upstream_model_id":"caps-raw","model_id":"` + target + `","tier":"standard"}]`
 	w = request(env.router, env.cfg, env.cookie, "PUT", "/api/upstreams/"+upstreamID, base+`}`)
 	if w.Code != 422 {
 		t.Fatalf("missing revision: %d %s", w.Code, w.Body.String())
@@ -714,7 +714,7 @@ func TestUpstreamRevisionHTTP(t *testing.T) {
 	if upstream.CapabilitiesRevision == nil || *upstream.CapabilitiesRevision != 3 {
 		t.Fatalf("revision after save = %v", upstream.CapabilitiesRevision)
 	}
-	if len(upstream.Models) != 1 || upstream.Models[0].UpstreamModelID != "caps-raw" || !upstream.Models[0].Enabled {
+	if len(upstream.Models) != 1 || upstream.Models[0].UpstreamModelID != "caps-raw" || upstream.Models[0].Tier == nil || *upstream.Models[0].Tier != "standard" {
 		t.Fatalf("capabilities after save = %+v", upstream.Models)
 	}
 	var binding *string

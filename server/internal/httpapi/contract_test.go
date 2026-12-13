@@ -457,7 +457,7 @@ func TestAdminOpenAPIContracts(t *testing.T) {
 	run("GET", "/api/models", "/api/models", "", 200)
 	run("GET", "/api/models/model-a", "/api/models/{model_id}", "", 200)
 	run("PUT", "/api/models/model-a", "/api/models/{model_id}", `{"enabled":false,"shutdown_date":"2027-01-01"}`, 200)
-	w := run("POST", "/api/upstreams", "/api/upstreams", `{"name":"upstream-a","kind":"api_key","base_url":"https://api.example/v1","auth_style":"bearer","api_key":"secret-value-1234","enabled":true,"models":[{"upstream_model_id":"model-a","model_id":"model-a","enabled":true}]}`, 201)
+	w := run("POST", "/api/upstreams", "/api/upstreams", `{"name":"upstream-a","kind":"api_key","base_url":"https://api.example/v1","auth_style":"bearer","api_key":"secret-value-1234","enabled":true,"models":[{"upstream_model_id":"model-a","model_id":"model-a","tier":"standard"}]}`, 201)
 	var u store.Upstream
 	_ = json.Unmarshal(w.Body.Bytes(), &u)
 	if strings.Contains(w.Body.String(), "secret-value") || u.LastFour != "1234" {

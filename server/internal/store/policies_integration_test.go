@@ -57,7 +57,7 @@ insert into models(model_id,enabled,billing_revision_id,price_ledger_id,price_le
 select m.model_id,true,r.id,l.id,'0001-01-01 00:00:00+00'::timestamptz from m join l on l.name=m.model_id join r on r.ledger_id=l.id`, modelA, modelX); e != nil {
 		t.Fatalf("insert models: %v", e)
 	}
-	if _, e = s.Pool.Exec(ctx, "insert into upstream_models(upstream_id,upstream_model_id,model_id,enabled) values($1,'vendor/a',$2,true)", upstreamID, modelA); e != nil {
+	if _, e = s.Pool.Exec(ctx, "insert into upstream_models(upstream_id,upstream_model_id,model_id,tier) values($1,'vendor/a',$2,'standard')", upstreamID, modelA); e != nil {
 		t.Fatalf("insert capability: %v", e)
 	}
 	audit := func(action string) Audit { return Audit{Actor: "tester", Action: action, TargetType: "upstream"} }

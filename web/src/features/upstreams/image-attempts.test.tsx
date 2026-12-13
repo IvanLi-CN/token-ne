@@ -35,7 +35,7 @@ const upstream: Upstream = {
     {
       upstream_model_id: "provider-example",
       model_id: "example",
-      enabled: true,
+      tier: "standard",
     },
   ],
   created_at: timestamp,

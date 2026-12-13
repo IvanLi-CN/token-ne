@@ -911,7 +911,7 @@ func TestEgressProbeAndAffectedUpstreams(t *testing.T) {
 	upstream := "0193f0c2-7b1a-7c3e-9f00-000000000022"
 	f := &fakeQueries{
 		proxies:   []store.EgressProxy{{ID: profile, Name: "proxy-a", RuntimeState: "degraded", Effective: false}},
-		upstreams: []store.Upstream{{ID: upstream, Name: "up-a", EgressProxyID: &profile, Models: []store.Capability{{Enabled: true}}}},
+		upstreams: []store.Upstream{{ID: upstream, Name: "up-a", EgressProxyID: &profile, Models: []store.Capability{{Tier: new("standard")}}}},
 	}
 	h := NewHub(Options{Queries: f, Now: func() time.Time { return now }})
 	class := "connect_error"
@@ -936,7 +936,7 @@ func TestUpstreamCardsUseFullUsageAggregates(t *testing.T) {
 	now := time.Now().UTC()
 	upstream := "0193f0c2-7b1a-7c3e-9f00-000000000031"
 	f := &fakeQueries{
-		upstreams: []store.Upstream{{ID: upstream, Name: "up-a", Enabled: true, Models: []store.Capability{{Enabled: true}, {Enabled: false}}}},
+		upstreams: []store.Upstream{{ID: upstream, Name: "up-a", Enabled: true, Models: []store.Capability{{Tier: new("standard")}, {Tier: new("disabled")}}}},
 		upstreamStats: []store.LiveUpstreamStat{{
 			UpstreamID: upstream, M5Requests: 12, M5Success: 11, M5Failure: 1,
 			H1Requests: 140, H1Success: 131, H1Failure: 9, LastError: new("upstream_http_error"),

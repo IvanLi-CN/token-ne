@@ -1374,6 +1374,54 @@ paths:
         "503":
           $ref: "#/components/responses/AdminStorageUnavailable"
 
+  /api/upstreams/{upstream_id}/models/{model_id}/tier:
+    parameters:
+      - $ref: "#/components/parameters/UpstreamId"
+      - name: model_id
+        in: path
+        required: true
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 256
+    put:
+      tags: [upstreams]
+      summary: 写入单条绑定的档位
+      operationId: updateUpstreamBindingTier
+      description: 只改 (upstream_id, model_id) 的档位；tier=null 清除覆盖并回到继承。必须携带 capabilities_revision；过期返回 409。
+      security:
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpstreamBindingTierInput"
+      responses:
+        "200":
+          description: 更新后的上游
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Upstream"
+        "400":
+          $ref: "#/components/responses/AdminBadRequest"
+        "401":
+          $ref: "#/components/responses/AdminUnauthorized"
+        "403":
+          $ref: "#/components/responses/AdminForbidden"
+        "404":
+          $ref: "#/components/responses/AdminNotFound"
+        "409":
+          $ref: "#/components/responses/AdminConflict"
+        "413":
+          $ref: "#/components/responses/AdminPayloadTooLarge"
+        "422":
+          $ref: "#/components/responses/AdminValidationFailed"
+        "500":
+          $ref: "#/components/responses/AdminInternal"
+        "503":
+          $ref: "#/components/responses/AdminStorageUnavailable"
   /api/upstreams/{upstream_id}/restore:
     parameters:
       - $ref: "#/components/parameters/UpstreamId"
@@ -6702,7 +6750,7 @@ components:
     UpstreamCapability:
       type: object
       description: 上游模型绑定；上游按 `upstream_model_id` 原样收到请求，`model_id` 是绑定的系统模型。同一上游内 `model_id` 唯一，`upstream_model_id` 可被多条绑定复用；若写入会创建重复上游模型，而任一服务中 core 未声明 `upstream_multi_binding`，管理 API 返回 409 `core_feature_unavailable`。
-      required: [upstream_model_id, model_id, enabled]
+      required: [upstream_model_id, model_id, tier]
       properties:
         upstream_model_id:
           type: string
@@ -6712,8 +6760,21 @@ components:
           type: string
           minLength: 1
           maxLength: 256
-        enabled:
-          type: boolean
+        tier:
+          type: [string, "null"]
+          enum: [primary, standard, last_resort, blocked, disabled, null]
+          description: 绑定档位覆盖；null 表示继承上游档位。新建绑定默认 disabled。
+    UpstreamBindingTierInput:
+      type: object
+      required: [tier, capabilities_revision]
+      properties:
+        tier:
+          type: [string, "null"]
+          enum: [primary, standard, last_resort, blocked, disabled, null]
+          description: 绑定档位覆盖；null 清除覆盖并继承上游档位。
+        capabilities_revision:
+          type: integer
+          minimum: 1
     ModelRoute:
       type: object
       required: [id, pattern, match_type, target_model_id, position, enabled, created_at, updated_at]

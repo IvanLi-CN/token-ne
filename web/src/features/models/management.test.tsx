@@ -95,7 +95,9 @@ describe("models management", () => {
   it("reports a switched-off upstream model as unroutable, not as unconfigured", async () => {
     mock((url) =>
       url === "/api/upstreams"
-        ? response({ data: [{ ...upstream, models: [{ ...upstream.models[0], enabled: false }] }] })
+        ? response({
+            data: [{ ...upstream, models: [{ ...upstream.models[0], tier: "disabled" }] }],
+          })
         : undefined,
     );
     mount(ModelsPage);

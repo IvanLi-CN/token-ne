@@ -63,7 +63,7 @@ insert into models(model_id,enabled,billing_revision_id,price_ledger_id,price_le
 select $1,true,r.id,l.id,'0001-01-01 00:00:00+00'::timestamptz from r,l`, modelID); e != nil {
 		t.Fatalf("insert model: %v", e)
 	}
-	if _, e = s.Pool.Exec(ctx, "insert into upstream_models(upstream_id,upstream_model_id,model_id,enabled) values($1,$2,$2,true)", upstreamA, modelID); e != nil {
+	if _, e = s.Pool.Exec(ctx, "insert into upstream_models(upstream_id,upstream_model_id,model_id,tier) values($1,$2,$2,'standard')", upstreamA, modelID); e != nil {
 		t.Fatalf("insert capability: %v", e)
 	}
 	if _, e = s.Pool.Exec(ctx, "insert into model_route_rules(id,pattern,match_type,target_model_id,upstream_id,position,enabled) values($1,$2,'exact',$3,$4,10,true)", routeID, "alias-"+suffix, modelID, upstreamB); e != nil {
