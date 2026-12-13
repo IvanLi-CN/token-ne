@@ -1,7 +1,7 @@
 import { type FormEvent, useMemo, useState } from "react";
 import { toCompanionError } from "../../core/errors";
 import { KEY_NAME_PREFIX, HUB_ORIGIN } from "../metadata";
-import type { ManagedKeyRow } from "../../core/managed-keys";
+import { keyActionState, type ManagedKeyRow } from "../../core/managed-keys";
 import type { HubKey } from "../../core/schemas";
 import type { CompanionRuntime } from "../app";
 import { ErrorNotice, formatDate, Loading, statusLabel, useManagedKeys } from "./common";
@@ -101,7 +101,7 @@ function KeyRow({
 }) {
   const key = row.hubKey;
   const upstream = row.upstream;
-  const imported = upstream?.source?.imported === true;
+  const actions = keyActionState(row);
   const [confirm, setConfirm] = useState<"disable" | "archive" | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<{ message: string; recovery: string } | null>(null);
@@ -116,7 +116,24 @@ function KeyRow({
         onChanged(`已请求禁用 ${key.name}，HUB 返回状态：${statusLabel(status)}。`);
       } else {
         await runtime.archiveHubKey(key.id);
-        onChanged(`已归档 HUB LLM Key ${key.name}。`);
+        // An archived Key can never authenticate again, so leaving its upstream
+        // enabled guarantees 100% failures. Archive is reversible in token-ne.
+        if (upstream) {
+          try {
+            await runtime.archiveUpstream(upstream.id);
+            onChanged(
+              `已归档 HUB LLM Key ${key.name}，并归档关联上游 ${upstream.name}（可在 token-ne 回收站恢复）。`,
+            );
+          } catch (upstreamFailure) {
+            const mapped = describe(upstreamFailure, "tokenne");
+            setError({
+              message: `HUB LLM Key ${key.name} 已归档，但关联上游归档失败：${mapped.message}`,
+              recovery: `${mapped.recovery} 请手动归档上游 ${upstream.name}，否则它会持续报错。`,
+            });
+          }
+        } else {
+          onChanged(`已归档 HUB LLM Key ${key.name}。`);
+        }
       }
       setConfirm(null);
     } catch (failure) {
@@ -174,8 +191,10 @@ function KeyRow({
         <div className="tnx-notice tnx-warning" role="alert">
           <div>
             {confirm === "disable"
-              ? `确认禁用 ${key?.name ?? ""}？关联上游将失去凭据，但不会删除 token-ne 上游。`
-              : `确认归档 ${key?.name ?? ""}？归档不可恢复，关联上游将失去凭据，但不会删除 token-ne 上游。`}
+              ? `确认禁用 ${key?.name ?? ""}？关联上游会失去凭据并持续报错，但不会被归档。`
+              : upstream
+                ? `确认归档 ${key?.name ?? ""}？HUB 侧不可恢复；关联上游 ${upstream.name} 会同时归档（token-ne 可恢复）。`
+                : `确认归档 ${key?.name ?? ""}？HUB 侧不可恢复；该 Key 没有关联的 token-ne 上游。`}
           </div>
           <div className="tnx-actions">
             <button
@@ -201,18 +220,22 @@ function KeyRow({
           <button
             className="tnx-button"
             type="button"
-            disabled={!key || busy || key?.status?.toLowerCase() === "disabled"}
+            disabled={!actions.canDisable || busy}
             onClick={() => setConfirm("disable")}
           >
             禁用
           </button>
-          {imported ? (
+          {actions.archiveBlocked === "imported" ? (
             <span className="tnx-meta">导入 Key 只能从本地流程丢弃，不能归档。</span>
+          ) : actions.archiveBlocked === "archived" ? (
+            <span className="tnx-meta">该 Key 已归档；HUB 没有删除接口，归档后不能再操作。</span>
+          ) : actions.archiveBlocked === "missing" ? (
+            <span className="tnx-meta">该 Key 不在当前 HUB 列表，无法从这里归档。</span>
           ) : (
             <button
               className="tnx-button tnx-button--danger"
               type="button"
-              disabled={!key || busy}
+              disabled={busy}
               onClick={() => setConfirm("archive")}
             >
               归档

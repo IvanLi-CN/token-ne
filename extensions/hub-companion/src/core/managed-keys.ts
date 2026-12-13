@@ -41,3 +41,34 @@ export function buildManagedKeyRows(keys: HubKey[], upstreams: TokenNeUpstream[]
   }
   return rows;
 }
+
+/** Why the Managed Keys row cannot offer an archive action. */
+export type ArchiveBlockReason = "missing" | "archived" | "imported";
+
+export interface KeyActionState {
+  canDisable: boolean;
+  canArchive: boolean;
+  /** Non-null when `canArchive` is false; the view renders this reason instead of a button. */
+  archiveBlocked: ArchiveBlockReason | null;
+}
+
+/**
+ * Action availability for one Managed Keys row.
+ *
+ * Archived is terminal for this panel: HUB has no delete, so offering 归档 again
+ * re-sends an archive for a key that already left the active set, and 禁用 would
+ * overwrite `archived` with `disabled`. Imported keys are excluded by spec
+ * (REQ-HUB-011: `导入 Key MUST NOT 归档`).
+ */
+export function keyActionState(row: ManagedKeyRow): KeyActionState {
+  const key = row.hubKey;
+  if (!key) return { canDisable: false, canArchive: false, archiveBlocked: "missing" };
+  const status = key.status?.toLowerCase() ?? null;
+  if (status === "archived") {
+    return { canDisable: false, canArchive: false, archiveBlocked: "archived" };
+  }
+  if (row.upstream?.source?.imported === true) {
+    return { canDisable: true, canArchive: false, archiveBlocked: "imported" };
+  }
+  return { canDisable: status !== "disabled", canArchive: true, archiveBlocked: null };
+}

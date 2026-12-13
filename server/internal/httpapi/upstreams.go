@@ -426,7 +426,9 @@ func (a *API) saveUpstream(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			if errors.Is(e, store.ErrUpstreamNameTaken) {
-				fail(w, r, 422, "validation_failed", "upstream name is already in use", detail("name", "must be unique"))
+				// A distinct code lets HUB Companion advance its `_<n>` sequence instead of
+				// mistaking this for the hub_key_id conflict or another 422.
+				fail(w, r, 422, "upstream_name_taken", "upstream name is already in use", detail("name", "must be unique"))
 				return
 			}
 			catalogError(w, r, e)
@@ -519,6 +521,22 @@ func (a *API) archiveUpstream(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := r.PathValue("upstream_id")
+	// A scoped System API Key may only archive the upstreams it created; an admin
+	// session keeps full reach. Without this, any `upstreams:write` key could take
+	// arbitrary upstreams out of routing.
+	if key, ok := systemPrincipal(r); ok {
+		// Including-archived keeps the documented idempotency: re-archiving returns
+		// 204 instead of 404.
+		upstream, e := a.repo.UpstreamIncludingArchived(r.Context(), id)
+		if e != nil {
+			storageError(w, r, e, "")
+			return
+		}
+		if upstream.Source.SystemAPIKeyID == nil || *upstream.Source.SystemAPIKeyID != key.ID {
+			fail(w, r, 403, "forbidden", "system API key may only archive the upstreams it created", nil)
+			return
+		}
+	}
 	if _, e := a.repo.ArchiveUpstream(r.Context(), id, reason, auditFor(r, "upstream.archive", "upstream", id)); e != nil {
 		storageError(w, r, e, "")
 		return

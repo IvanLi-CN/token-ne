@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { TokenNeClient } from "../src/core/tokenne-client";
-import { bodyRecord, jsonResponse, recordingTransport } from "./support";
+import { bodyRecord, jsonResponse, recordingTransport, textResponse } from "./support";
 
 function makeClient(
   handler: Parameters<typeof recordingTransport>[0],
@@ -234,6 +234,32 @@ describe("TokenNeClient", () => {
     await expect(client.listUpstreams()).rejects.toMatchObject({
       kind: "validation",
       status: 422,
+    });
+  });
+
+  it("archives the linked upstream through the scoped Bearer endpoint", async () => {
+    const { client, requests } = makeClient(() => textResponse(204, ""));
+    await client.archiveUpstream("up-1");
+    const request = requests[0]!;
+    expect(request.method).toBe("POST");
+    expect(request.url).toBe("https://token.example.com/api/upstreams/up-1/archive");
+    expect(request.headers.Authorization).toBe("Bearer tn-system-key");
+    // Archive is the reversible counterpart of the key archive; it carries a reason
+    // so the token-ne audit trail says who archived the upstream and why.
+    expect(bodyRecord(request).reason).toContain("已归档");
+  });
+
+  it("reports a missing upstreams:write scope instead of silently leaving the upstream live", async () => {
+    const { client } = makeClient(() =>
+      jsonResponse(403, {
+        error: { code: "forbidden", message: "system API key lacks required scope" },
+      }),
+    );
+    // 403 means the key lacks `upstreams:write`; surfacing it is what lets the panel
+    // tell the user the upstream is still live instead of reporting a silent success.
+    await expect(client.archiveUpstream("up-1")).rejects.toMatchObject({
+      kind: "forbidden",
+      status: 403,
     });
   });
 });

@@ -1,52 +1,66 @@
-import { CompanionError } from "./errors";
 import { KEY_NAME_PREFIX } from "../userscript/metadata";
 
-const MAX_KEY_SLUG = 32;
-const MAX_UPSTREAM_NAME = 128;
+/**
+ * Both HUB Key names and token-ne upstream names are create-only: neither can be
+ * renamed, and both reject duplicates. A suffix is reserved so `_<n>` fits.
+ */
+const MAX_NAME = 120;
+const MAX_BASE = MAX_NAME - 8;
 
-export function slugify(value: string, maxLength = MAX_KEY_SLUG): string {
-  const ascii = value
-    .normalize("NFKD")
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "");
-  const slug = ascii.slice(0, maxLength).replace(/-+$/g, "");
-  return slug.length > 0 ? slug : "hub";
+/** The channel name as the user sees it; only whitespace is normalized. */
+export function displayName(sourceName: string, fallback = "HUB 渠道"): string {
+  const normalized = sourceName.replace(/\s+/g, " ").trim();
+  return normalized.length > 0 ? normalized : fallback;
 }
 
-function validSuffix(raw: string): string {
-  const suffix = raw.toLowerCase().replace(/[^a-z0-9]/g, "");
-  if (suffix.length < 4) {
-    throw new CompanionError("flow", "config", "随机后缀生成失败，未创建 HUB LLM Key。");
+function clip(value: string, max: number): string {
+  const points = [...value];
+  return points.length <= max ? value : points.slice(0, max).join("").trim();
+}
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/**
+ * A string is iterable, so it is deliberately not accepted as the taken set:
+ * `sequencedName(name, "key-1")` would otherwise read characters as names.
+ */
+type Taken = ReadonlySet<string> | readonly string[];
+
+/**
+ * `base`, or `base_<n>` with n = the largest existing `_<digits>` suffix + 1.
+ *
+ * The sequence is derived from the names that actually exist rather than a stored
+ * counter: a counter kept in GM storage would not survive a reinstall or another
+ * browser, and it could not see names created outside this script.
+ */
+export function sequencedName(base: string, existing: Taken): string {
+  const clipped = clip(base, MAX_BASE);
+  const taken = new Set(existing);
+  if (!taken.has(clipped)) return clipped;
+  const pattern = new RegExp(`^${escapeRegExp(clipped)}_(\\d+)$`);
+  let max = 0;
+  for (const name of taken) {
+    const match = pattern.exec(name);
+    if (!match) continue;
+    const sequence = Number(match[1]);
+    if (Number.isSafeInteger(sequence) && sequence > max) max = sequence;
   }
-  return suffix.slice(0, 8);
+  return `${clipped}_${max + 1}`;
 }
 
-/** `token-ne/<slug>-<suffix>`; never reuses an existing HUB Key name. */
-export function hubKeyName(
-  sourceName: string,
-  existingNames: Iterable<string>,
-  randomSuffix: () => string,
-): string {
-  const base = `${KEY_NAME_PREFIX}${slugify(sourceName)}`;
-  const taken = new Set(existingNames);
-  for (let attempt = 0; attempt < 8; attempt += 1) {
-    const name = `${base}-${validSuffix(randomSuffix())}`;
-    if (!taken.has(name)) return name;
-  }
-  throw new CompanionError(
-    "flow",
-    "config",
-    "连续生成的 HUB LLM Key 名称都已存在，请稍后重试。",
-  );
+/** `token-ne/<channel name>`; the prefix marks the keys this script created. */
+export function hubKeyName(sourceName: string, existingNames: Taken): string {
+  return sequencedName(`${KEY_NAME_PREFIX}${displayName(sourceName)}`, existingNames);
 }
 
-/** Deterministic, attributable Managed upstream name used for retry pre-checks. */
-export function upstreamName(sourceName: string, hubKeyId: string): string {
-  const idPart = hubKeyId.replace(/[^A-Za-z0-9]/g, "").slice(0, 8).toLowerCase() || "unknown";
-  const suffix = ` [HUB ${idPart}]`;
-  const readable = sourceName.replace(/\s+/g, " ").trim() || "HUB 渠道";
-  const allow = MAX_UPSTREAM_NAME - suffix.length;
-  const trimmed = [...readable].slice(0, allow).join("").trim();
-  return `${trimmed}${suffix}`;
+/**
+ * Managed upstream name: the channel name alone.
+ *
+ * There is no `[HUB <id>]` suffix any more; association is by `source.hub_key_id`,
+ * never by name, so the id does not belong in a user-facing label.
+ */
+export function upstreamName(sourceName: string, existingNames: Taken = []): string {
+  return sequencedName(displayName(sourceName), existingNames);
 }

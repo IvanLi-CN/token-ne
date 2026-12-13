@@ -18,7 +18,6 @@ import {
   MemoryDiagnostics,
   readHubProjectId,
   readHubSession,
-  secureSuffix,
   SettingsStore,
   type HubSessionState,
 } from "./runtime";
@@ -177,6 +176,7 @@ export interface CompanionRuntime {
   loadManagedKeys: () => Promise<ManagedKeysLoad>;
   disableHubKey: (keyId: string) => Promise<string | null>;
   archiveHubKey: (keyId: string) => Promise<void>;
+  archiveUpstream: (upstreamId: string) => Promise<void>;
   openInTokenNe: (path: string) => string;
 }
 
@@ -202,7 +202,6 @@ export function createRuntime(pageWindow: Window): CompanionRuntime {
     hub,
     tokenne,
     store: new FlowStore(),
-    randomSuffix: secureSuffix,
     writeAllowed: status.writeAllowed,
     diagnostics,
   });
@@ -269,6 +268,9 @@ export function createRuntime(pageWindow: Window): CompanionRuntime {
         );
       }
       await hub.archiveKeys([keyId]);
+    },
+    archiveUpstream: async (upstreamId: string) => {
+      await tokenne.archiveUpstream(upstreamId);
     },
     openInTokenNe: (path: string) => `${buildOriginValue}${path}`,
   };

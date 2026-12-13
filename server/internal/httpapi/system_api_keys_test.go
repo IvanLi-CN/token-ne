@@ -164,3 +164,95 @@ func TestSystemAPIKeyScopeAndContentType(t *testing.T) {
 		t.Fatalf("invalid bearer fell back to cookie: %d %s", w.Code, w.Body.String())
 	}
 }
+
+// HUB Companion archives the upstream whose HUB LLM Key the user just archived. It
+// holds a scoped System API Key, not an admin cookie, so the archive endpoint must
+// accept `upstreams:write` — otherwise the upstream keeps routing to a dead key.
+func TestSystemAPIKeyCanArchiveUpstream(t *testing.T) {
+	h, _, cfg, cookie := testAPI(t)
+
+	w := request(h, cfg, cookie, "POST", "/api/system-api-keys", `{"name":"HUB Companion","scopes":["upstreams:write","upstreams:read"]}`)
+	if w.Code != 201 {
+		t.Fatalf("create system key: %d %s", w.Code, w.Body.String())
+	}
+	var created store.SystemAPIKey
+	if err := json.Unmarshal(w.Body.Bytes(), &created); err != nil {
+		t.Fatal(err)
+	}
+
+	create := `{"name":"HUB upstream","kind":"api_key","base_url":"https://api.example","auth_style":"bearer","api_key":"hub-secret","enabled":true,"models":[],"source":{"type":"hub_companion","hub_key_id":"hub-key-1","hub_key_name":"token-ne/demo"}}`
+	r := httptest.NewRequest("POST", "/api/upstreams", strings.NewReader(create))
+	r.Header.Set("Authorization", "Bearer "+created.Plaintext)
+	r.Header.Set("Content-Type", "application/json")
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	if w.Code != 201 {
+		t.Fatalf("create upstream: %d %s", w.Code, w.Body.String())
+	}
+	var upstream store.Upstream
+	if err := json.Unmarshal(w.Body.Bytes(), &upstream); err != nil {
+		t.Fatal(err)
+	}
+
+	r = httptest.NewRequest("POST", "/api/upstreams/"+upstream.ID+"/archive", strings.NewReader(`{"reason":"HUB LLM Key 已归档"}`))
+	r.Header.Set("Authorization", "Bearer "+created.Plaintext)
+	r.Header.Set("Content-Type", "application/json")
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	if w.Code != 204 {
+		t.Fatalf("archive with system key: %d %s", w.Code, w.Body.String())
+	}
+
+	// The archived upstream must leave the active list, which is what stops the
+	// 100% failures the key archive alone left behind.
+	r = httptest.NewRequest("GET", "/api/upstreams", nil)
+	r.Header.Set("Authorization", "Bearer "+created.Plaintext)
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	if w.Code != 200 {
+		t.Fatalf("list upstreams: %d %s", w.Code, w.Body.String())
+	}
+	if strings.Contains(w.Body.String(), upstream.ID) {
+		t.Fatalf("archived upstream still active: %s", w.Body.String())
+	}
+
+	// Archive is reversible; restoring stays admin-only. A system key is stopped by
+	// the same-origin write gate, so the script cannot undo its own archive.
+	r = httptest.NewRequest("POST", "/api/upstreams/"+upstream.ID+"/restore", strings.NewReader(`{}`))
+	r.Header.Set("Authorization", "Bearer "+created.Plaintext)
+	r.Header.Set("Content-Type", "application/json")
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	if w.Code != 403 {
+		t.Fatalf("restore should stay admin-only: %d %s", w.Code, w.Body.String())
+	}
+
+	// Re-archiving stays idempotent for the owner.
+	r = httptest.NewRequest("POST", "/api/upstreams/"+upstream.ID+"/archive", strings.NewReader(`{}`))
+	r.Header.Set("Authorization", "Bearer "+created.Plaintext)
+	r.Header.Set("Content-Type", "application/json")
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	if w.Code != 204 {
+		t.Fatalf("repeat archive should be idempotent: %d %s", w.Code, w.Body.String())
+	}
+
+	// An admin-created upstream is out of reach: the scope may create and archive
+	// its own upstreams, not take someone else's out of routing.
+	w = request(h, cfg, cookie, "POST", "/api/upstreams", `{"name":"Manual upstream","kind":"api_key","base_url":"https://api.example","auth_style":"bearer","api_key":"manual-secret","enabled":true,"models":[]}`)
+	if w.Code != 201 {
+		t.Fatalf("create manual upstream: %d %s", w.Code, w.Body.String())
+	}
+	var manual store.Upstream
+	if err := json.Unmarshal(w.Body.Bytes(), &manual); err != nil {
+		t.Fatal(err)
+	}
+	r = httptest.NewRequest("POST", "/api/upstreams/"+manual.ID+"/archive", strings.NewReader(`{}`))
+	r.Header.Set("Authorization", "Bearer "+created.Plaintext)
+	r.Header.Set("Content-Type", "application/json")
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	if w.Code != 403 {
+		t.Fatalf("foreign upstream archive should be forbidden: %d %s", w.Code, w.Body.String())
+	}
+}

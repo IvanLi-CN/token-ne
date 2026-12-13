@@ -56,7 +56,7 @@
 ### REQ-HUB-004
 
 - 脚本 MUST 使用 HUB 管理面创建 LLM Key，并在创建后立即固定 Key profile；MUST NOT 在 profile 固定完成前把 Key 交给 token-ne 或用于任何请求。
-- Key 名称 MUST 使用 `token-ne/` 前缀加可读 slug 和短随机后缀，便于在 HUB 中筛选和人工清理；名称冲突时 MUST 生成新后缀，MUST NOT 覆盖已有 Key。
+- Key 名称 MUST 使用 `token-ne/` 前缀直接拼接渠道名称，MUST NOT 转写、音译或缩减为 ASCII slug；重名时 MUST 追加 `_<n>`（非 0 自然数，`_1`、`_2`、`_10`），`n` 取现有同前缀同名 Key 中已用最大序号 +1，MUST NOT 使用随机后缀，MUST NOT 覆盖已有 Key。
 - profile MUST 至少固定到选中的 `modelIDs`；当 listing 与项目 `channelIDs` 的映射已确认时，MUST 同时固定 `channelIDs`。
 - 创建 Key 的响应 MUST 被立即校验：必须包含 Key 明文、Key ID 和名称；任一缺失时 MUST 视为失败，MUST NOT 继续创建上游。
 - profile 固定失败时，脚本 MUST 使用 Key ID 归档该 Key；归档失败时 MUST 显示 Key ID、名称和人工处理链接，MUST NOT 把未固定 Key 交给 token-ne。
@@ -69,6 +69,7 @@
 - 脚本 MUST 显示由 `token-ne/` 前缀创建的 Key，以及关联到 `source.type=hub_companion` 上游的导入 Key，显示名称、状态、profile、创建时间和关联的 token-ne 上游。
 - 脚本 MUST 支持禁用 Key；在 HUB 提供归档接口时 MUST 支持归档，MUST NOT 假设存在删除接口。
 - 脚本 MUST 在禁用或归档前显示影响确认，说明关联上游会失去凭据；MUST NOT 自动删除 token-ne 上游。
+- 归档 Key 后 MUST 同时归档其关联上游（`POST /api/upstreams/{id}/archive`，可 `restore` 恢复）：已归档的 HUB LLM Key 无法再认证，留下启用的上游只会 100% 失败。该端点 MUST 接受带 `upstreams:write` scope 的 System API Key（脚本以 System API Key 而非管理员会话访问 token-ne），但该 Key MUST NOT 归档由其他主体创建的上游：仅当上游 `source.system_api_key_id` 等于当前 Key ID 时允许，否则 `403`；重复归档 MUST 保持幂等 `204`。禁用 Key 时 MUST NOT 归档上游（禁用通常是临时的），但 MUST 提示上游会持续报错。关联上游归档失败时 MUST 显式报错并给出上游名称与手动处理路径；MUST NOT 自动删除或 purge token-ne 上游。
 - Key 列表查询失败时 MUST 显示错误和重试；MUST NOT 把本地缓存当作当前 HUB 状态。
 - 脚本 MUST 提供跳转到 HUB LLM Key 管理页的人工处理入口；当 HUB 接口变更导致操作不可用时，MUST 降级为只读列表和外部链接。
 - Inputs: 筛选条件、用户操作、HUB 会话。
@@ -78,9 +79,9 @@
 
 - 脚本创建上游 MUST 使用 token-ne 既有管理 API；`base_url` MUST 为 `https://hub.linux.do`，`auth_style` MUST 为 `bearer`，`api_key` MUST 为脚本创建或导入的 HUB LLM Key。
 - 脚本 MUST 先调用模型发现接口读取该 Key 的 `/v1/models`，再让用户选择要绑定的系统模型；MUST NOT 自动把所有上游模型开放给下游。
-- 同一脚本操作 MUST 使用确定性上游名称；重试前 MUST 先用 `GET /api/upstreams` 预检查；若存在 `source.type=hub_companion` 且 `source.hub_key_id` 等于当前 HUB LLM Key ID 的上游，MUST 接管（无论名称是否变化）；若存在同名但 `hub_key_id` 不同的上游，MUST 停止并提示冲突；MUST NOT 创建重复上游。
+- 同一脚本操作 MUST 使用确定性上游名称；重试前 MUST 先用 `GET /api/upstreams` 预检查；若存在 `source.type=hub_companion` 且 `source.hub_key_id` 等于当前 HUB LLM Key ID 的上游，MUST 接管（无论名称是否变化）；若存在同名但 `hub_key_id` 不同的上游，MUST 改用 `_<n>` 序号名称继续创建（`n` 取已用最大序号 +1）；若创建仍因名称被占用返回 `422 upstream_name_taken`（归档行仍占用名称且对活动列表不可见），MUST 递增序号重试，有界次数后报错；MUST NOT 创建重复上游。
 - 上游创建 MUST 写入审计，至少包含 `source.type=hub_companion`、HUB LLM Key 名称、HUB LLM Key ID、listing 标识和操作者（Bearer 路径 MUST 为 `system_api_key:<key_id>`，管理员 Cookie 路径可为管理员）；导入路径无 listing，MUST 用 `imported=true` 与 `hub_project_id` 标识来源。
-- 上游名称 MUST 可读且可归属；默认使用 listing 名称加短后缀，冲突时由 token-ne 返回可处理的错误，脚本 MUST NOT 静默改名。
+- 上游名称 MUST 直接使用渠道名称（仅折叠空白），MUST NOT 附加 `[HUB <id>]` 之类后缀：归属由 `source.hub_key_id` 表达，不靠名称；重名时 MUST 追加 `_<n>` 序号，规则与 Key 名称一致。
 - 脚本 MUST NOT 把 HUB LLM Key 放在 URL、查询参数、前端日志或分析事件中；创建成功后 token-ne MUST 以既有主密钥体系加密保存该 Key。
 - Inputs: HUB LLM Key、listing、模型候选、用户确认。
 - Outputs: token-ne 上游 ID、模型绑定候选、审计记录。

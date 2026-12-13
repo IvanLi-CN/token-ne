@@ -56,6 +56,9 @@ export function formatDate(iso: string | null): string {
 export function statusLabel(status: string | null): string {
   if (!status) return "未知";
   if (status.toLowerCase() === "disabled") return `已禁用（${status}）`;
+  // HUB reports `archived` after the archive mutation; without this branch the row
+  // showed the raw English enum while every other status was localized.
+  if (status.toLowerCase() === "archived") return `已归档（${status}）`;
   if (status.toLowerCase() === "enabled" || status.toLowerCase() === "active") return status;
   return status;
 }
