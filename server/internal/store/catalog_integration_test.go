@@ -584,7 +584,7 @@ from upstream_models where upstream_id=$1 and model_id=$2`, upstreamID, modelID)
 		t.Fatalf("stale save changed capabilities: %d", still)
 	}
 
-	if _, revision, err = save([]Capability{}, 3); err != nil || revision != 4 {
+	if _, revision, err = save([]Capability{}, 4); err != nil || revision != 5 {
 		t.Fatalf("removal save revision=%d err=%v", revision, err)
 	}
 	var remaining int
@@ -598,7 +598,7 @@ from upstream_models where upstream_id=$1 and model_id=$2`, upstreamID, modelID)
 	if err = s.Pool.QueryRow(ctx, "select count(*) from upstream_models where upstream_id=$1 and archived_at is not null", upstreamID).Scan(&archived); err != nil {
 		t.Fatal(err)
 	}
-	if archived != 1 {
-		t.Fatalf("removed capability tombstones = %d, want 1", archived)
+	if archived != 2 {
+		t.Fatalf("removed capability tombstones = %d, want 2", archived)
 	}
 }
