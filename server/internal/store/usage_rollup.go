@@ -29,11 +29,29 @@ func (s *Store) RollupUsage(ctx context.Context, from, to time.Time) (int64, err
 		return 0, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	// Bound the marks this pass may clear before any aggregate statement runs:
-	// only rows whose creating transaction predates that snapshot are read by
-	// the aggregates below.
-	var snapshotXmin int64
-	if err := tx.QueryRow(ctx, `select pg_snapshot_xmin(pg_current_snapshot())::text::bigint`).Scan(&snapshotXmin); err != nil {
+	// Record the marks this pass may clear before any aggregate statement runs.
+	// Matching them by value on the way out is what makes the clear safe: a mark
+	// re-raised by a transaction that commits during this pass carries a new
+	// marked_at and therefore survives. Comparing transaction ids or clocks
+	// instead needs an epoch-aware xid comparison (row xmin is 32-bit and wraps)
+	// or two clocks that may disagree, and both fail in reachable states.
+	marks, err := tx.Query(ctx, `select bucket_start, marked_at from usage_rollup_dirty_hours
+where bucket_start >= $1 and bucket_start < $2`, from, to)
+	if err != nil {
+		return 0, err
+	}
+	var markedHours, markedAt []time.Time
+	for marks.Next() {
+		var hour, at time.Time
+		if err := marks.Scan(&hour, &at); err != nil {
+			marks.Close()
+			return 0, err
+		}
+		markedHours = append(markedHours, hour)
+		markedAt = append(markedAt, at)
+	}
+	marks.Close()
+	if err := marks.Err(); err != nil {
 		return 0, err
 	}
 	// The hour is deleted before it is rebuilt so no stale dimension bucket
@@ -144,16 +162,12 @@ on conflict (bucket_start, source) do update set
 	if _, err := tx.Exec(ctx, latencySQL, from, to); err != nil {
 		return 0, err
 	}
-	// A mark raised while this pass was running stays: its event is not part of
-	// the aggregates above. The test is transaction visibility, not wall time:
-	// an ingest transaction that started before this pass and commits after its
-	// snapshot is invisible to the aggregates yet would look older than any
-	// clock stamp, and comparing two clocks can also drop live marks outright.
-	// Marks written by transactions that committed before snapshotXmin are the
-	// only ones the aggregates above are guaranteed to cover.
-	if _, err := tx.Exec(ctx, `delete from usage_rollup_dirty_hours
-where bucket_start >= $1 and bucket_start < $2 and xmin::text::bigint < $3`, from, to, snapshotXmin); err != nil {
-		return 0, err
+	if len(markedHours) > 0 {
+		if _, err := tx.Exec(ctx, `delete from usage_rollup_dirty_hours d
+using unnest($1::timestamptz[], $2::timestamptz[]) as v(bucket_start, marked_at)
+where d.bucket_start = v.bucket_start and d.marked_at = v.marked_at`, markedHours, markedAt); err != nil {
+			return 0, err
+		}
 	}
 
 	if err := tx.Commit(ctx); err != nil {

@@ -1214,33 +1214,26 @@ func (s *Store) PruneUsageRollups(ctx context.Context, now time.Time, limit int)
 	if limit < 1 || limit > 10000 {
 		return 0, errors.New("prune limit must be between 1 and 10000")
 	}
-	// Both tables are pruned in one transaction: a totals bucket without its
-	// histogram (or the reverse) would keep reporting percentiles for hours
-	// whose counts are already gone.
-	tx, err := s.Pool.Begin(ctx)
-	if err != nil {
-		return 0, err
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
+	// `limit` counts hours, not rows. The totals table holds one row per hour
+	// and dimension combination while the histogram holds exactly one, so a
+	// per-table row limit would advance the two cutoffs to different hours and
+	// leave hours with counts but no percentiles (or the reverse). One statement
+	// picks the hours once and deletes both tables from that same set.
 	var total int64
-	for _, sql := range []string{
-		`delete from usage_rollup_hourly where ctid in (
-		 select ctid from usage_rollup_hourly where bucket_start < $1
-		 order by bucket_start limit $2 for update skip locked)`,
-		`delete from usage_rollup_latency_hourly where ctid in (
-		 select ctid from usage_rollup_latency_hourly where bucket_start < $1
-		 order by bucket_start limit $2 for update skip locked)`,
-	} {
-		tag, err := tx.Exec(ctx, sql, cutoff, limit)
-		if err != nil {
-			return total, err
-		}
-		total += tag.RowsAffected()
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return total, err
-	}
-	return total, nil
+	err := s.Pool.QueryRow(ctx, `
+with doomed as (
+ select bucket_start from (
+  select bucket_start from usage_rollup_hourly where bucket_start < $1
+  union
+  select bucket_start from usage_rollup_latency_hourly where bucket_start < $1
+ ) u order by bucket_start limit $2
+), totals as (
+ delete from usage_rollup_hourly where bucket_start in (select bucket_start from doomed) returning 1
+), hists as (
+ delete from usage_rollup_latency_hourly where bucket_start in (select bucket_start from doomed) returning 1
+)
+select (select count(*) from totals) + (select count(*) from hists)`, cutoff, limit).Scan(&total)
+	return total, err
 }
 
 func (s *Store) PruneAudit(ctx context.Context, now time.Time, limit int) (int64, error) {

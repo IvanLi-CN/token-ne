@@ -527,3 +527,120 @@ values($1,'gateway',$2,10,$3,$4,$5)`, row.at, row.model, row.known, row.tokens, 
 			complete.CostUnknownRequests, complete.CostPerMillionTokens)
 	}
 }
+
+// Pruning must advance both rollup tables by the same hours. `limit` counts
+// hours, not rows: the totals table holds one row per hour and dimension
+// combination while the histogram holds exactly one, so a per-table row limit
+// would delete different hours from each and leave hours whose counts survive
+// without their percentiles.
+func TestPruneUsageRollupsKeepsTablesPairedIntegration(t *testing.T) {
+	ctx, s := priceTestStore(t)
+	suffix := uuid.NewString()[:8]
+	// Older than any other test's hours, so the bounded delete picks these.
+	base := time.Now().UTC().Truncate(time.Hour).Add(-40000 * time.Hour)
+	next := base.Add(time.Hour)
+	for _, table := range []string{"usage_rollup_hourly", "usage_rollup_latency_hourly"} {
+		if _, err := s.Pool.Exec(ctx, `delete from `+table+` where bucket_start >= $1 and bucket_start < $2`, base, base.Add(2*time.Hour)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Three dimension rows in the first hour: a row limit of one would remove
+	// only part of it from the totals table while clearing a whole hour from
+	// the histogram.
+	for _, model := range []string{"a", "b", "c"} {
+		if _, err := s.Pool.Exec(ctx, `insert into usage_rollup_hourly(bucket_start, source, requested_model, requests, total_tokens, cost_usd)
+values($1,'gateway',$2,1,10,0.1)`, base, "prune-"+suffix+"-"+model); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := s.Pool.Exec(ctx, `insert into usage_rollup_hourly(bucket_start, source, requested_model, requests, total_tokens, cost_usd)
+values($1,'gateway',$2,1,10,0.1)`, next, "prune-"+suffix+"-d"); err != nil {
+		t.Fatal(err)
+	}
+	hist := `array_fill(0::bigint, ARRAY[23])`
+	for _, at := range []time.Time{base, next} {
+		if _, err := s.Pool.Exec(ctx, `insert into usage_rollup_latency_hourly(bucket_start, source, duration_hist, ttft_hist)
+values($1,'gateway',`+hist+`,`+hist+`)`, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	s.UsageRollupRetentionDays = 1
+	pruned, err := s.PruneUsageRollups(ctx, time.Now().UTC(), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// One hour from each table: three totals rows plus one histogram row.
+	if pruned != 4 {
+		t.Fatalf("pruned rows = %d, want 4 (one hour from each table)", pruned)
+	}
+	count := func(table string, at time.Time) int64 {
+		var n int64
+		if err := s.Pool.QueryRow(ctx, `select count(*) from `+table+` where bucket_start = $1`, at).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	if got := count("usage_rollup_hourly", base); got != 0 {
+		t.Fatalf("pruned hour kept %d totals rows", got)
+	}
+	if got := count("usage_rollup_latency_hourly", base); got != 0 {
+		t.Fatalf("pruned hour kept %d histogram rows", got)
+	}
+	if got := count("usage_rollup_hourly", next); got != 1 {
+		t.Fatalf("next hour lost totals rows: %d", got)
+	}
+	if got := count("usage_rollup_latency_hourly", next); got != 1 {
+		t.Fatalf("next hour lost histogram rows: %d", got)
+	}
+}
+
+// A mark raised by a transaction that is still open while the pass runs is not
+// part of the aggregates, so the pass must leave it alone. Clearing it would
+// drop that event's hour for good: the hour is below the trailing refresh
+// window, so no later pass would list it again.
+func TestRollupKeepsMarkRaisedDuringThePassIntegration(t *testing.T) {
+	ctx, s := priceTestStore(t)
+	hour := time.Now().UTC().Truncate(time.Hour).Add(-220 * time.Hour)
+	late := hour.Add(time.Hour)
+	if _, err := s.Pool.Exec(ctx, `delete from usage_rollup_dirty_hours where bucket_start >= $1 and bucket_start < $2`,
+		hour, hour.Add(2*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	// One visible mark so the clear actually runs, and one raised by a
+	// transaction that is still open while the pass aggregates.
+	if _, err := s.Pool.Exec(ctx, `insert into usage_rollup_dirty_hours (bucket_start) values ($1)`, hour); err != nil {
+		t.Fatal(err)
+	}
+	tx, err := s.Pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := tx.Exec(ctx, `insert into usage_rollup_dirty_hours (bucket_start, marked_at)
+values ($1, now() - interval '1 day')`, late); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.RollupUsage(ctx, hour, hour.Add(2*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	count := func(at time.Time) int64 {
+		var n int64
+		if err := s.Pool.QueryRow(ctx, `select count(*) from usage_rollup_dirty_hours where bucket_start = $1`, at).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	if got := count(hour); got != 0 {
+		t.Fatalf("mark that predates the pass survived: %d", got)
+	}
+	if got := count(late); got != 1 {
+		t.Fatalf("mark raised during the pass was cleared: %d", got)
+	}
+	if _, err := s.Pool.Exec(ctx, `delete from usage_rollup_dirty_hours where bucket_start = $1`, late); err != nil {
+		t.Fatal(err)
+	}
+}
