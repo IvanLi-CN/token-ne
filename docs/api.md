@@ -220,6 +220,7 @@ Chat、Responses 和 Embeddings 只解释 `model`、`stream`、`stream_options`�
 - `/api/overview`、`/api/usage/timeseries` 与 `/api/usage/breakdown` 接受 `include_rollup=true`：保留期之前的网关小时从 `usage_rollup_hourly` 读取，导入历史仍读 `usage_events`，近期网关事件继续读原始行。1h/1d 序列使用汇总；5m 没有汇总表示，短期区间仍读原始事件，早于原始保留期的 5m 请求返回 `400`。原始与汇总的分界对齐到整点：最近的那个保留期小时整体由汇总提供，因此汇总侧窗口在两端各可能比 `from`/`to` 多覆盖至多一个小时。1d 序列的汇总侧按桶起点所在的业务日期归日；业务时区偏移不是整小时（如 `Asia/Kolkata` 的 +05:30）时，跨本地午夜的小时桶整体归入起点那一天，日界附近最多偏移一个小时，而原始侧按事件时间精确归日。总览的 P50/P95 延迟由原始样本与汇总直方图合并后按桶上界估算，`latency_samples`/`ttft_samples` 给出样本数；两个读数与同一快照的合计一致。
 - 延迟字段分两个作用域：`duration_ms` 与 `ttft_ms` 从请求进入网关起算，`attempt_ttfb_ms` 与 `attempt_duration_ms` 从产生终态的那次上游尝试起算。`ttft_ms` 只在流式请求上存在。请求详情同时返回 `upstream_ttfb_ms` 与 `upstream_duration_ms` 兼容别名，数值与 `attempt_*` 相同。
 - `p50_ttft_ms`、`p95_ttft_ms` 只统计 `ttft_ms` 非空的事件（`ttft_samples`），其中包含已产生首增量但最终失败的流式请求；它不是全部请求的端到端分位数。
+- 分位数的精度取决于窗口是否跨过保留期分界：窗口完全在保留期内时用原始样本的精确分位数；一旦 `from` 早于分界，整个窗口的 P50/P95（含仍在保留期内的近期部分）都改为直方图按桶上界的估算，以保证单一读数内部口径一致。因此同一个历史窗口随保留期滑动会从精确值切换为估算值，桶宽为 2 倍，上界最多高估 1 倍。
 - 总览的分位数可空：`p50_latency_ms`、`p95_latency_ms`、`p50_ttft_ms`、`p95_ttft_ms` 在没有对应样本时为 `null`，不补 `0`；`latency_samples` 与 `ttft_samples` 给出各自的样本数。`avg_ttft_ms` 与 `avg_attempts` 同样在无样本时为 `null`，实时页与总览共用这两个读数。
 - 空结果统一返回 `{"data": []}`。
 
