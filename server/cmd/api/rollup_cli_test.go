@@ -54,3 +54,64 @@ func TestRebuildFloor(t *testing.T) {
 		}
 	}
 }
+
+// rebuildFloor trusts the configured retention, so it cannot see a frontier
+// produced by a prune that ran under a different USAGE_RETENTION_DAYS. Raising
+// the setting is exactly that case: the old prune line is far above the new
+// cutoff, so the guard does not fire and the floor lands on the hour that prune
+// cut in half. A bucket already covering that hour is the only remaining
+// evidence, and it must move the floor past it.
+func TestAdvancePastCutHour(t *testing.T) {
+	hour := time.Date(2026, 11, 13, 8, 0, 0, 0, time.UTC)
+	cases := []struct {
+		name    string
+		oldest  time.Time
+		floor   time.Time
+		covered bool
+		want    time.Time
+	}{
+		{
+			// Retention was raised after the prune: the floor reaches the cut
+			// hour, the frontier sits mid-hour, and the bucket holds the whole
+			// hour. Rebuilding would replace it with the 08:47 fragment.
+			name:    "cut hour already covered",
+			oldest:  hour.Add(47 * time.Minute),
+			floor:   hour,
+			covered: true,
+			want:    hour.Add(time.Hour),
+		},
+		{
+			// Same shape, but no bucket exists, so the hour was never
+			// aggregated and the surviving rows are all there is.
+			name:    "cut hour not covered",
+			oldest:  hour.Add(47 * time.Minute),
+			floor:   hour,
+			covered: false,
+			want:    hour,
+		},
+		{
+			// The frontier is exactly on the boundary: nothing inside the hour
+			// was removed, so the bucket is not the only complete record.
+			name:    "frontier on the hour",
+			oldest:  hour,
+			floor:   hour,
+			covered: true,
+			want:    hour,
+		},
+		{
+			// The retention guard already moved the floor past the frontier's
+			// hour, so the covered bucket belongs to another hour entirely.
+			name:    "floor already above the frontier hour",
+			oldest:  hour.Add(47 * time.Minute),
+			floor:   hour.Add(time.Hour),
+			covered: true,
+			want:    hour.Add(time.Hour),
+		},
+	}
+	for _, c := range cases {
+		if got := advancePastCutHour(c.floor, c.oldest, c.covered); !got.Equal(c.want) {
+			t.Fatalf("%s: advancePastCutHour(%s, %s, %v) = %s, want %s",
+				c.name, c.floor, c.oldest, c.covered, got, c.want)
+		}
+	}
+}

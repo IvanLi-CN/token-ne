@@ -90,6 +90,16 @@ func rollupCommand(args []string) error {
 		return errors.New("no raw gateway rows survive to re-aggregate")
 	}
 	floor := rebuildFloor(oldest, wall, days)
+	// rebuildFloor trusts the configured retention, but the surviving frontier
+	// was produced by a prune that may have run under a different
+	// USAGE_RETENTION_DAYS. When the frontier sits inside the floor hour and a
+	// bucket already covers it, that bucket is the complete record and the rows
+	// left are the fragment the prune did not reach, so the floor moves past it.
+	covered, e := repo.RollupHourCovered(ctx, floor)
+	if e != nil {
+		return e
+	}
+	floor = advancePastCutHour(floor, oldest, covered)
 	if from.Before(floor) {
 		from = floor
 	}
@@ -130,4 +140,21 @@ func rebuildFloor(oldest, now time.Time, days int) time.Time {
 		return retention
 	}
 	return floor
+}
+
+// advancePastCutHour raises the floor past the hour holding the surviving
+// frontier when a bucket already covers that hour. The frontier sits mid-hour
+// in two different situations and only the bucket tells them apart: after a
+// prune cut the hour in half (the bucket is complete, the rows are not), or
+// because the gateway history starts there (the bucket was built from exactly
+// those rows). Skipping is correct in both; rebuilding is only correct in the
+// second, where it changes nothing.
+func advancePastCutHour(floor, oldest time.Time, covered bool) time.Time {
+	if !covered {
+		return floor
+	}
+	if !floor.Equal(oldest.UTC().Truncate(time.Hour)) || oldest.UTC().Equal(floor) {
+		return floor
+	}
+	return floor.Add(time.Hour)
 }

@@ -261,3 +261,16 @@ order by bucket_start`, from.UTC(), to.UTC())
 	}
 	return out, rows.Err()
 }
+
+// RollupHourCovered reports whether any bucket already covers the hour. The
+// manual backfill uses it to tell an hour a prune cut in the middle from one
+// where the gateway history merely starts: a bucket means the hour was
+// aggregated before raw rows were removed, so the bucket is the complete
+// record and the surviving rows are only a fragment of it.
+func (s *Store) RollupHourCovered(ctx context.Context, hour time.Time) (bool, error) {
+	var covered bool
+	err := s.Pool.QueryRow(ctx,
+		`select exists(select 1 from usage_rollup_hourly where bucket_start = $1)`,
+		hour.UTC()).Scan(&covered)
+	return covered, err
+}

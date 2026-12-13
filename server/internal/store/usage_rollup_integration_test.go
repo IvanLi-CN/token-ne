@@ -760,11 +760,12 @@ func TestClearRollupMarksKeepsAReRaisedMarkIntegration(t *testing.T) {
 	}
 }
 
-// The oldest surviving row marks the rebuild floor. Returning the next whole
-// hour instead would skip the hour that merely happens to be the first one with
-// gateway traffic, and a manual backfill would never aggregate it before the
-// retention task pruned its rows.
-func TestOldestGatewayHourReturnsTheHourHoldingTheRowIntegration(t *testing.T) {
+// The oldest surviving row marks the rebuild floor, and its offset inside the
+// hour is what tells a cut hour from one where the history simply starts.
+// Returning the next whole hour here would skip the hour that merely happens to
+// be the first one with gateway traffic, and a manual backfill would never
+// aggregate it before the retention task pruned its rows.
+func TestOldestGatewayHourReturnsTheFrontierInstantIntegration(t *testing.T) {
 	ctx, s := priceTestStore(t)
 	suffix := uuid.NewString()[:8]
 	instance, version := registerUsageSource(t, ctx, s, suffix)
@@ -784,8 +785,8 @@ func TestOldestGatewayHourReturnsTheHourHoldingTheRowIntegration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := at.Truncate(time.Hour); !got.Equal(want) {
-		t.Fatalf("OldestGatewayHour = %s, want the hour holding the oldest row %s", got, want)
+	if !got.Equal(at) {
+		t.Fatalf("OldestGatewayHour = %s, want the instant of the oldest row %s", got, at)
 	}
 }
 
