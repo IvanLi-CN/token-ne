@@ -99,17 +99,24 @@ func TestTimeseriesFiveMinuteGuardUsesTheRawCutoff(t *testing.T) {
 	// probe is the only one that sees the difference.
 	raw := store.RawCutoff(time.Now(), cfg.UsageRetentionDays)
 	rounded := store.RollupCutoff(time.Now(), cfg.UsageRetentionDays)
-	if probe := rounded.Add(-time.Minute); probe.After(raw.Add(time.Minute)) {
-		if code := guard(probe); code != 200 {
-			t.Fatalf("from inside the straddling hour: %d, want 200", code)
-		}
-	}
-
 	// One minute below the line the first rows are already deleted, so the raw
 	// query would undercount; the guard must reject it instead of answering from
 	// a truncated window.
 	if code := guard(raw.Add(-time.Minute)); code != 400 {
 		t.Fatalf("from below the raw cutoff: %d, want 400", code)
+	}
+
+	probe := rounded.Add(-time.Minute)
+	if !probe.After(raw.Add(time.Minute)) {
+		// The raw cutoff sits in the last two minutes of its hour, so the
+		// straddling interval this probe needs does not exist right now. Report
+		// it instead of passing without exercising the guard; the store-side
+		// decision is pinned deterministically by
+		// TestFiveMinuteIsRawUsesTheMinuteLine.
+		t.Skipf("raw cutoff %s sits too close to the hour boundary for the straddling probe", raw)
+	}
+	if code := guard(probe); code != 200 {
+		t.Fatalf("from inside the straddling hour: %d, want 200", code)
 	}
 }
 

@@ -26,7 +26,11 @@ func rollupCommand(args []string) error {
 	timeout := fs.Duration("timeout", 30*time.Minute, "overall deadline, e.g. 2h")
 	if e := fs.Parse(args); e != nil {
 		if errors.Is(e, flag.ErrHelp) {
-			return errors.New(rollupUsage)
+			// The flag set writes to io.Discard, so serve the usage here and
+			// report success: a help request that exits 1 reads as a failed
+			// command to any script that checks the status.
+			fmt.Println(rollupUsage)
+			return nil
 		}
 		return e
 	}

@@ -196,9 +196,25 @@ where bucket_start = $1 and requested_model = $2`, hour, model).Scan(&highReques
 		t.Fatalf("rollup day series = %+v err=%v", days, err)
 	}
 	s.UsageRollupRetentionDays = 1
+	// Earlier runs leave buckets below this hour. The prune takes the ten oldest
+	// hours, so those leftovers would satisfy the count below without touching
+	// the hour under test.
+	for _, table := range []string{"usage_rollup_hourly", "usage_rollup_latency_hourly"} {
+		if _, err := s.Pool.Exec(ctx, `delete from `+table+` where bucket_start < $1`, hour); err != nil {
+			t.Fatal(err)
+		}
+	}
 	pruned, err := s.PruneUsageRollups(ctx, time.Now().UTC(), 10)
 	if err != nil || pruned < 2 {
 		t.Fatalf("pruned rollups = %d err=%v", pruned, err)
+	}
+	var survived int
+	if err := s.Pool.QueryRow(ctx, `select (select count(*) from usage_rollup_hourly where bucket_start = $1)
+  + (select count(*) from usage_rollup_latency_hourly where bucket_start = $1)`, hour).Scan(&survived); err != nil {
+		t.Fatal(err)
+	}
+	if survived != 0 {
+		t.Fatalf("the pruned hour still has %d rollup rows", survived)
 	}
 }
 
@@ -967,5 +983,65 @@ func TestRollupWaitsForTheWriterLockIntegration(t *testing.T) {
 		}
 	case <-time.After(15 * time.Second):
 		t.Fatal("RollupUsage did not resume after the writer lock was released")
+	}
+}
+
+// TestPruneWaitsForTheWriterLockIntegration pins the prune-side half of the same
+// lock. A prune that cuts an hour while a pass aggregates it freezes a fragment
+// as that hour's only record, so both prune paths must wait for the writer.
+func TestPruneWaitsForTheWriterLockIntegration(t *testing.T) {
+	ctx, s := priceTestStore(t)
+	// PruneUsageRollups short-circuits before taking the lock when the operator
+	// kept every rollup, so the bound has to be set for it to be exercised.
+	s.UsageRollupRetentionDays = 1
+	prunes := []struct {
+		name string
+		run  func(context.Context) error
+	}{
+		{"PruneUsage", func(ctx context.Context) error {
+			_, err := s.PruneUsage(ctx, time.Now().UTC(), 10)
+			return err
+		}},
+		{"PruneUsageRollups", func(ctx context.Context) error {
+			_, err := s.PruneUsageRollups(ctx, time.Now().UTC(), 10)
+			return err
+		}},
+	}
+	for _, tc := range prunes {
+		t.Run(tc.name, func(t *testing.T) {
+			// A prune that never resumes must still release its connection, or a
+			// failed assertion would block the pool's Close until the binary's
+			// own timeout.
+			pruneCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+			defer cancel()
+			holder, err := s.Pool.Begin(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = holder.Rollback(context.Background()) }()
+			if err := lockRollupWriters(ctx, holder); err != nil {
+				t.Fatal(err)
+			}
+			done := make(chan error, 1)
+			go func() { done <- tc.run(pruneCtx) }()
+			// Only a completed prune fails this window; an unscheduled one leaves
+			// the assertion untested, so a loaded runner cannot make it flaky.
+			select {
+			case err := <-done:
+				t.Fatalf("finished while another transaction held the writer lock: %v", err)
+			case <-time.After(300 * time.Millisecond):
+			}
+			if err := holder.Rollback(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case err := <-done:
+				if err != nil {
+					t.Fatal(err)
+				}
+			case <-time.After(15 * time.Second):
+				t.Fatal("did not resume after the writer lock was released")
+			}
+		})
 	}
 }

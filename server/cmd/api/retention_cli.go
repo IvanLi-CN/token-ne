@@ -74,6 +74,9 @@ func retentionCommand(args []string) error {
 		if err != nil {
 			return fmt.Errorf("prune usage: %w", err)
 		}
+		// PruneUsageRollups counts hours, not rows: the same --batch value is
+		// reused as an hour bound, so one batch drops at most that many hourly
+		// buckets per table. The printed total is rows across both tables.
 		rollupCount, err := repo.PruneUsageRollups(pruneCtx, now, batch)
 		if err != nil {
 			return fmt.Errorf("prune usage rollups: %w", err)

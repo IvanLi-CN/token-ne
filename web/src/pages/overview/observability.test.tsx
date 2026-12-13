@@ -410,3 +410,30 @@ it("redirects a page query 401 after session validation and preserves the page p
   );
   router.dispose();
 });
+
+// The rollup switch is decided by the interval: 1h/1d read the aggregates, 5m
+// has no rollup representation. A page that asked for rollups on a 5m window
+// would be rejected with 400, and one that never asked would silently keep
+// reading only the retention window.
+it("asks for rollups on the 1h view and omits the flag on the 5m view", async () => {
+  const usage = () =>
+    fetcher.mock.calls
+      .map(([input]) => new URL(String(input), "http://test.local"))
+      .filter((url) =>
+        ["/api/overview", "/api/usage/timeseries", "/api/usage/breakdown"].includes(url.pathname),
+      );
+  let fetcher = mock();
+  mount("/?scope=history&range=custom&from=2026-11-20T00:00:00Z&to=2026-11-21T00:00:00Z");
+  await screen.findByRole("region", { name: "活动概览" });
+  await waitFor(() => expect(usage().length).toBeGreaterThanOrEqual(3));
+  expect(usage().every((url) => url.searchParams.get("include_rollup") === "1")).toBe(true);
+
+  cleanup();
+  fetcher = mock();
+  mount("/?scope=history&range=custom&from=2026-11-20T00:00:00Z&to=2026-11-20T01:00:00Z");
+  await screen.findByRole("region", { name: "活动概览" });
+  await waitFor(() => expect(usage().length).toBeGreaterThanOrEqual(3));
+  const series = usage().filter((url) => url.pathname === "/api/usage/timeseries");
+  expect(series.every((url) => url.searchParams.get("interval") === "5m")).toBe(true);
+  expect(usage().some((url) => url.searchParams.has("include_rollup"))).toBe(false);
+});

@@ -241,6 +241,10 @@ func deleteHourBuckets(ctx context.Context, tx pgx.Tx, from, to time.Time, skip 
 // oldest surviving row is not enough: ingestion accepts an arbitrarily old
 // occurred_at, so one replayed row below the real frontier moves that inference
 // down and exposes every hour between it and the frontier to a rebuild.
+//
+// Both sides count requests, not rows: a gateway row may stand for more than one
+// request (request_count), so comparing the bucket's sum against count(*) would
+// classify an intact hour as cut and freeze it forever.
 func cutHours(ctx context.Context, tx pgx.Tx, from, to time.Time) ([]time.Time, error) {
 	rows, err := tx.Query(ctx, `
 select b.bucket_start
@@ -248,7 +252,8 @@ from (select bucket_start, sum(requests) as requests
       from usage_rollup_hourly
       where source = 'gateway' and bucket_start >= $1 and bucket_start < $2
       group by 1) b
-left join (select date_trunc('hour', occurred_at at time zone 'UTC') at time zone 'UTC' as hour, count(*) as raw
+left join (select date_trunc('hour', occurred_at at time zone 'UTC') at time zone 'UTC' as hour,
+                  coalesce(sum(request_count),0) as raw
            from usage_events
            where source = 'gateway' and occurred_at >= $1 and occurred_at < $2
            group by 1) r on r.hour = b.bucket_start
