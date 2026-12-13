@@ -18,7 +18,7 @@ const listing: HubListing = {
   priceValue: 0,
   successRate: 99,
   clientRestrictions: ["Codex"],
-  channelIds: null,
+  channelIds: ["gid://axonhub/Channel/42"],
 };
 
 type HubOp = "listKeys" | "createKey" | "pinProfile" | "archiveKeys" | "listProjects" | "other";
@@ -60,7 +60,7 @@ const DEFAULT_HUB: Record<HubOp, HubHandler> = {
           id: "key-1",
           profiles: {
             activeProfile: PINNED_PROFILE_NAME,
-            profiles: [{ name: PINNED_PROFILE_NAME, modelIDs: ["gpt-4o"] }],
+            profiles: [{ name: PINNED_PROFILE_NAME, modelIDs: ["gpt-4o"], channelIDs: [42], channelBindingMode: "manual" }],
           },
         },
       },
@@ -98,7 +98,6 @@ function setup(options: {
   tokenne?: (request: HttpRequest) => HttpResponse;
   writeAllowed?: boolean;
   systemKey?: string | null;
-  suffixes?: string[];
 }) {
   const hubRequests: HttpRequest[] = [];
   const tokenNeRequests: HttpRequest[] = [];
@@ -127,12 +126,10 @@ function setup(options: {
     delay: async () => {},
   });
   const store = new FlowStore();
-  let suffixIndex = 0;
   const companion = new Companion({
     hub,
     tokenne,
     store,
-    randomSuffix: () => options.suffixes?.[suffixIndex++] ?? "abcd",
     writeAllowed: () => options.writeAllowed ?? true,
   });
   return { companion, store, hub, tokenne, hubRequests, tokenNeRequests, order };
@@ -145,7 +142,7 @@ async function runCreateToModels(companion: Companion): Promise<void> {
 
 describe("Companion create flow", () => {
   it("creates, pins, discovers models and writes a Managed upstream in order", async () => {
-    const { companion, store, tokenNeRequests, order } = setup({});
+    const { companion, store, tokenNeRequests, hubRequests, order } = setup({});
     await runCreateToModels(companion);
     expect(store.getState()?.stage).toBe("profile_pinned");
     companion.selectModels([{ upstreamModelId: "gpt-4o", modelId: "gpt-4o" }]);
@@ -163,12 +160,20 @@ describe("Companion create flow", () => {
       "tn:POST /api/upstreams",
     ]);
 
+    const pinRequest = hubRequests.find(
+      (request) => graphqlRequest(request).query.includes("HubCompanionPinProfile"),
+    );
+    expect(graphqlRequest(pinRequest!).variables.input).toEqual({
+      activeProfile: PINNED_PROFILE_NAME,
+      profiles: [{ name: PINNED_PROFILE_NAME, modelIDs: ["gpt-4o"], channelIDs: [42], channelBindingMode: "manual" }],
+    });
+
     const create = tokenNeRequests.find(
       (request) => request.method === "POST" && request.url.endsWith("/api/upstreams"),
     );
     const body = bodyRecord(create!);
     expect(body).toMatchObject({
-      name: upstreamName("Fast Relay", "key-1"),
+      name: upstreamName("Fast Relay"),
       base_url: "https://hub.linux.do",
       auth_style: "bearer",
       api_key: "hub-llm-secret",
@@ -176,13 +181,67 @@ describe("Companion create flow", () => {
       source: {
         type: "hub_companion",
         hub_key_id: "key-1",
-        hub_key_name: "token-ne/fast-relay-abcd",
+        hub_key_name: "token-ne/Fast Relay",
         hub_project_id: "p1",
         hub_listing_id: "listing-1",
+        hub_channel_ids: ["gid://axonhub/Channel/42"],
         hub_model_ids: ["gpt-4o"],
         imported: false,
       },
     });
+  });
+
+  it("pins the listing channel IDs so the Key is not usable on other channels", async () => {
+    const { companion, hubRequests } = setup({});
+    companion.selectListing(
+      { ...listing, channelIds: ["gid://axonhub/Channel/42", " gid://axonhub/Channel/42 ", ""] },
+      "p1",
+      ["gpt-4o"],
+    );
+    await companion.createKeyAndPin();
+    const pin = hubRequests.find((request) =>
+      graphqlRequest(request).query.includes("HubCompanionPinProfile"),
+    );
+    // Duplicates and blanks are dropped; the surviving channel is sent as a number.
+    expect(graphqlRequest(pin!).variables.input).toMatchObject({
+      profiles: [{ name: PINNED_PROFILE_NAME, channelIDs: [42] }],
+    });
+  });
+
+  it("keeps a model-only pin when the listing exposes no channel ID", async () => {
+    const { companion, hubRequests } = setup({});
+    companion.selectListing({ ...listing, channelIds: null }, "p1", ["gpt-4o"]);
+    await companion.createKeyAndPin();
+    const pin = hubRequests.find((request) =>
+      graphqlRequest(request).query.includes("HubCompanionPinProfile"),
+    );
+    expect(graphqlRequest(pin!).variables.input).toMatchObject({
+      profiles: [{ name: PINNED_PROFILE_NAME, modelIDs: ["gpt-4o"] }],
+    });
+  });
+
+  it("archives the Key when HUB does not echo back the pinned channel", async () => {
+    const { companion, store, order } = setup({
+      hub: {
+        pinProfile: () =>
+          jsonResponse(200, {
+            data: {
+              updateAPIKeyProfiles: {
+                id: "key-1",
+                profiles: {
+                  activeProfile: PINNED_PROFILE_NAME,
+                  profiles: [{ name: PINNED_PROFILE_NAME, modelIDs: ["gpt-4o"] }],
+                },
+              },
+            },
+          }),
+      },
+    });
+    companion.selectListing(listing, "p1", ["gpt-4o"]);
+    await expect(companion.createKeyAndPin()).rejects.toMatchObject({ kind: "schema" });
+    expect(store.getState()?.stage).toBe("archived");
+    expect(order).toEqual(["hub:listKeys", "hub:createKey", "hub:pinProfile", "hub:archiveKeys"]);
+    expect(JSON.stringify(store.getState())).not.toContain("hub-llm-secret");
   });
 
   it("creates an upstream from the web handoff draft with edited fields", async () => {
@@ -266,7 +325,7 @@ describe("Companion create flow", () => {
     expect(state?.stage).toBe("needs_cleanup");
     if (state?.stage !== "needs_cleanup") throw new Error("expected needs_cleanup");
     expect(state.keyId).toBe("key-1");
-    expect(state.keyName).toBe("token-ne/fast-relay-abcd");
+    expect(state.keyName).toBe("token-ne/Fast Relay");
   });
 
   it("retains plaintext and the key id across model discovery failure, then retries", async () => {
@@ -364,7 +423,7 @@ describe("Companion create retry safety", () => {
       String(inputRecord(graphqlRequest(request).variables).name),
     );
     expect(names[0]).toBe(names[1]);
-    expect(names[0]).toBe("token-ne/fast-relay-abcd");
+    expect(names[0]).toBe("token-ne/Fast Relay");
   });
 
   it("refuses to create again when the planned name already exists after an uncertain create", async () => {
@@ -381,7 +440,7 @@ describe("Companion create retry safety", () => {
     });
     companion.selectListing(listing, "p1", ["gpt-4o"]);
     await expect(companion.createKeyAndPin()).rejects.toMatchObject({ kind: "network" });
-    keys.push({ id: "orphan-1", name: "token-ne/fast-relay-abcd" });
+    keys.push({ id: "orphan-1", name: "token-ne/Fast Relay" });
 
     await companion.retryCreate();
     await expect(companion.createKeyAndPin()).rejects.toMatchObject({ kind: "conflict" });
@@ -439,7 +498,7 @@ describe("Companion import flow", () => {
     );
     const body = bodyRecord(create!);
     expect(body).toMatchObject({
-      name: upstreamName("existing-key", "existing-1"),
+      name: upstreamName("existing-key"),
       api_key: "imported-secret",
       source: {
         type: "hub_companion",
@@ -496,7 +555,7 @@ describe("Companion import flow", () => {
 
 describe("Companion upstream idempotency", () => {
   it("adopts only the same-name upstream for the same HUB LLM Key", async () => {
-    const name = upstreamName("Fast Relay", "key-1");
+    const name = upstreamName("Fast Relay");
     const existing = {
       id: "upstream-existing",
       name,
@@ -552,8 +611,8 @@ describe("Companion upstream idempotency", () => {
     expect(tokenNeRequests.filter((request) => request.method === "POST" && request.url.endsWith("/api/upstreams"))).toHaveLength(0);
   });
 
-  it("stops on a same-name upstream that belongs to a different HUB LLM Key", async () => {
-    const name = upstreamName("Fast Relay", "key-1");
+  it("takes the next sequence when the name belongs to a different HUB LLM Key", async () => {
+    const name = upstreamName("Fast Relay");
     const { companion, store, tokenNeRequests } = setup({
       tokenne: (request) => {
         if (request.method === "GET" && request.url.includes("/api/upstreams")) {
@@ -575,8 +634,82 @@ describe("Companion upstream idempotency", () => {
     });
     await runCreateToModels(companion);
     companion.selectModels([{ upstreamModelId: "gpt-4o", modelId: "gpt-4o" }]);
-    await expect(companion.createUpstream()).rejects.toMatchObject({ kind: "conflict" });
+    await companion.createUpstream();
+    const state = store.getState();
+    expect(state?.stage).toBe("upstream_created");
+    if (state?.stage !== "upstream_created") throw new Error("expected upstream_created");
+    // The other key's upstream keeps its name; this create takes `_1` instead of
+    // stopping, because the name alone is not proof of ownership.
+    expect(state.upstreamName).toBe(`${name}_1`);
+    const created = tokenNeRequests.find(
+      (request) => request.method === "POST" && request.url.endsWith("/api/upstreams"),
+    );
+    expect(bodyRecord(created!).name).toBe(`${name}_1`);
+  });
+
+  it("advances the sequence when an archived upstream still reserves the name", async () => {
+    let attempts = 0;
+    const { companion, store, tokenNeRequests } = setup({
+      tokenne: (request) => {
+        if (request.method === "GET" && request.url.includes("/api/upstreams")) {
+          return jsonResponse(200, { data: [] });
+        }
+        if (request.method === "POST" && request.url.endsWith("/api/upstreams")) {
+          attempts += 1;
+          if (attempts === 1) {
+            // An archived row keeps its name reserved but is invisible to the live
+            // list, so only the server can report the collision.
+            return jsonResponse(422, {
+              error: {
+                code: "upstream_name_taken",
+                message: "an upstream already uses that name",
+                details: [{ path: "name", reason: "must be unique" }],
+              },
+            });
+          }
+        }
+        return defaultTokenNe(request);
+      },
+    });
+    await runCreateToModels(companion);
+    companion.selectModels([{ upstreamModelId: "gpt-4o", modelId: "gpt-4o" }]);
+    await companion.createUpstream();
+    const names = tokenNeRequests
+      .filter((request) => request.method === "POST" && request.url.endsWith("/api/upstreams"))
+      .map((request) => bodyRecord(request).name);
+    expect(names).toEqual(["Fast Relay", "Fast Relay_1"]);
+    const state = store.getState();
+    expect(state?.stage).toBe("upstream_created");
+  });
+
+  it("does not retry an unrelated validation failure", async () => {
+    const { companion, store, tokenNeRequests } = setup({
+      tokenne: (request) => {
+        if (request.method === "GET" && request.url.includes("/api/upstreams")) {
+          return jsonResponse(200, { data: [] });
+        }
+        if (request.method === "POST" && request.url.endsWith("/api/upstreams")) {
+          // A model binding error must surface at once: only a name collision may
+          // advance the sequence, or a broken draft would retry six times.
+          return jsonResponse(422, {
+            error: {
+              code: "validation_failed",
+              message: "invalid resource reference",
+              details: [{ path: "models", reason: "unknown model" }],
+            },
+          });
+        }
+        return defaultTokenNe(request);
+      },
+    });
+    await runCreateToModels(companion);
+    companion.selectModels([{ upstreamModelId: "gpt-4o", modelId: "gpt-4o" }]);
+    await expect(companion.createUpstream()).rejects.toMatchObject({ kind: "validation" });
+    expect(
+      tokenNeRequests.filter(
+        (request) => request.method === "POST" && request.url.endsWith("/api/upstreams"),
+      ),
+    ).toHaveLength(1);
     expect(store.getState()?.stage).toBe("failed");
-    expect(tokenNeRequests.filter((request) => request.method === "POST" && request.url.endsWith("/api/upstreams"))).toHaveLength(0);
   });
 });

@@ -9,6 +9,7 @@ import (
 
 	"github.com/IvanLi-CN/token-ne/server/internal/auth"
 	"github.com/IvanLi-CN/token-ne/server/internal/store"
+	"github.com/google/uuid"
 )
 
 type systemAPIKeyPrincipal = store.SystemAPIKey
@@ -95,7 +96,22 @@ func systemAPIKeyPath(r *http.Request) bool {
 	if _, present := bearerToken(r); !present {
 		return false
 	}
-	return r.URL.Path == "/api/upstreams" || r.URL.Path == "/api/upstreams/models/fetch"
+	switch r.URL.Path {
+	case "/api/upstreams", "/api/upstreams/models/fetch":
+		return true
+	}
+	// HUB Companion archives the upstream behind a HUB LLM Key it just archived.
+	// Keep the write surface to that one shape; restore and purge stay admin-only.
+	id, ok := strings.CutPrefix(r.URL.Path, "/api/upstreams/")
+	if !ok {
+		return false
+	}
+	id, ok = strings.CutSuffix(id, "/archive")
+	if !ok {
+		return false
+	}
+	_, err := uuid.Parse(id)
+	return err == nil
 }
 
 func mergeSystemAudit(r *http.Request, payload json.RawMessage) json.RawMessage {

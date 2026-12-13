@@ -56,8 +56,12 @@
 ### REQ-HUB-004
 
 - 脚本 MUST 使用 HUB 管理面创建 LLM Key，并在创建后立即固定 Key profile；MUST NOT 在 profile 固定完成前把 Key 交给 token-ne 或用于任何请求。
-- Key 名称 MUST 使用 `token-ne/` 前缀加可读 slug 和短随机后缀，便于在 HUB 中筛选和人工清理；名称冲突时 MUST 生成新后缀，MUST NOT 覆盖已有 Key。
-- profile MUST 至少固定到选中的 `modelIDs`；当 listing 与项目 `channelIDs` 的映射已确认时，MUST 同时固定 `channelIDs`。
+- Key 名称 MUST 使用 `token-ne/` 前缀直接拼接渠道名称，MUST NOT 转写、音译或缩减为 ASCII slug；重名时 MUST 追加 `_<n>`（非 0 自然数，`_1`、`_2`、`_10`），`n` 取现有同前缀同名 Key 中已用最大序号 +1，MUST NOT 使用随机后缀，MUST NOT 覆盖已有 Key。
+- profile MUST 同时固定选中的 `modelIDs` 与 listing 对应的 `channelIDs`；只固定 `modelIDs` 会让 Key 在其他渠道生效，因此渠道未知时 MUST NOT 静默退化。
+- listing 的渠道 ID MUST 来自卡片/市场返回的 channel ID；HUB 实际返回全局 ID（`gid://axonhub/Channel/25999`），而 `APIKeyProfileInput.channelIDs` 是 `[Int!]`（已用 HUB schema introspection 与真机写入验证），因此 MUST 取 GID 尾部的本地数字 ID 再写入。
+- 任一 channel ID 无法解析为本地数字 ID 时 MUST 在创建 Key 前失败并说明原因，MUST NOT 静默退化为仅固定 `modelIDs`。
+- 固定 `channelIDs` 时 MUST 同时设置 `channelBindingMode: manual`：`manual` 是唯一让 `channelIDs` 约束路由的绑定模式，`dynamic` 下 Key 可能被路由到其他渠道。
+- `updateAPIKeyProfiles` 回读 MUST 校验 `channelIDs` 包含全部请求渠道（接受 `[Int!]` 回显），且 `channelBindingMode` 为 `manual`；任一不符 MUST 视为固定失败并按失败路径归档 Key。
 - 创建 Key 的响应 MUST 被立即校验：必须包含 Key 明文、Key ID 和名称；任一缺失时 MUST 视为失败，MUST NOT 继续创建上游。
 - profile 固定失败时，脚本 MUST 使用 Key ID 归档该 Key；归档失败时 MUST 显示 Key ID、名称和人工处理链接，MUST NOT 把未固定 Key 交给 token-ne。
 - Key 明文 MUST 只在当前操作的会话内存中存在；上游创建成功且凭据加密入库后 MUST 立即清除；失败重试期间可按 `REQ-HUB-010` 保留至当前会话结束；MUST NOT 持久化到脚本存储。
@@ -69,6 +73,7 @@
 - 脚本 MUST 显示由 `token-ne/` 前缀创建的 Key，以及关联到 `source.type=hub_companion` 上游的导入 Key，显示名称、状态、profile、创建时间和关联的 token-ne 上游。
 - 脚本 MUST 支持禁用 Key；在 HUB 提供归档接口时 MUST 支持归档，MUST NOT 假设存在删除接口。
 - 脚本 MUST 在禁用或归档前显示影响确认，说明关联上游会失去凭据；MUST NOT 自动删除 token-ne 上游。
+- 归档 Key 后 MUST 同时归档其关联上游（`POST /api/upstreams/{id}/archive`，可 `restore` 恢复）：已归档的 HUB LLM Key 无法再认证，留下启用的上游只会 100% 失败。级联只在脚本执行归档时发生；Key 已在 HUB 侧归档、或 Key 不在当前 HUB 列表而关联上游仍活动时，面板 MUST 提供显式的「归档关联上游」操作，使用户能在两侧不一致时操作成一致；MUST NOT 因 Key 已归档而封死该操作。该端点 MUST 接受带 `upstreams:write` scope 的 System API Key（脚本以 System API Key 而非管理员会话访问 token-ne），但该 Key MUST NOT 归档由其他主体创建的上游：仅当上游 `source.system_api_key_id` 等于当前 Key ID 时允许，否则 `403`；重复归档 MUST 保持幂等 `204`。禁用 Key 时 MUST NOT 归档上游（禁用通常是临时的），但 MUST 提示上游会持续报错。关联上游归档失败时 MUST 显式报错并给出上游名称与手动处理路径；MUST NOT 自动删除或 purge token-ne 上游。
 - Key 列表查询失败时 MUST 显示错误和重试；MUST NOT 把本地缓存当作当前 HUB 状态。
 - 脚本 MUST 提供跳转到 HUB LLM Key 管理页的人工处理入口；当 HUB 接口变更导致操作不可用时，MUST 降级为只读列表和外部链接。
 - Inputs: 筛选条件、用户操作、HUB 会话。
@@ -78,9 +83,9 @@
 
 - 脚本创建上游 MUST 使用 token-ne 既有管理 API；`base_url` MUST 为 `https://hub.linux.do`，`auth_style` MUST 为 `bearer`，`api_key` MUST 为脚本创建或导入的 HUB LLM Key。
 - 脚本 MUST 先调用模型发现接口读取该 Key 的 `/v1/models`，再让用户选择要绑定的系统模型；MUST NOT 自动把所有上游模型开放给下游。
-- 同一脚本操作 MUST 使用确定性上游名称；重试前 MUST 先用 `GET /api/upstreams` 预检查；若存在 `source.type=hub_companion` 且 `source.hub_key_id` 等于当前 HUB LLM Key ID 的上游，MUST 接管（无论名称是否变化）；若存在同名但 `hub_key_id` 不同的上游，MUST 停止并提示冲突；MUST NOT 创建重复上游。
+- 同一脚本操作 MUST 使用确定性上游名称；重试前 MUST 先用 `GET /api/upstreams` 预检查；若存在 `source.type=hub_companion` 且 `source.hub_key_id` 等于当前 HUB LLM Key ID 的上游，MUST 接管（无论名称是否变化）；若存在同名但 `hub_key_id` 不同的上游，MUST 改用 `_<n>` 序号名称继续创建（`n` 取已用最大序号 +1）；若创建仍因名称被占用返回 `422 upstream_name_taken`（归档行仍占用名称且对活动列表不可见），MUST 递增序号重试，有界次数后报错；MUST NOT 创建重复上游。
 - 上游创建 MUST 写入审计，至少包含 `source.type=hub_companion`、HUB LLM Key 名称、HUB LLM Key ID、listing 标识和操作者（Bearer 路径 MUST 为 `system_api_key:<key_id>`，管理员 Cookie 路径可为管理员）；导入路径无 listing，MUST 用 `imported=true` 与 `hub_project_id` 标识来源。
-- 上游名称 MUST 可读且可归属；默认使用 listing 名称加短后缀，冲突时由 token-ne 返回可处理的错误，脚本 MUST NOT 静默改名。
+- 上游名称 MUST 直接使用渠道名称（仅折叠空白），MUST NOT 附加 `[HUB <id>]` 之类后缀：归属由 `source.hub_key_id` 表达，不靠名称；重名时 MUST 追加 `_<n>` 序号，规则与 Key 名称一致。
 - 脚本 MUST NOT 把 HUB LLM Key 放在 URL、查询参数、前端日志或分析事件中；创建成功后 token-ne MUST 以既有主密钥体系加密保存该 Key。
 - Inputs: HUB LLM Key、listing、模型候选、用户确认。
 - Outputs: token-ne 上游 ID、模型绑定候选、审计记录。
@@ -139,6 +144,9 @@
 ### REQ-HUB-011
 
 - 脚本 MUST 在 HUB 市场页面提供不遮挡核心内容的注入式面板。MUST 支持键盘导航和可见焦点。
+- 面板入口（launcher）MUST 可拖拽移动，并 MUST 记住位置：位置只写入 `GM_setValue`（`hubCompanion.launcherPosition`，`right,bottom` 内缩量），MUST NOT 写入 HUB 页面存储；刷新、重新打开面板后 MUST 还原。
+- 拖拽 MUST 把入口约束在视口内，且 MUST NOT 允许从视口右下边缘开始拖动，避免入口被拖到不可抓取的位置；拖拽结束 MUST NOT 同时触发打开面板。
+- Settings MUST 提供重置入口位置的操作；重置后入口回到默认右下角。
 - HUB 市场卡片上的「创建 API 密钥」按钮 MUST 被拦截并转入 Companion 创建流程；MUST NOT 让 HUB 原生流程创建未关联的 Key。
 - 拦截点击时 MUST 从卡片关联的 channel/model 生成 listing，使用 HUB 当前项目；MUST 先检查 System API Key、HUB 项目与模型，缺失时 MUST 打开面板直接说明原因，MUST NOT 发起 HUB 写请求。
 - channel 级卡片返回多个或未知模型时 MUST 打开模型选择准备页，让用户显式选择要固定的 HUB 模型；卡片 channel/listing 元数据无法识别或当前流程未结束时 MUST 失败关闭并提示更新脚本或结束当前流程。
@@ -202,7 +210,7 @@
 
 - Method: mock HUB GraphQL 覆盖创建成功、profile 固定成功/失败、归档成功/失败、Key 缺字段和名称冲突。
 - covers: `REQ-HUB-004`
-- Pass condition: 创建响应缺少 Key 明文/ID/名称时判定失败且不创建上游；未固定 Key 不离开脚本；失败时归档或显示 Key ID；上游创建成功且凭据加密入库后立即清除 Key 明文；上游创建失败重试期间保留至会话结束；Key 明文不持久化。
+- Pass condition: profile 请求同时携带 `modelIDs` 与 `channelIDs`，且回读缺失渠道时判定失败；创建响应缺少 Key 明文/ID/名称时判定失败且不创建上游；未固定 Key 不离开脚本；失败时归档或显示 Key ID；上游创建成功且凭据加密入库后立即清除 Key 明文；上游创建失败重试期间保留至会话结束；Key 明文不持久化。
 
 ### VER-HUB-005
 
@@ -244,7 +252,7 @@
 
 - Method: 组件测试与浏览器检查覆盖注入式面板、市场卡片按钮劫持、配置缺失提示、键盘、焦点、减少动态效果、错误状态和成功页。
 - covers: `REQ-HUB-011`
-- Pass condition: 单模型卡片进入 Companion 创建流程，多模型 channel 卡片进入模型选择准备页，均不触发 HUB 原生创建；未配置 token-ne 时直接显示具体原因；卡片 listing/model 映射正确；状态不只靠颜色；失败可恢复；链接正确。
+- Pass condition: 入口可拖动、拖拽后位置在刷新后还原、拖拽不会误开面板、重置后回到默认角；单模型卡片进入 Companion 创建流程，多模型 channel 卡片进入模型选择准备页，均不触发 HUB 原生创建；未配置 token-ne 时直接显示具体原因；卡片 listing/model 映射正确；状态不只靠颜色；失败可恢复；链接正确。
 
 ### VER-HUB-012
 

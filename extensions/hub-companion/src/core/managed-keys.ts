@@ -41,3 +41,61 @@ export function buildManagedKeyRows(keys: HubKey[], upstreams: TokenNeUpstream[]
   }
   return rows;
 }
+
+/** Why the Managed Keys row cannot offer an archive action. */
+export type ArchiveBlockReason = "missing" | "archived" | "imported";
+
+export interface KeyActionState {
+  canDisable: boolean;
+  canArchive: boolean;
+  /**
+   * The row has a live upstream that the key can no longer authenticate, so the
+   * upstream still has to be archived even though the key itself is finished.
+   */
+  canArchiveUpstream: boolean;
+  /** Non-null when `canArchive` is false; the view renders this reason instead of a button. */
+  archiveBlocked: ArchiveBlockReason | null;
+}
+
+/**
+ * Action availability for one Managed Keys row.
+ *
+ * Archived is terminal for this panel: HUB has no delete, so offering 归档 again
+ * re-sends an archive for a key that already left the active set, and 禁用 would
+ * overwrite `archived` with `disabled`. Imported keys are excluded by spec
+ * (REQ-HUB-011: `导入 Key MUST NOT 归档`).
+ */
+export function keyActionState(row: ManagedKeyRow): KeyActionState {
+  const key = row.hubKey;
+  if (!key) {
+    // The key is gone from the HUB list, so its upstream cannot be proven live.
+    // Archiving that upstream is the only way to reconcile the two sides.
+    return {
+      canDisable: false,
+      canArchive: false,
+      canArchiveUpstream: row.upstream !== null,
+      archiveBlocked: "missing",
+    };
+  }
+  const status = key.status?.toLowerCase() ?? null;
+  if (status === "archived") {
+    // The cascade only runs when this panel archives the key. A key archived
+    // directly in HUB leaves its upstream live, and that upstream is the reason
+    // the row is still listed, so archiving it stays available.
+    return {
+      canDisable: false,
+      canArchive: false,
+      canArchiveUpstream: row.upstream !== null,
+      archiveBlocked: "archived",
+    };
+  }
+  if (row.upstream?.source?.imported === true) {
+    return { canDisable: true, canArchive: false, canArchiveUpstream: false, archiveBlocked: "imported" };
+  }
+  return {
+    canDisable: status !== "disabled",
+    canArchive: true,
+    canArchiveUpstream: false,
+    archiveBlocked: null,
+  };
+}

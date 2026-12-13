@@ -16,11 +16,11 @@ import {
 } from "./flow";
 import type { HubClient } from "./hub-client";
 import type { TokenNeClient } from "./tokenne-client";
-import { hubKeyName, upstreamName } from "./names";
+import { hubKeyName, sequencedName, upstreamName } from "./names";
 import { UPSTREAM_BASE_URL } from "../userscript/metadata";
 import type { HubListing } from "./market";
 import type { DiagnosticsSink } from "./ports";
-import type { CreatedHubKey, HubKey } from "./schemas";
+import type { CreatedHubKey, HubKey, TokenNeUpstream } from "./schemas";
 
 /** Profile created/pinned on a HUB LLM Key before it can reach token-ne. */
 export const PINNED_PROFILE_NAME = "hub-companion";
@@ -29,7 +29,6 @@ export interface CompanionDeps {
   hub: HubClient;
   tokenne: TokenNeClient;
   store: FlowStore;
-  randomSuffix: () => string;
   /** HUB compatibility gate; writes stay blocked on unverified HUB versions. */
   writeAllowed: () => boolean;
   diagnostics?: DiagnosticsSink;
@@ -60,11 +59,21 @@ export interface UpstreamHandoffDraft {
   image_max_attempts?: number;
 }
 
+/** Channels a listing points at; the key profile is pinned to exactly these. */
+function channelIdsFor(listing: HubListing | null): string[] {
+  const ids = listing?.channelIds ?? [];
+  return [...new Set(ids.map((id) => id.trim()).filter((id) => id.length > 0))];
+}
+
 function asCompanionError(error: unknown, source: "hub" | "tokenne" | "flow"): CompanionError {
   if (error instanceof FlowTransitionError) {
     return new CompanionError("flow", "validation", error.message);
   }
   return toCompanionError(error, source);
+}
+/** Name collisions are retried with the next sequence; the hub_key_id one is not. */
+function isUpstreamNameConflict(error: CompanionError): boolean {
+  return error.status === 422 && error.message.includes("upstream_name_taken");
 }
 
 export class Companion {
@@ -141,9 +150,9 @@ export class Companion {
       this.dispatch({ type: "KEY_CREATE_FAILED", error: uncertain.toInfo() });
       throw uncertain;
     }
-    const name =
-      this.pendingKeyName ??
-      hubKeyName(listing.name, existingNames, this.deps.randomSuffix);
+    // A retry reuses the exact planned name so a timed-out create is never
+    // duplicated; a fresh create takes the next free `token-ne/<channel>_<n>`.
+    const name = this.pendingKeyName ?? hubKeyName(listing.name, existingNames);
     this.pendingKeyName = name;
 
     let created: CreatedHubKey;
@@ -193,6 +202,7 @@ export class Companion {
         keyId: created.id,
         profileName: PINNED_PROFILE_NAME,
         modelIds,
+        channelIds: channelIdsFor(state.listing),
       });
       this.dispatch({ type: "PROFILE_PINNED" });
     } catch (error) {
@@ -287,7 +297,7 @@ export class Companion {
       throw new CompanionError("flow", "validation", "请先选择模型绑定。");
     }
     await this.publishUpstream(state, {
-      name: upstreamName(state.listing?.name ?? state.key.name, state.key.id),
+      name: upstreamName(state.listing?.name ?? state.key.name),
       base_url: UPSTREAM_BASE_URL,
       enabled: true,
       models: state.bindings,
@@ -329,7 +339,6 @@ export class Companion {
     let plaintext: string | null = key.plaintext;
     try {
       const existing = await this.deps.tokenne.listUpstreams();
-      const sameName = existing.filter((upstream) => upstream.name === name);
       const linked = existing.find(
         (upstream) =>
           upstream.source?.type === "hub_companion" && upstream.source.hub_key_id === key.id,
@@ -355,44 +364,50 @@ export class Companion {
         }
         return;
       }
-      if (sameName.length > 0) {
-        const conflict = new CompanionError(
-          "tokenne",
-          "conflict",
-          `同名上游「${name}」已存在，且无法证明它属于当前 HUB LLM Key；已停止创建，未产生重复上游。`,
-        );
-        if (state.stage === "models_selected") {
-          this.dispatch({ type: "UPSTREAM_FAILED", error: conflict.toInfo() });
+      // A duplicate name takes the next `_<n>`; an archived upstream keeps its name
+      // reserved while staying invisible to the live list, so the only way to find
+      // a free name is to retry the create.
+      const taken = existing.map((upstream) => upstream.name);
+      let created: TokenNeUpstream | null = null;
+      for (let attempt = 0; created === null; attempt += 1) {
+        const candidate = sequencedName(name, taken);
+        try {
+          created = await this.deps.tokenne.createUpstream({
+            name: candidate,
+            base_url: draft.base_url,
+            enabled: draft.enabled,
+            api_key: plaintext,
+            models: draft.models.map((binding) => ({
+              upstream_model_id: binding.upstreamModelId,
+              model_id: binding.modelId,
+              enabled: binding.enabled !== false,
+            })),
+            wire_protocol: draft.wire_protocol,
+            request_compression_algorithm: draft.request_compression_algorithm,
+            egress_proxy_id: draft.egress_proxy_id,
+            connect_timeout_ms: draft.connect_timeout_ms,
+            first_byte_timeout_ms: draft.first_byte_timeout_ms,
+            idle_timeout_ms: draft.idle_timeout_ms,
+            image_max_attempts: draft.image_max_attempts,
+            source: {
+              type: "hub_companion",
+              hub_key_id: key.id,
+              hub_key_name: key.name,
+              hub_project_id: projectId,
+              hub_listing_id: listing?.id ?? null,
+              hub_channel_ids: channelIdsFor(listing),
+              hub_model_ids: key.imported
+                ? draft.models.map((binding) => binding.upstreamModelId)
+                : profileModelIds,
+              imported: key.imported,
+            },
+          });
+        } catch (error) {
+          const mapped = asCompanionError(error, "tokenne");
+          if (attempt >= 5 || !isUpstreamNameConflict(mapped)) throw mapped;
+          taken.push(candidate);
         }
-        throw conflict;
       }
-      const created = await this.deps.tokenne.createUpstream({
-        name,
-        base_url: draft.base_url,
-        enabled: draft.enabled,
-        api_key: plaintext,
-        models: draft.models.map((binding) => ({
-          upstream_model_id: binding.upstreamModelId,
-          model_id: binding.modelId,
-          enabled: binding.enabled !== false,
-        })),
-        wire_protocol: draft.wire_protocol,
-        request_compression_algorithm: draft.request_compression_algorithm,
-        egress_proxy_id: draft.egress_proxy_id,
-        connect_timeout_ms: draft.connect_timeout_ms,
-        first_byte_timeout_ms: draft.first_byte_timeout_ms,
-        idle_timeout_ms: draft.idle_timeout_ms,
-        image_max_attempts: draft.image_max_attempts,
-        source: {
-          type: "hub_companion",
-          hub_key_id: key.id,
-          hub_key_name: key.name,
-          hub_project_id: projectId,
-          hub_listing_id: listing?.id ?? null,
-          hub_model_ids: key.imported ? draft.models.map((binding) => binding.upstreamModelId) : profileModelIds,
-          imported: key.imported,
-        },
-      });
       if (state.stage === "models_selected") {
         this.dispatch({
           type: "UPSTREAM_CREATED",

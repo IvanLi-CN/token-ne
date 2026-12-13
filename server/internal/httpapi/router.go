@@ -145,7 +145,10 @@ func newRouter(cfg config.Config, repo store.Repository, a *API, registry *metri
 	m.HandleFunc("PUT /api/upstreams/{upstream_id}", a.protect(a.saveUpstream))
 	m.HandleFunc("PUT /api/upstreams/{upstream_id}/models/{model_id}/tier", a.protect(a.setBindingTier))
 	m.HandleFunc("DELETE /api/upstreams/{upstream_id}", a.protect(a.deleteUpstream))
-	m.HandleFunc("POST /api/upstreams/{upstream_id}/archive", a.protect(a.archiveUpstream))
+	// Scoped `upstreams:write` keys may archive too: HUB Companion archives the
+	// upstream whose HUB LLM Key the user just archived, and it authenticates with a
+	// System API Key rather than an admin cookie. Archive is reversible (restore).
+	m.HandleFunc("POST /api/upstreams/{upstream_id}/archive", a.access("upstreams:write", a.archiveUpstream))
 	m.HandleFunc("POST /api/upstreams/{upstream_id}/restore", a.protect(a.restoreUpstream))
 	m.HandleFunc("POST /api/upstreams/{upstream_id}/purge", a.protect(a.purgeUpstream))
 	m.HandleFunc("POST /api/upstreams/{upstream_id}/test", a.protect(a.testUpstream))

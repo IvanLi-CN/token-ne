@@ -270,14 +270,14 @@ stateDiagram-v2
 注入式面板包含三个视图：
 
 - **Market**：搜索框、模型筛选、免费/价格/客户端限制筛选、listing 卡片、分页。
-- **Managed Keys**：由 `token-ne/` 创建的 Key，以及关联到 `source.type=hub_companion` 上游的导入 Key 列表、状态、profile、关联上游、禁用/归档；提供“导入已有 Key”入口，先从 HUB Key 列表选择 id/name/project，再粘贴明文。
+- **Managed Keys**：由 `token-ne/` 创建的 Key，以及关联到 `source.type=hub_companion` 上游的导入 Key 列表、状态、profile、关联上游、禁用/归档；提供“导入已有 Key”入口，先从 HUB Key 列表选择 id/name/project，再粘贴明文。归档 Key 时同步归档其关联上游（`POST /api/upstreams/{id}/archive`，可 restore），否则已归档 Key 的上游会持续 100% 失败；禁用 Key 不归档上游，但提示会持续报错。已归档的 Key 行不再提供禁用/归档，但关联上游仍活动时 MUST 提供「归档关联上游」：两侧不一致时必须能在面板里操作成一致。Key 不在当前 HUB 列表且上游仍活动时同理。
 - **Settings**：只读的 token-ne 构建 origin、System API Key 配置状态（仅本地；保存前用候选 Key 调用 `GET /api/upstreams` 验证，失败显示原因并允许显式“仍然保存”；服务端状态与撤销通过“在 token-ne 中管理”链接完成）、HUB 登录状态、诊断开关。
 
 Listing 卡片至少显示：渠道名、模型、价格摘要、免费状态、成功率、客户端限制、listing ID。缺失字段显示“未知”。所有字段按纯文本渲染。
 
 HUB 市场卡片原生的「创建 API 密钥」按钮由 capture 阶段的点击监听器接管，不再交给 HUB 原生创建流程。监听器从卡片的 React fiber 读取 provider 的 `channel`、`modelID`、健康度或 channel 的 `supportedModels`，生成与市场 API 同形的 listing；项目取 HUB 的 `axonhub_selected_project_id`。provider 卡片的唯一模型直接进入创建流程；channel 卡片的多模型或未知模型进入 Market 的模型选择准备页，由用户显式选择。点击先做同步预检：HUB 会话、System API Key、HUB 项目；任一缺失即打开 Companion 面板并显示具体原因，且不发起 HUB 写请求。卡片 channel/listing 元数据无法识别或已有未结束流程时 fail closed，不创建未关联 Key。
 
-profile 固定或导入 Key 选定后，Companion 在新窗口打开 `token-ne /upstreams/new?hub_handoff=<id>`，通过 `postMessage` 向构建时 token-ne origin 发送表单预填（名称、HUB Base URL、HUB LLM Key 明文、模型候选）；模型绑定、出站与超时由用户在 token-ne 页面选择。token-ne 页面校验 HUB origin、`window.opener` 与 handoff ID，用管理员 cookie 会话加载管理 UI；API Key 与 Base URL 只读。页面保存时只回传配置，由 Companion 使用 System API Key 和 `source.type=hub_companion` 创建上游。取消或关闭页面时 Companion 归档本次创建的 HUB LLM Key；弹窗被阻止、父窗口丢失、消息校验失败或创建失败时显示可恢复错误，不用 cookie 路径伪造 Managed upstream 来源。
+profile 固定或导入 Key 选定后，Companion 在新窗口打开 `token-ne /upstreams/hub-handoff/new?hub_handoff=<id>`：该页面只渲染上游表单，不渲染上游列表、站点导航或抽屉外壳，因而不注册 `beforeunload`，保存回执后由页面自行关闭窗口。通过 `postMessage` 向构建时 token-ne origin 发送表单预填（名称、HUB Base URL、HUB LLM Key 明文、模型候选）；模型绑定、出站与超时由用户在 token-ne 页面选择。token-ne 页面校验 HUB origin、`window.opener` 与 handoff ID，用管理员 cookie 会话加载管理 UI；API Key 与 Base URL 只读。页面保存时只回传配置，由 Companion 使用 System API Key 和 `source.type=hub_companion` 创建上游。取消或关闭页面时 Companion 归档本次创建的 HUB LLM Key；弹窗被阻止、父窗口丢失、消息校验失败或创建失败时显示可恢复错误，不用 cookie 路径伪造 Managed upstream 来源。
 
 创建流程使用四步进度：`创建/导入 Key` → `固定 profile（仅创建）` → `发现并选择模型` → `创建 token-ne 上游`。模型发现必须在创建上游之前完成；上游创建请求携带 `source.type=hub_companion` 与 HUB Key/listing 元数据，不写独立的映射资源。每一步显示失败阶段和恢复动作，不显示“成功”直到对应步骤返回成功。
 
@@ -302,6 +302,7 @@ profile 固定或导入 Key 选定后，Companion 在新窗口打开 `token-ne /
 | `POST` | `/api/upstreams` | Bearer（`upstreams:write`） | 复用现有上游创建 |
 | `GET` | `/api/upstreams?source=hub_companion` | Bearer（`upstreams:read`） | 按名称预检查、按来源查询 |
 | `POST` | `/api/upstreams/models/fetch` | Bearer（`models:fetch`） | 复用现有模型发现 |
+| `POST` | `/api/upstreams/{upstream_id}/archive` | Bearer（`upstreams:write`，仅限 `source.system_api_key_id` 为本 Key 的上游） | 归档已归档 Key 的关联上游；`restore` 仍限管理员会话 |
 
 System API Key：
 
@@ -312,7 +313,7 @@ System API Key：
 
 Scope 最小集合：`upstreams:write`、`upstreams:read`、`models:fetch`。不得授予设置、认证、用户管理、核心控制或下游 Key 权限。Bearer 请求不需要同源 `Origin` 校验；Bearer 写请求仍要求 JSON 内容类型、CSRF 无关的显式头与审计；当前管理 API 未内置限流。
 
-实现上，有效 `System API Key` 的 Bearer 请求必须在 Origin 校验之前识别，豁免 MUST 覆盖 `/api/upstreams` 和 `/api/upstreams/models/fetch`。系统 API Key 管理端点继续使用管理员会话 Cookie 与现有同源校验。Bearer 鉴权 MUST NOT 复用 `protect` 的 Cookie 读取路径，也不得让系统 API Key 获得管理员会话的全部权限。
+实现上，有效 `System API Key` 的 Bearer 请求必须在 Origin 校验之前识别，豁免 MUST 覆盖 `/api/upstreams`、`/api/upstreams/models/fetch` 和 `/api/upstreams/{upstream_id}/archive`，且不得扩大到 `restore`、`purge` 或其他上游写端点。Bearer 归档 MUST 校验归属：目标上游的 `source.system_api_key_id` 必须等于当前 Key ID，否则 `403`；管理员会话不受此限制。系统 API Key 管理端点继续使用管理员会话 Cookie 与现有同源校验。Bearer 鉴权 MUST NOT 复用 `protect` 的 Cookie 读取路径，也不得让系统 API Key 获得管理员会话的全部权限。
 
 Bearer 中间件 MUST 把 Key 解析为绑定管理员，并在调用现有上游 handler 前注入同一请求上下文；Bearer 写请求的审计 actor MUST 为 `system_api_key:<key_id>`，绑定管理员 ID 写入审计 payload，不得伪造管理员会话。上游创建 MUST 把请求中的 `source` 元数据写入 `upstreams.source`，并合并到审计 payload；服务端 MUST 根据认证路径与 HUB 元数据派生 `source.type`（Cookie → `manual`，System API Key 且带 HUB 元数据 → `hub_companion`，否则 → `system_api_key`），并用已认证 Key 的 ID/name 覆盖 `source.system_api_key_id`/`source.system_api_key_name`，不得信任客户端伪造值。
 
@@ -437,7 +438,7 @@ sequenceDiagram
 
 ## Open Questions
 
-- 市场 listing 的 `id` 是否等于用户项目内的 `channelID`；首版用 `modelIDs` 固定，`channelIDs` 需真实账号验证。
+- ~~市场 listing 的 `id` 是否等于用户项目内的 `channelID`~~：已确认 listing `id` 为 `gid://axonhub/Channel/<n>`，`APIKeyProfileInput.channelIDs` 为 `[Int!]`；脚本取 GID 尾部数字并配合 `channelBindingMode: manual`，真机写入与回读均通过。
 - `ListHUBKeys` MUST 返回 `projectID`；若 HUB 版本不返回，导入 MUST 要求用户选择项目而不是猜测或硬编码 `1`。
 - `apiKeys` 的 `APIKeyWhereInput` 是否支持名称前缀过滤；不支持时客户端过滤。
 - HUB 对市场/GraphQL 的速率限制与自动化条款。

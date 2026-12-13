@@ -1346,6 +1346,7 @@ paths:
       description: 与 DELETE 等价，可携带原因。重复归档幂等。
       security:
         - cookieAuth: []
+        - systemApiKeyAuth: []
       requestBody:
         required: false
         content:

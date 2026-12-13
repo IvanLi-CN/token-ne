@@ -237,28 +237,29 @@ export class MemoryDiagnostics implements DiagnosticsSink {
 export class SettingsStore {
   private readonly listeners = new Set<() => void>();
 
-  constructor(private readonly store: KeyValueStore) {}
+  /** `kv` also holds non-secret UI preferences such as the launcher position. */
+  constructor(readonly kv: KeyValueStore) {}
 
   readonly subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
   };
 
-  readonly getSystemApiKey = (): string | null => this.store.get(STORAGE_KEYS.systemApiKey);
+  readonly getSystemApiKey = (): string | null => this.kv.get(STORAGE_KEYS.systemApiKey);
 
-  readonly diagnosticsEnabled = (): boolean => this.store.get(STORAGE_KEYS.diagnostics) === "1";
+  readonly diagnosticsEnabled = (): boolean => this.kv.get(STORAGE_KEYS.diagnostics) === "1";
 
   setSystemApiKey(value: string | null): void {
     if (value && value.trim()) {
-      this.store.set(STORAGE_KEYS.systemApiKey, value.trim());
+      this.kv.set(STORAGE_KEYS.systemApiKey, value.trim());
     } else {
-      this.store.remove(STORAGE_KEYS.systemApiKey);
+      this.kv.remove(STORAGE_KEYS.systemApiKey);
     }
     this.notify();
   }
 
   setDiagnosticsEnabled(enabled: boolean): void {
-    this.store.set(STORAGE_KEYS.diagnostics, enabled ? "1" : "0");
+    this.kv.set(STORAGE_KEYS.diagnostics, enabled ? "1" : "0");
     this.notify();
   }
 
@@ -284,8 +285,4 @@ export function addPanelHost(): HTMLElement {
   return host;
 }
 
-export function secureSuffix(): string {
-  const bytes = new Uint8Array(3);
-  globalThis.crypto.getRandomValues(bytes);
-  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
-}
+

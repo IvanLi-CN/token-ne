@@ -112,7 +112,7 @@ describe("HubHandoff", () => {
       type: "hub-companion:prefill",
       handoff: id,
       payload: {
-        name: upstreamName("Fast Relay", "key-1"),
+        name: upstreamName("Fast Relay"),
         base_url: "https://hub.linux.do",
         api_key: "hub-llm-secret",
         capabilities: [],

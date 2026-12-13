@@ -39,7 +39,13 @@ export const upstreamListSchema = z.object({ data: z.array(upstreamSchema) });
 export const modelsFetchSchema = z.object({ data: z.array(z.string()) });
 export interface HubKeyProfile {
   activeProfile: string | null;
-  profiles: Array<{ name: string; channelIds: Array<string | number> | null; modelIds: string[] | null }>;
+  profiles: Array<{
+    name: string;
+    channelIds: Array<string | number> | null;
+    /** `manual` is the only mode where channelIds constrain routing. */
+    bindingMode: string | null;
+    modelIds: string[] | null;
+  }>;
 }
 
 export interface HubKey {
