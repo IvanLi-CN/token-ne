@@ -82,22 +82,14 @@ func rollupCommand(args []string) error {
 	}
 	defer repo.Close()
 
-	// The floor is the first whole hour above the minute-accurate prune line.
-	// OldestGatewayHour alone is not enough: ingestion accepts an event whose
-	// occurred_at is arbitrarily old, so one replayed row drags min(occurred_at)
-	// below the real frontier, the clamp below stops applying, and the rebuild
-	// replaces the hour that straddles the prune line with the surviving tail of
-	// its rows. Both bounds are required, so the later one wins.
-	floor, e := repo.OldestGatewayHour(ctx)
+	oldest, e := repo.OldestGatewayHour(ctx)
 	if e != nil {
 		return e
 	}
-	if floor.IsZero() {
+	if oldest.IsZero() {
 		return errors.New("no raw gateway rows survive to re-aggregate")
 	}
-	if retentionFloor := store.RollupCutoff(wall, days); floor.Before(retentionFloor) {
-		floor = retentionFloor
-	}
+	floor := rebuildFloor(oldest, wall, days)
 	if from.Before(floor) {
 		from = floor
 	}
@@ -123,4 +115,19 @@ func rollupCommand(args []string) error {
 	}
 	fmt.Printf("usage rollup rows: %d\n", rows)
 	return nil
+}
+
+// rebuildFloor picks the first hour a rebuild may touch. The hour holding the
+// oldest surviving row is safe when the gateway history simply starts there,
+// and unsafe when it holds the minute-accurate prune line, because that hour
+// was cut in the middle and rebuilding it would replace a complete bucket with
+// the surviving fragment. Ingestion also accepts an arbitrarily old
+// occurred_at, so one replayed row can drag the oldest row below the real
+// frontier; the prune line is the bound that survives that.
+func rebuildFloor(oldest, now time.Time, days int) time.Time {
+	floor := oldest.UTC().Truncate(time.Hour)
+	if retention := store.RollupCutoff(now, days); floor.Before(retention) {
+		return retention
+	}
+	return floor
 }

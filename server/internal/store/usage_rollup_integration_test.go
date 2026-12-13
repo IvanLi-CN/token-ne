@@ -760,6 +760,35 @@ func TestClearRollupMarksKeepsAReRaisedMarkIntegration(t *testing.T) {
 	}
 }
 
+// The oldest surviving row marks the rebuild floor. Returning the next whole
+// hour instead would skip the hour that merely happens to be the first one with
+// gateway traffic, and a manual backfill would never aggregate it before the
+// retention task pruned its rows.
+func TestOldestGatewayHourReturnsTheHourHoldingTheRowIntegration(t *testing.T) {
+	ctx, s := priceTestStore(t)
+	suffix := uuid.NewString()[:8]
+	instance, version := registerUsageSource(t, ctx, s, suffix)
+	model := "rollup-oldest-" + suffix
+	// Far below every other test's rows so it is the global minimum.
+	at := time.Now().UTC().Truncate(time.Hour).AddDate(0, 0, -1000).Add(26 * time.Minute)
+	event := testEvent(instance, version, model, nil, 100, 0, 10)
+	event.OccurredAt = at
+	ingestOne(t, ctx, s, instance, event)
+	t.Cleanup(func() {
+		cleanupCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		_, _ = s.Pool.Exec(cleanupCtx, `delete from usage_events where requested_model = $1`, model)
+	})
+
+	got, err := s.OldestGatewayHour(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := at.Truncate(time.Hour); !got.Equal(want) {
+		t.Fatalf("OldestGatewayHour = %s, want the hour holding the oldest row %s", got, want)
+	}
+}
+
 // The "skip the in-progress hour" rule lives in the SQL predicate, so only a
 // real server can pin its direction: the fake that other ingest tests use
 // matches the query text and passes whichever way the comparison points.

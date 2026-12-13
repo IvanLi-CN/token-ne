@@ -992,12 +992,17 @@ from usage_rollup_hourly where source = 'gateway' and `+where+` group by 1 order
 	})
 }
 
-// OldestGatewayHour returns the first whole hour whose raw gateway rows are all
-// still present, or the zero value when none survive. Callers use it as the
-// floor for a rebuild. The hour holding the oldest surviving row is only partly
-// there — the retention prune cut it at a minute-accurate line — so rebuilding
-// it would delete a complete bucket and re-insert the surviving fragment.
-// Starting one hour later is what keeps a rebuild from shrinking an hour.
+// OldestGatewayHour returns the hour holding the oldest surviving gateway row,
+// or the zero value when none survive. Callers use it as the floor for a
+// rebuild, but only after raising it to the first whole hour above the prune
+// line: the hour that holds the prune line is partly deleted, and rebuilding it
+// would replace a complete bucket with the surviving fragment.
+//
+// The hour itself is returned rather than the next one because the two cases
+// are not the same. When the retention window reaches past the oldest row, that
+// hour is the straddling one and the caller's prune-line floor overrides this
+// value. When the gateway history simply starts mid-hour, nothing was deleted
+// from that hour, and rounding up would drop its requests for good.
 func (s *Store) OldestGatewayHour(ctx context.Context) (time.Time, error) {
 	var at *time.Time
 	if err := s.Pool.QueryRow(ctx, `select min(occurred_at) from usage_events where source = 'gateway'`).Scan(&at); err != nil {
@@ -1006,7 +1011,7 @@ func (s *Store) OldestGatewayHour(ctx context.Context) (time.Time, error) {
 	if at == nil {
 		return time.Time{}, nil
 	}
-	return firstWholeHour(at.UTC()), nil
+	return at.UTC().Truncate(time.Hour), nil
 }
 
 // UsageSources lists every source that has reported usage, with its coverage.
