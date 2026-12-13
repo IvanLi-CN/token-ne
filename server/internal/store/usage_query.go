@@ -766,13 +766,10 @@ func (s *Store) UsageTimeseriesRollup(ctx context.Context, r UsageRange, interva
 	}
 	if interval == "1d" {
 		// The rollup branch reaches back to the whole hour holding From, and a
-		// bucket that straddles local midnight is attributed to the day it starts
-		// on. With a non-whole-hour offset that day can precede From's own, so the
-		// grid has to start there or the point is silently dropped and the trend
-		// disagrees with the summary that counts it.
-		filled := r
-		filled.From = dayGridFrom(points, r.From)
-		return fillUsageDayBuckets(points, filled)
+		// bucket is attributed to the local day of its start. With a non-whole-hour
+		// offset that day can precede From's own, so the fill has to emit it or the
+		// point is silently dropped and the trend disagrees with the summary.
+		return fillUsageDayBuckets(points, r)
 	}
 	return points, nil
 }
@@ -838,17 +835,6 @@ func fiveMinuteIsRaw(from, now time.Time, days int) bool {
 	return !from.Before(RawCutoff(now, days))
 }
 
-// dayGridFrom widens the day grid to cover a point the rollup branch reached
-// back for. The grid otherwise starts at From's own local day, which is later
-// than the day a straddling bucket is attributed to whenever the business
-// offset is not a whole hour, and the point would be dropped.
-func dayGridFrom(points []UsagePoint, from time.Time) time.Time {
-	if len(points) > 0 && points[0].Bucket.Before(from) {
-		return from.UTC().Truncate(time.Hour)
-	}
-	return from
-}
-
 // fillUsageDayBuckets emits a zero point for every idle local day. The API
 // otherwise returns only non-empty groups, which would leave the trend chart
 // with missing days once clients stopped synthesizing a UTC grid.
@@ -865,8 +851,26 @@ func fillUsageDayBuckets(points []UsagePoint, r UsageRange) ([]UsagePoint, error
 	for _, p := range points {
 		byBucket[p.Bucket.Unix()] = p
 	}
-	out := make([]UsagePoint, 0, len(points))
-	for _, day := range dayBucketStarts(r.From, r.To, loc) {
+	starts := dayBucketStarts(r.From, r.To, loc)
+	// The rollup branch reaches back to the whole hour holding From, and a bucket
+	// is attributed to the local day of its start. With a non-whole-hour business
+	// offset that day can precede From's own, so those points lead the grid
+	// instead of being dropped. Deriving the widened start from the offset would
+	// add a day that holds no point whenever the earliest bucket is in From's own
+	// local day but its midnight precedes a mid-day From.
+	lead := 0
+	for lead < len(points) && (len(starts) == 0 || points[lead].Bucket.Before(starts[0])) {
+		lead++
+	}
+	if lead > 0 {
+		leadDays := make([]time.Time, 0, lead)
+		for _, p := range points[:lead] {
+			leadDays = append(leadDays, p.Bucket)
+		}
+		starts = append(leadDays, starts...)
+	}
+	out := make([]UsagePoint, 0, len(starts))
+	for _, day := range starts {
 		if p, ok := byBucket[day.Unix()]; ok {
 			out = append(out, p)
 			continue

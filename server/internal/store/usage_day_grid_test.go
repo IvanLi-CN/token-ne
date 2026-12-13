@@ -6,33 +6,54 @@ import (
 )
 
 // A business offset of +05:30 puts local midnight at 18:30Z, so the rollup hour
-// holding From starts at 18:00Z and belongs to the previous local day. The grid
-// has to reach back to that day or the point carrying the window's first half
-// hour disappears from the trend while the summary still counts it.
-func TestDayGridFromKeepsTheStraddlingDay(t *testing.T) {
-	from := time.Date(2026, 9, 14, 18, 30, 0, 0, time.UTC)
-	straddling := []UsagePoint{{Bucket: time.Date(2026, 9, 13, 18, 30, 0, 0, time.UTC)}}
-	if got := dayGridFrom(straddling, from); !got.Equal(time.Date(2026, 9, 14, 18, 0, 0, 0, time.UTC)) {
-		t.Fatalf("dayGridFrom = %s, want the hour holding from", got)
+// A business offset of +05:30 puts local midnight at 18:30Z. A rollup bucket is
+// attributed to the local day of its start, so the hour holding From can belong
+// to the previous local day and must still appear in the trend.
+func TestFillUsageDayBucketsLeadsWithTheStraddlingDay(t *testing.T) {
+	from := time.Date(2026, 9, 14, 18, 40, 0, 0, time.UTC) // 00:10 IST
+	to := from.Add(48 * time.Hour)
+	straddling := UsagePoint{Bucket: time.Date(2026, 9, 13, 18, 30, 0, 0, time.UTC)}
+	straddling.Requests = 7
+	r := UsageRange{From: from, To: to, Timezone: "Asia/Kolkata"}
+	got, err := fillUsageDayBuckets([]UsagePoint{straddling}, r)
+	if err != nil {
+		t.Fatal(err)
 	}
-	// No point before from: the grid stays exactly at the requested start, so a
-	// whole-hour offset never grows an extra day.
-	if got := dayGridFrom(nil, from); !got.Equal(from) {
-		t.Fatalf("dayGridFrom(no points) = %s, want %s", got, from)
-	}
-	inside := []UsagePoint{{Bucket: time.Date(2026, 9, 14, 18, 30, 0, 0, time.UTC)}}
-	if got := dayGridFrom(inside, from); !got.Equal(from) {
-		t.Fatalf("dayGridFrom(point at from's day) = %s, want %s", got, from)
+	if len(got) == 0 || !got[0].Bucket.Equal(straddling.Bucket) || got[0].Requests != 7 {
+		t.Fatalf("first bucket = %+v, want the straddling day with 7 requests", got)
 	}
 }
 
-// The widened grid must actually emit the straddling point instead of a zero.
+// A point in From's own local day has a midnight before a mid-day From, but the
+// grid must not reach back a day for it: doing so fabricates an empty leading
+// day outside [from,to) whenever the offset is not a whole hour.
+func TestFillUsageDayBucketsDoesNotInventADay(t *testing.T) {
+	from := time.Date(2026, 9, 14, 18, 40, 0, 0, time.UTC) // 00:10 IST on the 15th
+	to := from.Add(24 * time.Hour)
+	sameDay := UsagePoint{Bucket: time.Date(2026, 9, 14, 18, 30, 0, 0, time.UTC)} // IST midnight, the 15th
+	sameDay.Requests = 3
+	r := UsageRange{From: from, To: to, Timezone: "Asia/Kolkata"}
+	got, err := fillUsageDayBuckets([]UsagePoint{sameDay}, r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) == 0 || !got[0].Bucket.Equal(sameDay.Bucket) || got[0].Requests != 3 {
+		t.Fatalf("first bucket = %+v, want the point in from's own local day", got)
+	}
+	for _, p := range got {
+		if p.Bucket.Before(sameDay.Bucket) {
+			t.Fatalf("grid invented the earlier day %s", p.Bucket)
+		}
+	}
+}
+
+// The straddling point must be emitted instead of a zero.
 func TestFillUsageDayBucketsEmitsTheStraddlingDay(t *testing.T) {
 	from := time.Date(2026, 9, 14, 18, 30, 0, 0, time.UTC)
 	to := from.Add(48 * time.Hour)
 	straddling := UsagePoint{Bucket: time.Date(2026, 9, 13, 18, 30, 0, 0, time.UTC)}
 	straddling.Requests = 7
-	r := UsageRange{From: dayGridFrom([]UsagePoint{straddling}, from), To: to, Timezone: "Asia/Kolkata"}
+	r := UsageRange{From: from, To: to, Timezone: "Asia/Kolkata"}
 	got, err := fillUsageDayBuckets([]UsagePoint{straddling}, r)
 	if err != nil {
 		t.Fatal(err)
