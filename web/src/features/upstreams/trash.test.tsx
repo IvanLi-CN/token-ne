@@ -17,7 +17,7 @@ const archived: UpstreamTrash = {
   api_key_hint: "****1111",
   enabled: true,
   capabilities_revision: 2,
-  models: [{ upstream_model_id: "provider-example", model_id: "example", enabled: true }],
+  models: [{ upstream_model_id: "provider-example", model_id: "example", tier: "standard" }],
   created_at: timestamp,
   updated_at: timestamp,
   archived_at: "2026-11-30T08:00:00Z",

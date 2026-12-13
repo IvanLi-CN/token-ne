@@ -1,7 +1,7 @@
 use super::egress;
 use crate::config::{
     Config, DownstreamKey, MatchType, Model, ModelKind, PolicyAction, Upstream, UpstreamModel,
-    WireProtocol,
+    UpstreamTier, WireProtocol,
 };
 use crate::glob;
 
@@ -134,6 +134,7 @@ pub fn policy_allows(config: &Config, upstream_id: &str, model_id: &str) -> bool
 pub struct Candidate<'a> {
     pub upstream: &'a Upstream,
     pub capability: &'a UpstreamModel,
+    pub tier: UpstreamTier,
 }
 pub fn candidates<'a>(
     config: &'a Config,
@@ -146,30 +147,32 @@ pub fn candidates<'a>(
     let mut pool: Vec<_> = config
         .upstream_models
         .iter()
-        .filter(|r| r.model_id == model_id && r.enabled)
+        .filter(|r| r.model_id == model_id)
         .filter(|r| upstream_id.is_none_or(|id| id == r.upstream_id))
         .filter(|r| policy_allows(config, &r.upstream_id, model_id))
         .filter_map(|r| {
-            config
+            let upstream = config
                 .upstreams
                 .iter()
-                .find(|u| u.id == r.upstream_id && u.routable() && egress::routable(config, u))
-                .map(|u| Candidate {
-                    upstream: u,
-                    capability: r,
-                })
+                .find(|u| u.id == r.upstream_id && egress::routable(config, u))?;
+            let tier = r.effective_tier(upstream, config.config_schema_version);
+            tier.routable().then_some(Candidate {
+                upstream,
+                capability: r,
+                tier,
+            })
         })
         .collect();
     // 档位是唯一的手工顺序；同档位内保持上游 ID 与上游模型 ID 的稳定升序。
     // 亲和目标、MRU 与 Affinity rank 在请求级再调整顺序。
     pool.sort_by(|a, b| {
         (
-            a.upstream.tier().rank(),
+            a.tier.rank(),
             a.upstream.id.as_str(),
             a.capability.upstream_model_id.as_str(),
         )
             .cmp(&(
-                b.upstream.tier().rank(),
+                b.tier.rank(),
                 b.upstream.id.as_str(),
                 b.capability.upstream_model_id.as_str(),
             ))
@@ -191,26 +194,39 @@ pub fn exclusions(
         .iter()
         .filter(|binding| binding.model_id == model_id)
     {
-        let reason = if scope.is_some_and(|scope| scope != binding.upstream_id) {
-            Some("scope_excluded")
-        } else if !binding.enabled {
-            Some("binding_disabled")
-        } else if !policy_allows(config, &binding.upstream_id, model_id) {
-            Some("policy_denied")
-        } else if !config
+        let upstream = config
             .upstreams
             .iter()
-            .any(|upstream| upstream.id == binding.upstream_id && upstream.enabled)
-        {
-            Some("upstream_disabled")
-        } else if !config.upstreams.iter().any(|upstream| {
-            upstream.id == binding.upstream_id && egress::routable(config, upstream)
-        }) {
+            .find(|upstream| upstream.id == binding.upstream_id);
+        let binding_routable = upstream.is_some_and(|upstream| {
+            binding
+                .effective_tier(upstream, config.config_schema_version)
+                .routable()
+        });
+        let reason = if scope.is_some_and(|scope| scope != binding.upstream_id) {
+            Some("scope_excluded")
+        } else if !binding_routable {
+            // Schema 4 distinguishes an explicit binding override from an
+            // inherited upstream default; older schemas only have the boolean.
+            let explicit_disabled = if config.config_schema_version >= 4 {
+                binding.tier.is_some()
+            } else {
+                !binding.enabled
+            };
+            if explicit_disabled {
+                Some("binding_disabled")
+            } else {
+                Some("upstream_disabled")
+            }
+        } else if !policy_allows(config, &binding.upstream_id, model_id) {
+            Some("policy_denied")
+        } else if !egress::routable(
+            config,
+            upstream.expect("binding_routable implies an upstream"),
+        ) {
             Some("proxy_unavailable")
         } else if endpoint.protocol().is_none()
-            && config.upstreams.iter().any(|upstream| {
-                upstream.id == binding.upstream_id && upstream.wire_protocol.is_some()
-            })
+            && upstream.is_some_and(|upstream| upstream.wire_protocol.is_some())
         {
             Some("protocol_mismatch")
         } else {
@@ -289,10 +305,11 @@ pub fn visible_models<'a>(config: &'a Config, key: &DownstreamKey) -> Vec<&'a Mo
                 && allowed(key, &m.model_id)
                 && config.upstream_models.iter().any(|r| {
                     r.model_id == m.model_id
-                        && r.enabled
                         && policy_allows(config, &r.upstream_id, &m.model_id)
                         && config.upstreams.iter().any(|u| {
-                            u.id == r.upstream_id && u.routable() && egress::routable(config, u)
+                            u.id == r.upstream_id
+                                && r.effective_tier(u, config.config_schema_version).routable()
+                                && egress::routable(config, u)
                         })
                 })
         })

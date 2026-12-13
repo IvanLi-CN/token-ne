@@ -453,6 +453,7 @@ type LiveCandidate struct {
 	UpstreamModelID string
 	BindingEnabled  bool
 	UpstreamEnabled bool
+	BindingTier     *string
 	ProxyID         *string
 	ProxyEnabled    bool
 	ProxyEffective  bool
@@ -465,7 +466,7 @@ func (s *Store) LiveRoutingCandidates(ctx context.Context, models []string) (map
 	if len(models) == 0 {
 		return out, nil
 	}
-	rows, err := s.Pool.Query(ctx, `select m.model_id,m.upstream_id::text,m.upstream_model_id,m.enabled,u.enabled,
+	rows, err := s.Pool.Query(ctx, `select m.model_id,m.upstream_id::text,m.upstream_model_id,m.tier,u.tier,
  u.egress_proxy_id::text,coalesce(ep.enabled,true) and ep.retired_at is null,
  coalesce(ep.enabled and ep.runtime_state in ('ready','swapping'),true) and ep.retired_at is null,coalesce(ep.runtime_state,'')
  from upstream_models m join upstreams u on u.id=m.upstream_id
@@ -501,10 +502,15 @@ func (s *Store) LiveRoutingCandidates(ctx context.Context, models []string) (map
 	prows.Close()
 	for rows.Next() {
 		var c LiveCandidate
-		if e := rows.Scan(&c.ModelID, &c.UpstreamID, &c.UpstreamModelID, &c.BindingEnabled, &c.UpstreamEnabled,
+		var bindingTier *string
+		var upstreamTier string
+		if e := rows.Scan(&c.ModelID, &c.UpstreamID, &c.UpstreamModelID, &bindingTier, &upstreamTier,
 			&c.ProxyID, &c.ProxyEnabled, &c.ProxyEffective, &c.ProxyRuntime); e != nil {
 			return nil, e
 		}
+		c.BindingEnabled = TierRoutable(BindingTier(upstreamTier, bindingTier))
+		c.UpstreamEnabled = TierRoutable(upstreamTier)
+		c.BindingTier = bindingTier
 		p := policies[c.UpstreamID]
 		c.PolicyAllowed = true
 		if p.defaultAction == "deny" && !matchesAny(p.allow, c.ModelID) {

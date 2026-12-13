@@ -5,7 +5,7 @@
 ## Context and Scope
 
 - Context: 当前一级导航为 7 项，实时是 `/live` 单页内的五个二级视图（概览/会话/记录/分析/运行态）；请求页与实时记录、统计页与实时分析、上游管理页与实时上游网格分别维护相似界面。owner 要求把实时能力提升到一级导航，同时通过合并相似模块和降级管理模块减少导航层级，并让上游界面支持实时、列表及未来更多展示形式。
-- In scope: 一级导航、页面归属、路由与重定向、共享实时工作区与单 SSE 连接、总览/记录/分析的实时与历史范围、上游界面的实时/列表展示形式、系统 → 访问密钥、命令面板/移动抽屉/页面标题、兼容深链、测试与文档。
+- In scope: 一级导航、页面归属、路由与重定向、共享实时工作区与单 SSE 连接、总览/记录/分析的实时与历史范围、上游界面的实时/列表展示形式与模型展示形式入口（看板行为见 `../upstream-tier-board/SPEC.md`）、系统 → 访问密钥、命令面板/移动抽屉/页面标题、兼容深链、测试与文档。
 - Out of scope: 后端 API、SSE topic 与数据契约变更；请求/响应正文；会话历史检索；上游运行态详情与配置编辑页的合并；列偏好跨模式合并；权限/RBAC；新的实时指标；移动端原生能力。
 
 ## Terms and Interfaces
@@ -15,7 +15,7 @@
 - **Live scope** (实时范围): 同时具有实时与历史两侧的页面中的实时侧；用于总览与分析。
 - **Records** (记录): 合并 **Live records** 与 **Request log** 的页面；不是 **Request** 的同义词。
 - **Upstream surface** (上游界面): 一级导航“上游”承载的界面；包含运行态与管理，并以 **Presentation** 区分。
-- **Presentation** (展示形式): 上游界面中可 URL 寻址的形态，当前为实时与列表；不是 **Live view**。
+- **Presentation** (展示形式): 上游界面中可 URL 寻址的形态，当前为实时、列表与模型；不是 **Live view**。
 - **Access keys page** (访问密钥): 系统子导航中的一级页面，页内依次包含系统 API Key 与下游密钥两个区块；两个子项是页内锚点。
 - **Downstream keys section** (下游密钥): **Access keys page** 中的下游 Key 管理区块；不是独立页面。
 - Interfaces:
@@ -24,7 +24,7 @@
   - `/live/records`：记录；`mode=live|history`。
   - `/live/analytics`：分析；`scope=live|history`。
   - `/live/operations`：运行态。
-  - `/upstreams`：上游；`presentation=live|list`。
+  - `/upstreams`：上游；`presentation=live|list|model`。
   - `/system/access-keys`：系统 → 访问密钥（系统 API Key / 下游密钥）。
   - `/system/downstream-keys`：旧路径，重定向到 `/system/access-keys#downstream-keys`。
   - `/live/conversations/:downstream_key_id/:prompt_cache_key`：会话详情。
@@ -117,17 +117,18 @@
 ### REQ-NAV-008
 
 - 上游 MUST 保留为一级导航，位于 `/upstreams`；MUST NOT 与会话合并。
-- 上游界面 MUST 提供 **Presentation**：`presentation=live|list`，默认实时；一级导航进入 MUST 使用 `?presentation=live`。
+- 上游界面 MUST 提供 **Presentation**：`presentation=live|list|model`，默认实时；一级导航进入 MUST 使用 `?presentation=live`。
 - 实时展示形式 MUST 复用上游运行态网格：启用状态、代理运行态、绑定模型数、5m/1h 请求与成功/失败、最后错误与最近测试；点击卡片 MUST 进入 `/live/upstreams/:upstream_id`。
 - 列表展示形式 MUST 复用原 Upstreams 管理表：名称、base URL、认证方式、启用、绑定数量、最近测试结果，并保留创建、回收站、同步全部目录、编辑与删除入口；点击行 MUST 进入 `/upstreams/:upstream_id/edit`。
+- 模型展示形式 MUST 由 `../upstream-tier-board/SPEC.md` 定义：行是系统模型、列是 **Binding tier**，芯片是绑定该模型的上游；拖动 MUST 只改该 `(上游, 系统模型)` 的绑定档位，MUST NOT 在看板内增删绑定。
 - 上游运行态详情 `/live/upstreams/:upstream_id` 的返回 MUST 回到 `/upstreams?presentation=live`；会话详情返回 `/live/sessions`。
 - `/upstreams` 无 `presentation` 时 MUST 重定向到 `?presentation=list`，保留旧管理书签的落点；`/upstreams/new`、`/upstreams/:upstream_id/edit`、`/upstreams/trash` MUST 保持为管理路由。
 - 展示形式 MUST 写入 URL，刷新、前进/后退与分享 MUST 恢复同一形式；新增展示形式 MUST NOT 改变一级导航，只在上游界面内增加一个可寻址选项。
 - 会话页 MUST NOT 再提供上游子视图；旧 `work_set=upstreams` MUST 重定向到实时展示形式。
-- 命令面板 MUST 提供“上游 / 实时”和“上游 / 列表”两个目的地。
+- 命令面板 MUST 提供“上游 / 实时”“上游 / 列表”和“上游 / 模型”三个目的地。
 - 本需求 MUST NOT 把运行态详情与配置编辑页合并为同一页；两者仍是不同路由。
 - Inputs: `presentation`、`live.upstreams`、上游管理 API、旧 `work_set` 参数。
-- Outputs: 一级上游界面、两种展示形式、可恢复 URL 与兼容管理路由。
+- Outputs: 一级上游界面、三种展示形式、可恢复 URL 与兼容管理路由。
 - covers: `../../prd.md#fr-12-管理-web`
 
 ### REQ-NAV-009
@@ -222,8 +223,8 @@
 
 ### VER-NAV-008
 
-- Method: 渲染 `/upstreams`，切换 `presentation=live|list`；访问旧 `/upstreams`、创建/编辑/回收站；点击实时卡片与列表行；构造未来展示形式的测试替身。
-- Pass condition: 实时/列表内容与 URL 正确；旧 `/upstreams` 落到列表；管理动作仍可用；卡片进运行态详情、行进编辑页；新增展示形式不改一级导航。
+- Method: 渲染 `/upstreams`，切换 `presentation=live|list|model`；访问旧 `/upstreams`、创建/编辑/回收站；点击实时卡片与列表行；确认模型展示形式入口可寻址。
+- Pass condition: 三种展示形式入口与 URL 正确；旧 `/upstreams` 落到列表；管理动作仍可用；卡片进运行态详情、行进编辑页；新增展示形式不改一级导航；看板内容与拖动由 `../upstream-tier-board/SPEC.md` 的 `VER-UTB-007` 与 `VER-UTB-008` 覆盖。
 - covers: `REQ-NAV-008`
 
 ### VER-NAV-009
@@ -246,8 +247,9 @@
 
 ## Related ADRs
 
-- [ADR 0050: 一级导航收敛为七个目标页](../../adr/0050-top-level-navigation-convergence.md)
 - [ADR 0020: 系统 → 模型承载清单、路由与价格](../../adr/0020-model-config-under-system.md)
 - [ADR 0022: 实时管理面采用单 SSE 通道](../../adr/0022-live-sse-with-core-active-snapshot.md)
 - [ADR 0043: 记录表列偏好保存在浏览器侧并由共享列注册表服务](../../adr/0043-record-table-column-preferences.md)
 - [ADR 0047: 实时记录在前端合并活跃快照与终态记录](../../adr/0047-live-records-merge-active-client-side.md)
+- [ADR 0050: 一级导航收敛为七个目标页](../../adr/0050-top-level-navigation-convergence.md)
+- [ADR 0052: 绑定档位以上游档位为缺省](../../adr/0052-binding-tier-default-and-override.md)

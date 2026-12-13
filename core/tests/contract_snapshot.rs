@@ -242,3 +242,40 @@ async fn push_accepts_the_positive_snapshot_idempotently() {
     assert!(state.ready());
     assert_eq!(state.snapshot().unwrap().config.model_routes.len(), 2);
 }
+
+#[tokio::test]
+async fn push_accepts_a_schema_four_binding_tier() {
+    let state = CoreState::new(
+        INSTANCE.into(),
+        StateOptions {
+            validation: ValidationOptions {
+                allow_insecure_upstreams: true,
+            },
+            ..StateOptions::default()
+        },
+    );
+    let app = router(ServerState::new(state.clone(), "control-secret".into()));
+    let mut value: Value = serde_json::from_str(POSITIVE).unwrap();
+    value["config_schema_version"] = 4.into();
+    value["upstream_models"][0]["tier"] = json!("primary");
+    let body = serde_json::to_vec(&value).unwrap();
+    let revision = value["revision"].to_string();
+    let request = Request::builder()
+        .method("PUT")
+        .uri("/internal/v1/config")
+        .header("authorization", "Bearer control-secret")
+        .header("x-token-ne-protocol-version", "1")
+        .header("x-token-ne-request-id", uuid::Uuid::now_v7().to_string())
+        .header("x-token-ne-instance-id", INSTANCE)
+        .header("x-token-ne-config-revision", revision)
+        .header("content-type", "application/json")
+        .body(Body::from(body))
+        .unwrap();
+    let response = app.clone().oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let snapshot = state.snapshot().unwrap();
+    assert_eq!(
+        snapshot.config.upstream_models[0].tier,
+        Some(token_ne_core::config::UpstreamTier::Primary)
+    );
+}

@@ -433,6 +433,23 @@ pub struct UpstreamModel {
     // 上游真正上报的模型 ID；请求按它发往上游。
     pub upstream_model_id: String,
     pub enabled: bool,
+    /// 绑定档位覆盖；`None` 继承上游档位。schema 4 总是携带该键（null 表示
+    /// 继承），schema 2/3 省略它并沿用 `enabled`。
+    #[serde(default)]
+    pub tier: Option<UpstreamTier>,
+}
+
+impl UpstreamModel {
+    /// 绑定的有效档位。schema 4 使用绑定覆盖，否则沿用旧 `enabled` 语义。
+    pub fn effective_tier(&self, upstream: &Upstream, schema: u32) -> UpstreamTier {
+        if schema >= 4 {
+            self.tier.unwrap_or_else(|| upstream.tier())
+        } else if self.enabled {
+            upstream.tier()
+        } else {
+            UpstreamTier::Disabled
+        }
+    }
 }
 #[derive(Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]

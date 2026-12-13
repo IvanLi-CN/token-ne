@@ -41,13 +41,17 @@ func bindingTestCleanup(t *testing.T, ctx context.Context, s *Store, upstreamID 
 
 func bindingRow(t *testing.T, ctx context.Context, s *Store, upstreamID, modelID string) (name string, enabled bool, archived *time.Time, archivedBy, reason *string, catalog *string) {
 	t.Helper()
+	var tier *string
+	var upstreamTier string
 	err := s.Pool.QueryRow(ctx, `
-select upstream_model_id,enabled,archived_at,archived_by,archive_reason,catalog_model_id
-from upstream_models where upstream_id=$1 and model_id=$2`, upstreamID, modelID).
-		Scan(&name, &enabled, &archived, &archivedBy, &reason, &catalog)
+select m.upstream_model_id,m.tier,u.tier,m.archived_at,m.archived_by,m.archive_reason,m.catalog_model_id
+from upstream_models m join upstreams u on u.id=m.upstream_id
+where m.upstream_id=$1 and m.model_id=$2`, upstreamID, modelID).
+		Scan(&name, &tier, &upstreamTier, &archived, &archivedBy, &reason, &catalog)
 	if err != nil {
 		t.Fatal(err)
 	}
+	enabled = TierRoutable(BindingTier(upstreamTier, tier))
 	return name, enabled, archived, archivedBy, reason, catalog
 }
 
@@ -82,8 +86,8 @@ func TestUpstreamBindingTombstoneAndReviveIntegration(t *testing.T) {
 	}
 
 	if _, err := save([]Capability{
-		{UpstreamModelID: "a-name", ModelID: modelA, Enabled: true},
-		{UpstreamModelID: "b-name", ModelID: modelB, Enabled: true},
+		{UpstreamModelID: "a-name", ModelID: modelA, Tier: new(TierStandard)},
+		{UpstreamModelID: "b-name", ModelID: modelB, Tier: new(TierStandard)},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -97,7 +101,7 @@ func TestUpstreamBindingTombstoneAndReviveIntegration(t *testing.T) {
 	}
 
 	// Removing B tombstones the row instead of deleting it.
-	if _, err := save([]Capability{{UpstreamModelID: "a-name", ModelID: modelA, Enabled: true}}); err != nil {
+	if _, err := save([]Capability{{UpstreamModelID: "a-name", ModelID: modelA, Tier: new(TierStandard)}}); err != nil {
 		t.Fatal(err)
 	}
 	name, enabled, archived, archivedBy, reason, _ := bindingRow(t, ctx, s, upstreamID, modelB)
@@ -127,8 +131,8 @@ func TestUpstreamBindingTombstoneAndReviveIntegration(t *testing.T) {
 
 	// Re-adding B revives the same row even though its upstream name changed.
 	if _, err := save([]Capability{
-		{UpstreamModelID: "a-name", ModelID: modelA, Enabled: true},
-		{UpstreamModelID: "b-new", ModelID: modelB, Enabled: true},
+		{UpstreamModelID: "a-name", ModelID: modelA, Tier: new(TierStandard)},
+		{UpstreamModelID: "b-new", ModelID: modelB, Tier: new(TierStandard)},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -152,12 +156,12 @@ func TestUpstreamBindingTombstoneAndReviveIntegration(t *testing.T) {
 	}
 
 	// A tombstone keeps its name while another model takes the same name live.
-	if _, err := save([]Capability{{UpstreamModelID: "a-name", ModelID: modelA, Enabled: true}}); err != nil {
+	if _, err := save([]Capability{{UpstreamModelID: "a-name", ModelID: modelA, Tier: new(TierStandard)}}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := save([]Capability{
-		{UpstreamModelID: "a-name", ModelID: modelA, Enabled: true},
-		{UpstreamModelID: "b-new", ModelID: modelC, Enabled: true},
+		{UpstreamModelID: "a-name", ModelID: modelA, Tier: new(TierStandard)},
+		{UpstreamModelID: "b-new", ModelID: modelC, Tier: new(TierStandard)},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -172,8 +176,8 @@ func TestUpstreamBindingTombstoneAndReviveIntegration(t *testing.T) {
 
 	// Two live rows may share one upstream model name.
 	if _, err := save([]Capability{
-		{UpstreamModelID: "dup", ModelID: modelA, Enabled: true},
-		{UpstreamModelID: "dup", ModelID: modelC, Enabled: true},
+		{UpstreamModelID: "dup", ModelID: modelA, Tier: new(TierStandard)},
+		{UpstreamModelID: "dup", ModelID: modelC, Tier: new(TierStandard)},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -222,7 +226,7 @@ func TestCatalogImportRevivesArchivedBindingIntegration(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := s.Pool.Exec(ctx, `
-update upstream_models set upstream_model_id='a-renamed',enabled=true,updated_at=now()
+update upstream_models set upstream_model_id='a-renamed',tier='standard',updated_at=now()
 where upstream_id=$1 and model_id=$2`, upstreamID, modelA); err != nil {
 		t.Fatal(err)
 	}
@@ -313,7 +317,7 @@ where upstream_id=$1 and model_id=$2`, upstreamID, modelA); err != nil {
 	if _, err := s.Pool.Exec(ctx, "delete from upstream_models where upstream_id=$1 and model_id=$2", upstreamID, modelB); err != nil {
 		t.Fatal(err)
 	}
-	if err := save([]Capability{{UpstreamModelID: "c-name", ModelID: modelC, Enabled: true}}); err != nil {
+	if err := save([]Capability{{UpstreamModelID: "c-name", ModelID: modelC, Tier: new(TierStandard)}}); err != nil {
 		t.Fatal(err)
 	}
 	if err := save(nil); err != nil {
@@ -368,22 +372,22 @@ func TestUpstreamBindingsRequireLiveModelsIntegration(t *testing.T) {
 	}
 
 	if err := save([]Capability{
-		{UpstreamModelID: "live-name", ModelID: liveModel, Enabled: true},
-		{UpstreamModelID: "archived-name", ModelID: archivedModel, Enabled: true},
+		{UpstreamModelID: "live-name", ModelID: liveModel, Tier: new(TierStandard)},
+		{UpstreamModelID: "archived-name", ModelID: archivedModel, Tier: new(TierStandard)},
 	}); err != nil {
 		t.Fatalf("initial live save: %v", err)
 	}
 	// Remove archivedModel's binding, then archive the model. Re-adding the
 	// tombstone is a revive and must require a live model.
-	if err := save([]Capability{{UpstreamModelID: "live-name", ModelID: liveModel, Enabled: true}}); err != nil {
+	if err := save([]Capability{{UpstreamModelID: "live-name", ModelID: liveModel, Tier: new(TierStandard)}}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.ArchiveModel(ctx, archivedModel, nil, audit("model.archive", archivedModel)); err != nil {
 		t.Fatal(err)
 	}
 	err := save([]Capability{
-		{UpstreamModelID: "live-name", ModelID: liveModel, Enabled: true},
-		{UpstreamModelID: "archived-name", ModelID: archivedModel, Enabled: true},
+		{UpstreamModelID: "live-name", ModelID: liveModel, Tier: new(TierStandard)},
+		{UpstreamModelID: "archived-name", ModelID: archivedModel, Tier: new(TierStandard)},
 	})
 	var field *FieldError
 	if !errors.Is(err, ErrConflict) || !errors.As(err, &field) || field.Path != "models" {
@@ -417,7 +421,7 @@ select count(*) from upstream_models where upstream_id=$1 and model_id=$2 and ar
 	if _, err := s.ArchiveModel(ctx, liveModel, nil, audit("model.archive", liveModel)); err != nil {
 		t.Fatal(err)
 	}
-	if err := save([]Capability{{UpstreamModelID: "live-still", ModelID: liveModel, Enabled: true}}); err != nil {
+	if err := save([]Capability{{UpstreamModelID: "live-still", ModelID: liveModel, Tier: new(TierStandard)}}); err != nil {
 		t.Fatalf("existing binding on an archived model: %v", err)
 	}
 	if name, _, archived, _, _, _ = bindingRow(t, ctx, s, upstreamID, liveModel); archived != nil || name != "live-still" {
@@ -435,7 +439,7 @@ select count(*) from upstream_models where upstream_id=$1 and model_id=$2 and ar
 	if err != nil {
 		t.Fatal(err)
 	}
-	in.Models = []Capability{{UpstreamModelID: "live-still", ModelID: liveModel, Enabled: true}}
+	in.Models = []Capability{{UpstreamModelID: "live-still", ModelID: liveModel, Tier: new(TierStandard)}}
 	_, _, err = s.SaveUpstreamPhaseTwo(ctx, in, revisions[upstreamID], audit("upstream.update", upstreamID), true)
 	field = nil
 	if !errors.Is(err, ErrConflict) || !errors.As(err, &field) || field.Path != "upstream" {
@@ -480,11 +484,11 @@ func TestCatalogImportPreservesArchivedBindingNameIntegration(t *testing.T) {
 		return err
 	}
 
-	if err := save([]Capability{{UpstreamModelID: "a-name", ModelID: modelA, Enabled: true}}); err != nil {
+	if err := save([]Capability{{UpstreamModelID: "a-name", ModelID: modelA, Tier: new(TierStandard)}}); err != nil {
 		t.Fatal(err)
 	}
 	// B takes A's name while A is removed; the tombstone keeps its name.
-	if err := save([]Capability{{UpstreamModelID: "a-name", ModelID: modelB, Enabled: true}}); err != nil {
+	if err := save([]Capability{{UpstreamModelID: "a-name", ModelID: modelB, Tier: new(TierStandard)}}); err != nil {
 		t.Fatal(err)
 	}
 	name, _, archived, _, _, _ := bindingRow(t, ctx, s, upstreamID, modelA)
@@ -507,7 +511,7 @@ func TestCatalogImportPreservesArchivedBindingNameIntegration(t *testing.T) {
 
 	// Archive A again while B keeps the same preserved name. Reviving A must
 	// accept the genuinely repeated live name instead of reporting a conflict.
-	if err := save([]Capability{{UpstreamModelID: "a-name", ModelID: modelB, Enabled: true}}); err != nil {
+	if err := save([]Capability{{UpstreamModelID: "a-name", ModelID: modelB, Tier: new(TierStandard)}}); err != nil {
 		t.Fatal(err)
 	}
 	if name, _, archived, _, _, _ = bindingRow(t, ctx, s, upstreamID, modelA); archived == nil || name != "a-name" {
@@ -524,5 +528,49 @@ func TestCatalogImportPreservesArchivedBindingNameIntegration(t *testing.T) {
 	}
 	if name, _, archived, _, _, _ = bindingRow(t, ctx, s, upstreamID, modelB); archived != nil || name != "a-name" {
 		t.Fatalf("live holder changed: %q archived=%v", name, archived)
+	}
+}
+
+func TestSetBindingTierIntegration(t *testing.T) {
+	ctx, s := priceTestStore(t)
+	suffix := uuid.NewString()[:8]
+	upstreamID := addUpstream(t, ctx, s, "tier-up-"+suffix)
+	modelID := "tier-model-" + suffix
+	testModel(t, ctx, s, modelID, Billing{})
+	bindingTestCleanup(t, ctx, s, upstreamID, []string{modelID})
+	if _, err := s.Pool.Exec(ctx, `insert into upstream_models(upstream_id,upstream_model_id,model_id,tier)
+values($1,$2,$3,'standard')`, upstreamID, "tier-"+suffix, modelID); err != nil {
+		t.Fatal(err)
+	}
+	audit := func() Audit {
+		return Audit{Actor: "tester", Action: "upstream.binding.tier", TargetType: "upstream", TargetID: &upstreamID}
+	}
+	tier := "primary"
+	updated, err := s.SetBindingTier(ctx, upstreamID, modelID, &tier, 1, audit())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var revision int64
+	if err = s.Pool.QueryRow(ctx, "select capabilities_revision from upstreams where id=$1", upstreamID).Scan(&revision); err != nil {
+		t.Fatal(err)
+	}
+	if revision != 2 || len(updated.Models) != 1 || updated.Models[0].Tier == nil || *updated.Models[0].Tier != TierPrimary {
+		t.Fatalf("set tier = %+v", updated)
+	}
+	if _, err = s.SetBindingTier(ctx, upstreamID, modelID, &tier, 1, audit()); !errors.Is(err, ErrCapabilitiesRevisionStale) {
+		t.Fatalf("stale set tier = %v", err)
+	}
+	updated, err = s.SetBindingTier(ctx, upstreamID, modelID, nil, 2, audit())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = s.Pool.QueryRow(ctx, "select capabilities_revision from upstreams where id=$1", upstreamID).Scan(&revision); err != nil {
+		t.Fatal(err)
+	}
+	if revision != 3 || len(updated.Models) != 1 || updated.Models[0].Tier != nil {
+		t.Fatalf("clear tier = %+v", updated)
+	}
+	if _, err = s.SetBindingTier(ctx, upstreamID, "missing", &tier, 3, audit()); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("missing binding = %v", err)
 	}
 }

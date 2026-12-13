@@ -174,12 +174,17 @@ func (s *Snapshots) Build(ctx context.Context, instance string, override bool) (
   'billing',jsonb_build_object('input_usd_per_mtok',input_usd_per_mtok,'cached_input_usd_per_mtok',cached_input_usd_per_mtok,'output_usd_per_mtok',output_usd_per_mtok)) order by model_id),'[]') from models where archived_at is null),
 	 (select coalesce(jsonb_agg(jsonb_build_object('id',id,'name',name,'base_url',base_url,'auth_style',auth_style,'enabled',enabled,'tier',tier,'connect_timeout_ms',connect_timeout_ms,'first_byte_timeout_ms',first_byte_timeout_ms,'idle_timeout_ms',idle_timeout_ms,'image_max_attempts',image_max_attempts,'egress_proxy_id',egress_proxy_id,'request_compression_algorithm',request_compression_algorithm,'wire_protocol',wire_protocol,'compatibility',compatibility,
   'cipher',encode(api_key_ciphertext,'base64'),'nonce',encode(api_key_nonce,'base64')) order by id),'[]') from upstreams where archived_at is null),
- (select coalesce(jsonb_agg(jsonb_build_object('upstream_id',m.upstream_id,'model_id',m.model_id,'upstream_model_id',m.upstream_model_id,'enabled',m.enabled) order by m.upstream_id,m.upstream_model_id,m.model_id),'[]') from upstream_models m join upstreams u on u.id=m.upstream_id join models lm on lm.model_id=m.model_id and lm.archived_at is null where u.archived_at is null and m.archived_at is null)`).Scan(&c.Keys, &c.Models, &entries, &c.Capabilities)
+ (select coalesce(jsonb_agg(jsonb_build_object('upstream_id',m.upstream_id,'model_id',m.model_id,'upstream_model_id',m.upstream_model_id,'enabled',coalesce(m.tier,u.tier) in ('primary','standard','last_resort'),'tier',m.tier) order by m.upstream_id,m.upstream_model_id,m.model_id),'[]') from upstream_models m join upstreams u on u.id=m.upstream_id join models lm on lm.model_id=m.model_id and lm.archived_at is null where u.archived_at is null and m.archived_at is null)`).Scan(&c.Keys, &c.Models, &entries, &c.Capabilities)
 	if e != nil {
 		return Snapshot{}, e
 	}
 	if e = json.Unmarshal(entries, &encrypted); e != nil {
 		return Snapshot{}, errors.New("invalid stored upstream data")
+	}
+	var bindingGated bool
+	c.Capabilities, bindingGated, e = applyBindingTierCompatibility(c.Capabilities, encrypted, schema)
+	if e != nil {
+		return Snapshot{}, e
 	}
 	imageActive := imagePublish
 	if imageActive {
@@ -205,6 +210,7 @@ func (s *Snapshots) Build(ctx context.Context, instance string, override bool) (
 	if e != nil {
 		return Snapshot{}, e
 	}
+	tierGated = tierGated || bindingGated
 	if e = s.compatibilitySection(ctx, tx, instance, &c); e != nil {
 		return Snapshot{}, e
 	}
@@ -293,6 +299,68 @@ func (s *Snapshots) Build(ctx context.Context, instance string, override bool) (
 		return Snapshot{}, ErrUnknown
 	}
 	return result, tx.Commit(ctx)
+}
+
+// applyBindingTierCompatibility projects the binding tier into the shape the
+// target core understands. Schema 4 keeps the nullable tier; older readers get
+// enabled derived from the effective tier and no tier key. When the effective
+// tier would route differently from what the older reader can express, the
+// snapshot is gated instead of silently changing traffic.
+func applyBindingTierCompatibility(raw json.RawMessage, upstreams []encryptedUpstream, schema int) (json.RawMessage, bool, error) {
+	if len(raw) == 0 {
+		return raw, false, nil
+	}
+	var items []map[string]json.RawMessage
+	if e := json.Unmarshal(raw, &items); e != nil {
+		return nil, false, errors.New("invalid stored capability data")
+	}
+	tiers := make(map[string]string, len(upstreams))
+	for _, u := range upstreams {
+		tier := u.Tier
+		if tier == "" {
+			if u.Enabled {
+				tier = store.TierStandard
+			} else {
+				tier = store.TierDisabled
+			}
+		}
+		tiers[u.ID] = tier
+	}
+	gated := false
+	for _, item := range items {
+		var upstreamID string
+		_ = json.Unmarshal(item["upstream_id"], &upstreamID)
+		var tier *string
+		if rawTier, ok := item["tier"]; ok {
+			_ = json.Unmarshal(rawTier, &tier)
+		}
+		upstreamTier := tiers[upstreamID]
+		effective := store.BindingTier(upstreamTier, tier)
+		switch {
+		case schema >= 4:
+			// The SQL always projects tier; a missing key must fail validation.
+		case schema == 3:
+			if tier != nil && store.TierRoutable(*tier) && *tier != upstreamTier {
+				gated = true
+			}
+			delete(item, "tier")
+		default:
+			if upstreamTier != store.TierStandard && upstreamTier != store.TierDisabled {
+				gated = true
+			}
+			if tier != nil && store.TierRoutable(*tier) && (*tier != store.TierStandard || !store.TierRoutable(upstreamTier)) {
+				gated = true
+			}
+			delete(item, "tier")
+		}
+		if store.TierRoutable(effective) {
+			item["enabled"] = json.RawMessage("true")
+		} else {
+			item["enabled"] = json.RawMessage("false")
+		}
+	}
+	out, e := json.Marshal(items)
+	return out, gated, e
 }
 
 // decryptUpstreams keeps the per-upstream decryption and tier projection out of

@@ -36,7 +36,7 @@ pub const FEATURES: [&str; 22] = [
     "upstream_multi_binding",
 ];
 pub fn meta() -> Value {
-    json!({"protocol_version":1,"config_schema_min":2,"config_schema_max":2,"features":FEATURES,"version":crate::version::VERSION,"build":{"commit":option_env!("GIT_COMMIT").unwrap_or("unknown"),"built_at":option_env!("BUILD_TIMESTAMP").unwrap_or("unknown")}})
+    json!({"protocol_version":1,"config_schema_min":2,"config_schema_max":4,"features":FEATURES,"version":crate::version::VERSION,"build":{"commit":option_env!("GIT_COMMIT").unwrap_or("unknown"),"built_at":option_env!("BUILD_TIMESTAMP").unwrap_or("unknown")}})
 }
 /// 数据面请求指标按端点归类；生图两个路径共用一个 `images` 标签。
 pub const ENDPOINTS: [&str; 4] = ["chat_completions", "responses", "embeddings", "images"];

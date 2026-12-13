@@ -30,3 +30,15 @@ func TestTierRoutability(t *testing.T) {
 		t.Fatal("blocked and disabled must not be candidates")
 	}
 }
+
+func TestBindingTier(t *testing.T) {
+	if got := BindingTier(TierPrimary, nil); got != TierPrimary {
+		t.Fatalf("inherited tier = %q, want %q", got, TierPrimary)
+	}
+	if got := BindingTier(TierPrimary, new(TierDisabled)); got != TierDisabled {
+		t.Fatalf("explicit disabled = %q, want %q", got, TierDisabled)
+	}
+	if got := BindingTier(TierPrimary, new(TierLastResort)); got != TierLastResort {
+		t.Fatalf("explicit last_resort = %q, want %q", got, TierLastResort)
+	}
+}

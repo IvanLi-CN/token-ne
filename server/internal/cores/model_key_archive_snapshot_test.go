@@ -85,12 +85,12 @@ values($1,$2,'https://snap.example.test',$3,$4,'hint')`, upstreamID, "snap-upstr
 			t.Fatalf("create model %s: %v", id, err)
 		}
 	}
-	if _, err := repo.Pool.Exec(ctx, `insert into upstream_models(upstream_id,upstream_model_id,model_id,enabled)
-values($1,$2,$3,true),($1,$4,$5,true)`, upstreamID, "snap-active-cap-"+suffix, activeModel, "snap-archived-cap-"+suffix, archivedModel); err != nil {
+	if _, err := repo.Pool.Exec(ctx, `insert into upstream_models(upstream_id,upstream_model_id,model_id,tier)
+values($1,$2,$3,'standard'),($1,$4,$5,'standard')`, upstreamID, "snap-active-cap-"+suffix, activeModel, "snap-archived-cap-"+suffix, archivedModel); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := repo.Pool.Exec(ctx, `insert into upstream_models(upstream_id,upstream_model_id,model_id,enabled,archived_at,archived_by,archive_reason)
-values($1,$2,$3,true,now(),'tester','removed from upstream editor')`, upstreamID, "snap-binding-cap-"+suffix, bindingModel); err != nil {
+	if _, err := repo.Pool.Exec(ctx, `insert into upstream_models(upstream_id,upstream_model_id,model_id,tier,archived_at,archived_by,archive_reason)
+values($1,$2,$3,'standard',now(),'tester','removed from upstream editor')`, upstreamID, "snap-binding-cap-"+suffix, bindingModel); err != nil {
 		t.Fatal(err)
 	}
 	for _, id := range []string{activeKey, archivedKey} {

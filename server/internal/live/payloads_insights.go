@@ -397,8 +397,11 @@ func (h *Hub) buildRouting(ctx context.Context, p RoutingParams) (any, error) {
 }
 
 func routingCandidateState(c store.LiveCandidate) (string, *string) {
-	if !c.BindingEnabled || !c.UpstreamEnabled {
-		return "disabled", new("binding_or_upstream_disabled")
+	if !c.BindingEnabled {
+		if !c.UpstreamEnabled && c.BindingTier == nil {
+			return "disabled", new("upstream_disabled")
+		}
+		return "disabled", new("binding_disabled")
 	}
 	if c.ProxyID != nil && (!c.ProxyEnabled || !c.ProxyEffective || c.ProxyRuntime != "ready" && c.ProxyRuntime != "swapping") {
 		return "proxy_unavailable", new("proxy_unavailable")

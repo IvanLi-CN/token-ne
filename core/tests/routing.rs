@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::sync::{Arc, Mutex};
 use token_ne_core::{
-    config::{Config, ConfigError, ValidationOptions},
+    config::{Config, ConfigError, UpstreamTier, ValidationOptions},
     proxy::{routing, usage},
     server::{ServerState, router as core_router},
     state::{ConfigSource, CoreState, StateOptions},
@@ -606,4 +606,75 @@ fn telemetry_declares_phase_two_features() {
             "upstream_multi_binding"
         ]
     );
+    let meta = token_ne_core::telemetry::meta();
+    assert_eq!(meta["config_schema_min"], 2);
+    assert_eq!(meta["config_schema_max"], 4);
+}
+
+#[test]
+fn binding_tier_overrides_the_upstream_default() {
+    let mut fixture = base();
+    fixture["config_schema_version"] = 4.into();
+    fixture["models"] = json!([model("gpt-5", true)]);
+    fixture["upstreams"] = json!([
+        {"id": UPSTREAM, "name": "default-primary", "base_url": "https://a.example.com", "auth_style": "bearer", "api_key": "a", "enabled": true, "tier": "primary"},
+        {"id": SECOND, "name": "default-disabled", "base_url": "https://b.example.com", "auth_style": "bearer", "api_key": "b", "enabled": false, "tier": "disabled"}
+    ]);
+    fixture["upstream_models"] = json!([
+        {"upstream_id": UPSTREAM, "model_id": "gpt-5", "upstream_model_id": "a", "enabled": true, "tier": "last_resort"},
+        {"upstream_id": SECOND, "model_id": "gpt-5", "upstream_model_id": "b", "enabled": true, "tier": "primary"}
+    ]);
+    fixture["model_routes"] = json!([]);
+    fixture["upstream_policies"] = json!([]);
+
+    let config = parse(&fixture).expect("schema 4 config");
+    let candidates = routing::candidates(&config, "gpt-5", None);
+    assert_eq!(candidates.len(), 2);
+    assert_eq!(candidates[0].upstream.id, SECOND);
+    assert_eq!(candidates[0].tier, UpstreamTier::Primary);
+    assert_eq!(candidates[1].upstream.id, UPSTREAM);
+    assert_eq!(candidates[1].tier, UpstreamTier::LastResort);
+}
+
+#[test]
+fn binding_tier_inherits_when_null() {
+    let mut fixture = base();
+    fixture["config_schema_version"] = 4.into();
+    fixture["models"] = json!([model("gpt-5", true)]);
+    fixture["upstreams"] = json!([
+        {"id": UPSTREAM, "name": "default-primary", "base_url": "https://a.example.com", "auth_style": "bearer", "api_key": "a", "enabled": true, "tier": "primary"},
+        {"id": SECOND, "name": "default-disabled", "base_url": "https://b.example.com", "auth_style": "bearer", "api_key": "b", "enabled": false, "tier": "disabled"}
+    ]);
+    fixture["upstream_models"] = json!([
+        {"upstream_id": UPSTREAM, "model_id": "gpt-5", "upstream_model_id": "a", "enabled": true, "tier": null},
+        {"upstream_id": SECOND, "model_id": "gpt-5", "upstream_model_id": "b", "enabled": false, "tier": null}
+    ]);
+    fixture["model_routes"] = json!([]);
+    fixture["upstream_policies"] = json!([]);
+
+    let config = parse(&fixture).expect("schema 4 config");
+    let candidates = routing::candidates(&config, "gpt-5", None);
+    assert_eq!(candidates.len(), 1);
+    assert_eq!(candidates[0].upstream.id, UPSTREAM);
+    assert_eq!(candidates[0].tier, UpstreamTier::Primary);
+}
+
+#[test]
+fn visible_models_use_the_effective_binding_tier() {
+    let mut fixture = base();
+    fixture["config_schema_version"] = 4.into();
+    fixture["models"] = json!([model("gpt-5", true)]);
+    fixture["upstreams"] = json!([
+        {"id": SECOND, "name": "default-disabled", "base_url": "https://b.example.com", "auth_style": "bearer", "api_key": "b", "enabled": false, "tier": "disabled"}
+    ]);
+    fixture["upstream_models"] = json!([
+        {"upstream_id": SECOND, "model_id": "gpt-5", "upstream_model_id": "b", "enabled": true, "tier": "primary"}
+    ]);
+    fixture["model_routes"] = json!([]);
+    fixture["upstream_policies"] = json!([]);
+
+    let config = parse(&fixture).expect("schema 4 config");
+    let visible = routing::visible_models(&config, &config.downstream_keys[0]);
+    assert_eq!(visible.len(), 1);
+    assert_eq!(visible[0].model_id, "gpt-5");
 }

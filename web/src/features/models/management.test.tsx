@@ -95,11 +95,30 @@ describe("models management", () => {
   it("reports a switched-off upstream model as unroutable, not as unconfigured", async () => {
     mock((url) =>
       url === "/api/upstreams"
-        ? response({ data: [{ ...upstream, models: [{ ...upstream.models[0], enabled: false }] }] })
+        ? response({
+            data: [{ ...upstream, models: [{ ...upstream.models[0], tier: "disabled" }] }],
+          })
         : undefined,
     );
     mount(ModelsPage);
     await screen.findByText("上游模型停用");
+  });
+  it("reports an upstream-level stop when bindings inherit a non-routable upstream", async () => {
+    mock((url) =>
+      url === "/api/upstreams"
+        ? response({
+            data: [
+              {
+                ...upstream,
+                tier: "disabled",
+                models: [{ ...upstream.models[0], tier: null }],
+              },
+            ],
+          })
+        : undefined,
+    );
+    mount(ModelsPage);
+    await screen.findByText("上游停用");
   });
   it("names the policy when an upstream denies the model", async () => {
     mock((url) =>

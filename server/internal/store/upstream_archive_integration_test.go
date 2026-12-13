@@ -92,7 +92,7 @@ func TestUpstreamArchiveLifecycleIntegration(t *testing.T) {
 			t.Fatalf("exec %q: %v", query, err)
 		}
 	}
-	mustExec(`insert into upstream_models(upstream_id,upstream_model_id,model_id,enabled) values($1,$2,$2,true)`, upstreamID, modelID)
+	mustExec(`insert into upstream_models(upstream_id,upstream_model_id,model_id,tier) values($1,$2,$2,'standard')`, upstreamID, modelID)
 	mustExec(`insert into upstream_model_sync_runs(id,upstream_id,state,started_at,lease_until,finished_at,discovered_count)
 values($1,$2,'succeeded',now(),now(),now(),1)`, runID, upstreamID)
 	mustExec(`insert into upstream_model_catalog(upstream_id,upstream_model_id,first_seen_at,last_seen_at,current_in_latest_sync,last_sync_id)

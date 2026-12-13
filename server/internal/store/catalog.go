@@ -535,7 +535,7 @@ update upstream_models
 set catalog_model_id=$3,
     upstream_model_id=case when $4 then $3 else upstream_model_id end,
     archived_at=null,archived_by=null,archive_reason=null,
-    enabled=case when archived_at is not null then false else enabled end,
+    tier=case when archived_at is not null then 'disabled' else tier end,
     updated_at=now()
 where upstream_id=$1 and model_id=$2`, upstreamID, in.ModelID, in.UpstreamModelID, released); e != nil {
 				return out, normalize(e)
@@ -567,7 +567,7 @@ where id=$1 returning capabilities_revision`, upstreamID).Scan(&out.Capabilities
 // disabled, carrying the raw catalog ID as the upstream model ID, and reviving
 // a tombstoned row for the same model instead of inserting a duplicate.
 func insertCatalogCapability(ctx context.Context, tx pgx.Tx, upstreamID, modelID, upstreamModelID string) error {
-	return upsertLiveBinding(ctx, tx, upstreamID, modelID, upstreamModelID, false, &upstreamModelID)
+	return upsertLiveBinding(ctx, tx, upstreamID, modelID, upstreamModelID, new(TierDisabled), &upstreamModelID)
 }
 
 func (s *Store) finishCatalogImport(ctx context.Context, tx pgx.Tx, upstreamID string, in CatalogImport, a Audit, out CatalogImportResult) (CatalogImportResult, error) {
@@ -673,6 +673,50 @@ func (s *Store) saveUpstreamPhaseTwo(ctx context.Context, u Upstream, expected i
 	})
 	u.Models = models
 	return u, revision, e
+}
+
+// SetBindingTier writes one binding's explicit tier. A nil tier clears the
+// override and restores inheritance from the upstream. The expected revision
+// is checked under the upstream row lock, and a successful write advances it.
+func (s *Store) SetBindingTier(ctx context.Context, upstreamID, modelID string, tier *string, expected int64, a Audit) (Upstream, error) {
+	var out Upstream
+	if a.Action == "" {
+		a.Action = "upstream.binding.tier"
+	}
+	if a.TargetType == "" {
+		a.TargetType = "upstream"
+	}
+	if a.TargetID == nil {
+		a.TargetID = &upstreamID
+	}
+	a.Payload, _ = json.Marshal(map[string]any{"model_id": modelID, "tier": tier})
+	e := s.mutate(ctx, a, func(tx pgx.Tx) error {
+		var revision int64
+		if e := tx.QueryRow(ctx, "select capabilities_revision from upstreams where id=$1 and archived_at is null for update", upstreamID).Scan(&revision); e != nil {
+			return e
+		}
+		if revision != expected {
+			return ErrCapabilitiesRevisionStale
+		}
+		tag, e := tx.Exec(ctx, "update upstream_models set tier=$3, updated_at=now() where upstream_id=$1 and model_id=$2 and archived_at is null", upstreamID, modelID, tier)
+		if e != nil {
+			return e
+		}
+		if tag.RowsAffected() == 0 {
+			return ErrNotFound
+		}
+		if _, e := tx.Exec(ctx, "update upstreams set capabilities_revision=capabilities_revision+1, updated_at=now() where id=$1", upstreamID); e != nil {
+			return e
+		}
+		var e2 error
+		out, e2 = scanUpstream(tx.QueryRow(ctx, "select "+upstreamColumns+" from upstreams where id=$1 and archived_at is null", upstreamID))
+		if e2 != nil {
+			return e2
+		}
+		out.Models, e2 = capabilitiesFor(ctx, tx, upstreamID)
+		return e2
+	})
+	return out, e
 }
 
 // CapabilitiesRevisions reads the current capability collection version for

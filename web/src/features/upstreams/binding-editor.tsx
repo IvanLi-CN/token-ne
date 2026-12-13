@@ -1,10 +1,12 @@
 import { Boxes, CheckCircle2, CircleMinus, Plus, RefreshCw, Trash2 } from "lucide-react";
 import { useEffect, useId, useState } from "react";
 import { MultiSelect } from "../../components/multi-select";
-import { Alert, Button, EmptyState, StatusBadge, Switch } from "../../components/primitives";
+import { Alert, Button, EmptyState, StatusBadge } from "../../components/primitives";
+import { Select } from "../../components/select";
 import { Tooltip } from "../../components/tooltip";
 import type { Model } from "../models/api";
-import type { Capability } from "./api";
+import type { Capability, UpstreamTier } from "./api";
+import { tierLabels, tierOptions, tierRoutable } from "./tier";
 
 /**
  * Combobox over a list of IDs with free text input.
@@ -181,17 +183,22 @@ export function flashBindingRow(index: number) {
 }
 
 /** Why one upstream model cannot take traffic; empty means it can. */
-function problems(row: Capability, models: Model[]): string[] {
+function problems(row: Capability, models: Model[], upstreamTier: UpstreamTier): string[] {
   if (row.model_id === "") return ["还没有选定系统模型 ID"];
   const target = models.find((model) => model.model_id === row.model_id);
   if (!target) return ["不在全局模型预设中，系统会拒绝这个模型的请求"];
   if (!target.enabled) return ["系统模型已停用"];
-  if (!row.enabled) return ["本项已停用"];
+  if (!tierRoutable(row.tier ?? upstreamTier)) return ["本项档位不可路由"];
   return [];
+}
+
+function tierSelectOptions(upstreamTier: UpstreamTier) {
+  return [{ value: "inherit", label: `继承（${tierLabels[upstreamTier]}）` }, ...tierOptions];
 }
 
 export function BindingEditor({
   models,
+  upstreamTier,
   fetchState,
   onFetch,
   value,
@@ -199,6 +206,8 @@ export function BindingEditor({
   rowErrors,
 }: {
   models: Model[];
+  /** The upstream's default tier, used when a binding inherits. */
+  upstreamTier: UpstreamTier;
   fetchState: ModelFetchState;
   onFetch: () => void;
   value: Capability[];
@@ -275,7 +284,7 @@ export function BindingEditor({
       additions.push({
         upstream_model_id: upstreamId,
         model_id: usedModels.has(upstreamId) ? "" : upstreamId,
-        enabled: true,
+        tier: "disabled" as const,
       });
     }
     if (additions.length > 0) {
@@ -294,7 +303,7 @@ export function BindingEditor({
       {
         upstream_model_id: upstreamId,
         model_id: usedModels.has(upstreamId) ? "" : upstreamId,
-        enabled: true,
+        tier: "disabled" as const,
       },
     ];
     onChange(next);
@@ -450,7 +459,7 @@ export function BindingEditor({
                   >
                     {group.rows.map(({ row, index }, position) => {
                       const isFirst = position === 0;
-                      const reasons = problems(row, models);
+                      const reasons = problems(row, models, upstreamTier);
                       const rowConflicts = conflictsByRow.get(index) ?? [];
                       const serverError = rowErrors?.get(index);
                       const shorts = [
@@ -601,10 +610,16 @@ export function BindingEditor({
                             />
                           </div>
                           <div className="binding-actions">
-                            <Switch
-                              checked={row.enabled}
-                              label={`${row.upstream_model_id} / ${row.model_id} 启用`}
-                              onChange={(next) => change(index, { enabled: next })}
+                            <Select
+                              label={`${row.upstream_model_id} / ${row.model_id} 档位`}
+                              value={row.tier ?? "inherit"}
+                              onValueChange={(next) =>
+                                change(index, {
+                                  tier: next === "inherit" ? null : (next as UpstreamTier),
+                                })
+                              }
+                              options={tierSelectOptions(upstreamTier)}
+                              className="w-[8.5rem]"
                             />
                             <Button
                               variant="secondary"

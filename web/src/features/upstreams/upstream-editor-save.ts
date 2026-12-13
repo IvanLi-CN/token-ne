@@ -27,10 +27,15 @@ export function rowErrorsFrom(failure: unknown): Map<number, { short: string; de
   const located = new Map<number, { short: string; detail: string }>();
   if (!(failure instanceof ApiError)) return located;
   for (const item of failure.details) {
-    const match = /^models\[(\d+)\]\.(model_id|upstream_model_id)$/.exec(item.path);
+    const match = /^models\[(\d+)\]\.(model_id|upstream_model_id|tier)$/.exec(item.path);
     if (!match) continue;
     const index = Number(match[1]);
-    const field = match[2] === "model_id" ? "系统模型 ID" : "上游模型 ID";
+    const field =
+      match[2] === "model_id"
+        ? "系统模型 ID"
+        : match[2] === "upstream_model_id"
+          ? "上游模型 ID"
+          : "档位";
     const reason = /unique/i.test(item.reason) ? "重复" : item.reason;
     located.set(index, { short: `${field} ${reason}`, detail: `${item.path}：${item.reason}` });
   }

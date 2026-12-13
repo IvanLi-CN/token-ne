@@ -5,7 +5,8 @@ import { listData } from "../models/api";
 export interface Capability {
   upstream_model_id: string;
   model_id: string;
-  enabled: boolean;
+  /** null inherits the upstream tier; a value is an explicit override. */
+  tier: UpstreamTier | null;
 }
 export interface UpstreamModelFetch {
   data: string[];
@@ -170,6 +171,15 @@ export const upstreamsApi = {
     apiRequest<Upstream>("/upstreams", { method: "POST", body }),
   update: (id: string, body: UpstreamUpdate) =>
     apiRequest<Upstream>(`/upstreams/${encodeURIComponent(id)}`, { method: "PUT", body }),
+  setTier: (
+    upstreamId: string,
+    modelId: string,
+    body: { tier: UpstreamTier | null; capabilities_revision: number },
+  ) =>
+    apiRequest<Upstream>(
+      `/upstreams/${encodeURIComponent(upstreamId)}/models/${encodeURIComponent(modelId)}/tier`,
+      { method: "PUT", body },
+    ),
   archive: (id: string, body?: UpstreamArchiveActionInput) =>
     apiRequest<void>(`/upstreams/${encodeURIComponent(id)}/archive`, { method: "POST", body }),
   restore: (id: string, body?: UpstreamArchiveActionInput) =>

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"mime"
 	"net"
@@ -298,6 +299,9 @@ func (a *API) saveUpstream(w http.ResponseWriter, r *http.Request) {
 	if !decodeObject(w, r, obj, raw, &body, required, nil) {
 		return
 	}
+	if !requireBindingTierFields(w, r, obj) {
+		return
+	}
 	if !validTierInput(w, r, obj, body.Tier) {
 		return
 	}
@@ -497,6 +501,94 @@ func validTierInput(w http.ResponseWriter, r *http.Request, obj map[string]json.
 		return false
 	}
 	return true
+}
+
+// requireBindingTierFields enforces the OpenAPI contract that every binding
+// names tier explicitly (null means inherit); an omitted key would otherwise
+// silently clear an existing override.
+func requireBindingTierFields(w http.ResponseWriter, r *http.Request, obj map[string]json.RawMessage) bool {
+	raw, ok := obj["models"]
+	if !ok {
+		return true
+	}
+	var items []map[string]json.RawMessage
+	if e := json.Unmarshal(raw, &items); e != nil {
+		fail(w, r, 422, "validation_failed", "models must be an array", detail("models", "must be an array"))
+		return false
+	}
+	for i, item := range items {
+		if _, ok := item["tier"]; !ok {
+			fail(w, r, 422, "validation_failed", "binding tier is required", detail(fmt.Sprintf("models[%d].tier", i), "must be a tier or null"))
+			return false
+		}
+	}
+	return true
+}
+
+// setBindingTier writes one (upstream, system model) tier. The board uses this
+// narrow endpoint so a drag never rewrites the rest of the binding set.
+func (a *API) setBindingTier(w http.ResponseWriter, r *http.Request) {
+	if !validUUID(w, r, "upstream_id") {
+		return
+	}
+	modelID := r.PathValue("model_id")
+	if strings.TrimSpace(modelID) == "" {
+		fail(w, r, 422, "validation_failed", "invalid model ID", detail("model_id", "must not be empty"))
+		return
+	}
+	obj, raw, ok := readObject(w, r)
+	if !ok {
+		return
+	}
+	var body struct {
+		Tier                 json.RawMessage `json:"tier"`
+		CapabilitiesRevision *int64          `json:"capabilities_revision"`
+	}
+	if !decodeObject(w, r, obj, raw, &body, []string{"tier", "capabilities_revision"}, map[string]bool{"tier": true}) {
+		return
+	}
+	if _, present := obj["tier"]; !present {
+		fail(w, r, 422, "validation_failed", "tier is required", detail("tier", "must be a tier or null"))
+		return
+	}
+	var tier *string
+	if string(body.Tier) != "null" {
+		var value string
+		if e := json.Unmarshal(body.Tier, &value); e != nil || !store.ValidTier(value) {
+			fail(w, r, 422, "validation_failed", "invalid binding tier", detail("tier", "must be primary, standard, last_resort, blocked, disabled or null"))
+			return
+		}
+		tier = &value
+	}
+	if body.CapabilitiesRevision == nil || *body.CapabilitiesRevision < 1 {
+		fail(w, r, 422, "validation_failed", "capabilities revision is invalid", detail("capabilities_revision", "must be at least 1"))
+		return
+	}
+	setter, ok := a.repo.(interface {
+		SetBindingTier(context.Context, string, string, *string, int64, store.Audit) (store.Upstream, error)
+	})
+	if !ok {
+		fail(w, r, 500, "storage_unavailable", "storage operation unavailable", nil)
+		return
+	}
+	u, e := setter.SetBindingTier(r.Context(), r.PathValue("upstream_id"), modelID, tier, *body.CapabilitiesRevision, auditFor(r, "upstream.binding.tier", "upstream", r.PathValue("upstream_id")))
+	if e != nil {
+		switch {
+		case errors.Is(e, store.ErrCapabilitiesRevisionStale):
+			fail(w, r, 409, "conflict", "capabilities revision is stale", detail("capabilities_revision", "version is stale; reload the upstream and merge capabilities"))
+		case errors.Is(e, store.ErrNotFound):
+			fail(w, r, 404, "not_found", "upstream binding not found", nil)
+		default:
+			storageError(w, r, e, "")
+		}
+		return
+	}
+	view, e := a.decorateUpstream(r.Context(), u)
+	if e != nil {
+		writeUpstreamError(w, r, e)
+		return
+	}
+	writeJSON(w, 200, view)
 }
 
 func (a *API) deleteUpstream(w http.ResponseWriter, r *http.Request) {

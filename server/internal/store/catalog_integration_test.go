@@ -83,7 +83,7 @@ insert into model_route_rules(id,pattern,match_type,target_model_id,position)
 (select $1,$2,'exact',$3,coalesce((select max(position)+1 from model_route_rules where upstream_id is null),0) from locked)`, uuid.NewString(), routePattern, modelID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.Pool.Exec(ctx, "insert into upstream_models(upstream_id,upstream_model_id,model_id,enabled) values($1,'provider-b',$2,true)", upstreamID, modelID); err != nil {
+	if _, err := s.Pool.Exec(ctx, "insert into upstream_models(upstream_id,upstream_model_id,model_id,tier) values($1,'provider-b',$2,'standard')", upstreamID, modelID); err != nil {
 		t.Fatal(err)
 	}
 
@@ -126,10 +126,15 @@ insert into model_route_rules(id,pattern,match_type,target_model_id,position)
 		t.Fatalf("unreturned provider-b must be stale and not current: %+v", b)
 	}
 	var name string
-	var enabled bool
-	if err = s.Pool.QueryRow(ctx, "select upstream_model_id,enabled from upstream_models where upstream_id=$1 and model_id=$2", upstreamID, modelID).Scan(&name, &enabled); err != nil {
+	var tier *string
+	var upstreamTier string
+	if err = s.Pool.QueryRow(ctx, `
+select um.upstream_model_id,um.tier,u.tier
+from upstream_models um join upstreams u on u.id=um.upstream_id
+where um.upstream_id=$1 and um.model_id=$2`, upstreamID, modelID).Scan(&name, &tier, &upstreamTier); err != nil {
 		t.Fatal(err)
 	}
+	enabled := TierRoutable(BindingTier(upstreamTier, tier))
 	if name != "provider-b" || !enabled {
 		t.Fatalf("stale marking changed the capability: %q %v", name, enabled)
 	}
@@ -359,16 +364,17 @@ func TestCatalogImportIntegration(t *testing.T) {
 	}
 
 	var capabilityName string
-	var capabilityEnabled bool
+	var capabilityTier *string
 	var catalogModelID *string
 	if err = s.Pool.QueryRow(ctx, `
-select upstream_model_id,enabled,catalog_model_id
+select upstream_model_id,tier,catalog_model_id
 from upstream_models where upstream_id=$1 and model_id=$2`, upstreamID, target).
-		Scan(&capabilityName, &capabilityEnabled, &catalogModelID); err != nil {
+		Scan(&capabilityName, &capabilityTier, &catalogModelID); err != nil {
 		t.Fatal(err)
 	}
-	if capabilityName != "provider-raw" || capabilityEnabled || catalogModelID == nil || *catalogModelID != "provider-raw" {
-		t.Fatalf("created capability = %q %v %v", capabilityName, capabilityEnabled, catalogModelID)
+	createdDisabled := capabilityTier != nil && *capabilityTier == TierDisabled
+	if capabilityName != "provider-raw" || !createdDisabled || catalogModelID == nil || *catalogModelID != "provider-raw" {
+		t.Fatalf("created capability = %q %v %v", capabilityName, capabilityTier, catalogModelID)
 	}
 	snapshot, err := s.UpstreamCatalog(ctx, upstreamID)
 	if err != nil {
@@ -409,7 +415,7 @@ func TestCatalogImportBindingRulesIntegration(t *testing.T) {
 	testModel(t, ctx, s, first, Billing{})
 	testModel(t, ctx, s, second, Billing{})
 	testModel(t, ctx, s, third, Billing{})
-	if _, err := s.Pool.Exec(ctx, "insert into upstream_models(upstream_id,upstream_model_id,model_id,enabled) values($1,'override-b',$2,true)", upstreamID, second); err != nil {
+	if _, err := s.Pool.Exec(ctx, "insert into upstream_models(upstream_id,upstream_model_id,model_id,tier) values($1,'override-b',$2,'standard')", upstreamID, second); err != nil {
 		t.Fatal(err)
 	}
 
@@ -427,10 +433,15 @@ func TestCatalogImportBindingRulesIntegration(t *testing.T) {
 		t.Fatalf("bind item-b = %+v, %v", bound, err)
 	}
 	var name string
-	var enabled bool
-	if err = s.Pool.QueryRow(ctx, "select upstream_model_id,enabled from upstream_models where upstream_id=$1 and model_id=$2", upstreamID, second).Scan(&name, &enabled); err != nil {
+	var tier *string
+	var upstreamTier string
+	if err = s.Pool.QueryRow(ctx, `
+select um.upstream_model_id,um.tier,u.tier
+from upstream_models um join upstreams u on u.id=um.upstream_id
+where um.upstream_id=$1 and um.model_id=$2`, upstreamID, second).Scan(&name, &tier, &upstreamTier); err != nil {
 		t.Fatal(err)
 	}
+	enabled := TierRoutable(BindingTier(upstreamTier, tier))
 	if name != "override-b" || !enabled {
 		t.Fatalf("bind_existing changed the capability: %q %v", name, enabled)
 	}
@@ -502,17 +513,19 @@ func TestSaveUpstreamPhaseTwoIntegration(t *testing.T) {
 	ctx, s := priceTestStore(t)
 	suffix := uuid.NewString()[:8]
 	modelID := "p4-caps-" + suffix
+	newModelID := "p4-new-" + suffix
 	upstreamID := addUpstream(t, ctx, s, "p4-caps-up-"+suffix)
-	catalogCleanup(t, ctx, s, []string{upstreamID}, []string{modelID}, nil)
+	catalogCleanup(t, ctx, s, []string{upstreamID}, []string{modelID, newModelID}, nil)
 	catalogDiscover(t, ctx, s, upstreamID, catalogModel("caps-item"))
 	testModel(t, ctx, s, modelID, Billing{})
+	testModel(t, ctx, s, newModelID, Billing{})
 	bound, err := s.ImportCatalogModel(ctx, upstreamID, CatalogImport{
 		UpstreamModelID: "caps-item", Mode: CatalogImportBindExisting, ModelID: modelID,
 	}, Audit{Actor: "test", Action: "catalog.import", Payload: []byte(`{}`)})
 	if err != nil || bound.CapabilitiesRevision != 2 {
 		t.Fatalf("bind for phase two = %+v, %v", bound, err)
 	}
-	if _, err = s.Pool.Exec(ctx, "update upstream_models set upstream_model_id='override',enabled=true,updated_at=now() where upstream_id=$1 and model_id=$2", upstreamID, modelID); err != nil {
+	if _, err = s.Pool.Exec(ctx, "update upstream_models set upstream_model_id='override',tier='standard',updated_at=now() where upstream_id=$1 and model_id=$2", upstreamID, modelID); err != nil {
 		t.Fatal(err)
 	}
 
@@ -524,7 +537,7 @@ func TestSaveUpstreamPhaseTwoIntegration(t *testing.T) {
 		in.Models = models
 		return s.SaveUpstreamPhaseTwo(ctx, in, expected, Audit{Actor: "test", Action: "upstream.update", Payload: []byte(`{}`)}, true)
 	}
-	updated, revision, err := save([]Capability{{UpstreamModelID: "override-2", ModelID: modelID, Enabled: false}}, 2)
+	updated, revision, err := save([]Capability{{UpstreamModelID: "override-2", ModelID: modelID, Tier: new(TierDisabled)}}, 2)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -532,15 +545,42 @@ func TestSaveUpstreamPhaseTwoIntegration(t *testing.T) {
 		t.Fatalf("phase-two save revision=%d upstream=%+v", revision, updated)
 	}
 	var catalogBinding *string
-	var enabled bool
+	var tier *string
 	var name string
+	var upstreamTier string
 	if err = s.Pool.QueryRow(ctx, `
-select catalog_model_id,enabled,upstream_model_id
-from upstream_models where upstream_id=$1 and model_id=$2`, upstreamID, modelID).Scan(&catalogBinding, &enabled, &name); err != nil {
+select um.catalog_model_id,um.tier,um.upstream_model_id,u.tier
+from upstream_models um join upstreams u on u.id=um.upstream_id
+where um.upstream_id=$1 and um.model_id=$2`, upstreamID, modelID).Scan(&catalogBinding, &tier, &name, &upstreamTier); err != nil {
 		t.Fatal(err)
 	}
+	enabled := TierRoutable(BindingTier(upstreamTier, tier))
 	if catalogBinding == nil || *catalogBinding != "caps-item" || enabled || name != "override-2" {
 		t.Fatalf("retained capability = %v %v %q", catalogBinding, enabled, name)
+	}
+	if _, revision, err = save([]Capability{
+		{UpstreamModelID: "inherit-2", ModelID: modelID, Tier: nil},
+		{UpstreamModelID: "new-2", ModelID: newModelID, Tier: nil},
+	}, 3); err != nil {
+		t.Fatal(err)
+	}
+	if revision != 4 {
+		t.Fatalf("inherit save revision = %d", revision)
+	}
+	var inheritTier *string
+	var inheritName string
+	if err = s.Pool.QueryRow(ctx, "select tier,upstream_model_id from upstream_models where upstream_id=$1 and model_id=$2", upstreamID, modelID).Scan(&inheritTier, &inheritName); err != nil {
+		t.Fatal(err)
+	}
+	if inheritTier != nil || inheritName != "inherit-2" {
+		t.Fatalf("existing nil tier = %v %q", inheritTier, inheritName)
+	}
+	var newTier *string
+	if err = s.Pool.QueryRow(ctx, "select tier from upstream_models where upstream_id=$1 and model_id=$2", upstreamID, newModelID).Scan(&newTier); err != nil {
+		t.Fatal(err)
+	}
+	if newTier != nil {
+		t.Fatalf("new nil tier = %v", newTier)
 	}
 
 	if _, _, err = save([]Capability{}, 2); !errors.Is(err, ErrCapabilitiesRevisionStale) {
@@ -550,11 +590,11 @@ from upstream_models where upstream_id=$1 and model_id=$2`, upstreamID, modelID)
 	if err = s.Pool.QueryRow(ctx, "select count(*) from upstream_models where upstream_id=$1 and archived_at is null", upstreamID).Scan(&still); err != nil {
 		t.Fatal(err)
 	}
-	if still != 1 {
+	if still != 2 {
 		t.Fatalf("stale save changed capabilities: %d", still)
 	}
 
-	if _, revision, err = save([]Capability{}, 3); err != nil || revision != 4 {
+	if _, revision, err = save([]Capability{}, 4); err != nil || revision != 5 {
 		t.Fatalf("removal save revision=%d err=%v", revision, err)
 	}
 	var remaining int
@@ -568,7 +608,7 @@ from upstream_models where upstream_id=$1 and model_id=$2`, upstreamID, modelID)
 	if err = s.Pool.QueryRow(ctx, "select count(*) from upstream_models where upstream_id=$1 and archived_at is not null", upstreamID).Scan(&archived); err != nil {
 		t.Fatal(err)
 	}
-	if archived != 1 {
-		t.Fatalf("removed capability tombstones = %d, want 1", archived)
+	if archived != 2 {
+		t.Fatalf("removed capability tombstones = %d, want 2", archived)
 	}
 }

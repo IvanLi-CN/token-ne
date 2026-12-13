@@ -2,7 +2,7 @@
 
 ## 当前状态
 
-Web 已完成：7 项一级导航、共享实时工作区、总览/记录/分析的实时与历史合并、上游实时/列表展示形式、系统 → 访问密钥、旧路径重定向、demo 场景与测试同步。本地 `bun run test`、`bun run typecheck`、`bun run build` 通过；`bun run lint` 仅剩仓库既有的样式与超长测试文件告警。
+Web 已完成：7 项一级导航、共享实时工作区、总览/记录/分析的实时与历史合并、上游实时/列表/模型展示形式、系统 → 访问密钥、旧路径重定向、demo 场景与测试同步。本地 `bun run test`、`bun run typecheck`、`bun run build` 通过；`bun run lint` 仅剩仓库既有的样式与超长测试文件告警。
 
 ## 交付切片
 
@@ -19,7 +19,7 @@ Web 已完成：7 项一级导航、共享实时工作区、总览/记录/分析
 3. **记录 + 上游合并** — 已实现
    - `/live/records` 使用 `mode=live|history`；历史侧内嵌原请求页，列偏好继续按 `requests` 与 `live.records` 分开。
    - `/live/records?mode=history&request=<id>` 为请求详情深链；`/requests` 重定向到该形式。
-   - `/upstreams` 使用 `presentation=live|list`；一级导航进入实时，裸 `/upstreams` 重定向到 `?presentation=list`，并保留兼容查询。列表侧内嵌原上游管理页，编辑子路由继续可用。会话页移除上游子视图。
+   - `/upstreams` 使用 `presentation=live|list`（`model` 展示形式由 `upstream-tier-board` 主题承载）；一级导航进入实时，裸 `/upstreams` 重定向到 `?presentation=list`，并保留兼容查询。列表侧内嵌原上游管理页，编辑子路由继续可用。会话页移除上游子视图。
    - 覆盖：`REQ-NAV-004`、`REQ-NAV-005`、`REQ-NAV-008`。
 
 4. **导航收敛 + 访问密钥 + 收尾** — 已实现
@@ -35,6 +35,7 @@ Web 已完成：7 项一级导航、共享实时工作区、总览/记录/分析
 - 未合并上游运行态详情与配置编辑页。
 - 未增加历史会话检索。
 - 上游保留一级导航；会话与上游不合并。
+- 上游的“模型”展示形式由 `upstream-tier-board` 主题承载；本主题只把 `model` 列入 Presentation 枚举，不实现看板。
 
 ## 验证入口
 

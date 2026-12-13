@@ -911,7 +911,7 @@ func TestEgressProbeAndAffectedUpstreams(t *testing.T) {
 	upstream := "0193f0c2-7b1a-7c3e-9f00-000000000022"
 	f := &fakeQueries{
 		proxies:   []store.EgressProxy{{ID: profile, Name: "proxy-a", RuntimeState: "degraded", Effective: false}},
-		upstreams: []store.Upstream{{ID: upstream, Name: "up-a", EgressProxyID: &profile, Models: []store.Capability{{Enabled: true}}}},
+		upstreams: []store.Upstream{{ID: upstream, Name: "up-a", EgressProxyID: &profile, Models: []store.Capability{{Tier: new("standard")}}}},
 	}
 	h := NewHub(Options{Queries: f, Now: func() time.Time { return now }})
 	class := "connect_error"
@@ -936,7 +936,7 @@ func TestUpstreamCardsUseFullUsageAggregates(t *testing.T) {
 	now := time.Now().UTC()
 	upstream := "0193f0c2-7b1a-7c3e-9f00-000000000031"
 	f := &fakeQueries{
-		upstreams: []store.Upstream{{ID: upstream, Name: "up-a", Enabled: true, Models: []store.Capability{{Enabled: true}, {Enabled: false}}}},
+		upstreams: []store.Upstream{{ID: upstream, Name: "up-a", Enabled: true, Tier: store.TierStandard, Models: []store.Capability{{Tier: nil}, {Tier: new(store.TierDisabled)}}}},
 		upstreamStats: []store.LiveUpstreamStat{{
 			UpstreamID: upstream, M5Requests: 12, M5Success: 11, M5Failure: 1,
 			H1Requests: 140, H1Success: 131, H1Failure: 9, LastError: new("upstream_http_error"),
@@ -954,6 +954,34 @@ func TestUpstreamCardsUseFullUsageAggregates(t *testing.T) {
 	}
 	if out.Upstreams[0].BoundModels != 1 || out.Upstreams[0].LastTest == nil || !out.Upstreams[0].LastTest.OK {
 		t.Fatalf("upstream card = %+v", out.Upstreams[0])
+	}
+}
+
+func TestRoutingCandidateStateDistinguishesInheritedUpstreamDisable(t *testing.T) {
+	bindingTier := "blocked"
+	for _, tc := range []struct {
+		name   string
+		c      store.LiveCandidate
+		state  string
+		reason string
+	}{
+		{"binding override", store.LiveCandidate{BindingEnabled: false, UpstreamEnabled: true, BindingTier: &bindingTier}, "disabled", "binding_disabled"},
+		{"inherited upstream", store.LiveCandidate{BindingEnabled: false, UpstreamEnabled: false}, "disabled", "upstream_disabled"},
+		{"available", store.LiveCandidate{BindingEnabled: true, UpstreamEnabled: true, PolicyAllowed: true}, "available", ""},
+	} {
+		state, reason := routingCandidateState(tc.c)
+		if state != tc.state {
+			t.Fatalf("%s: state = %q, want %q", tc.name, state, tc.state)
+		}
+		if tc.reason == "" {
+			if reason != nil {
+				t.Fatalf("%s: reason = %q, want nil", tc.name, *reason)
+			}
+			continue
+		}
+		if reason == nil || *reason != tc.reason {
+			t.Fatalf("%s: reason = %v, want %q", tc.name, reason, tc.reason)
+		}
 	}
 }
 

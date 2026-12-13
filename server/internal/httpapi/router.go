@@ -143,6 +143,7 @@ func newRouter(cfg config.Config, repo store.Repository, a *API, registry *metri
 	m.HandleFunc("POST /api/upstreams", a.access("upstreams:write", a.saveUpstream))
 	m.HandleFunc("GET /api/upstreams/{upstream_id}", a.protect(a.getUpstream))
 	m.HandleFunc("PUT /api/upstreams/{upstream_id}", a.protect(a.saveUpstream))
+	m.HandleFunc("PUT /api/upstreams/{upstream_id}/models/{model_id}/tier", a.protect(a.setBindingTier))
 	m.HandleFunc("DELETE /api/upstreams/{upstream_id}", a.protect(a.deleteUpstream))
 	// Scoped `upstreams:write` keys may archive too: HUB Companion archives the
 	// upstream whose HUB LLM Key the user just archived, and it authenticates with a
@@ -414,8 +415,8 @@ func decodeObject(w http.ResponseWriter, r *http.Request, obj map[string]json.Ra
 			return false
 		}
 		for i, capability := range capabilities {
-			for _, field := range []string{"upstream_model_id", "model_id", "enabled"} {
-				if value, ok := capability[field]; !ok || string(value) == "null" {
+			for _, field := range []string{"upstream_model_id", "model_id", "tier"} {
+				if value, ok := capability[field]; !ok || field != "tier" && string(value) == "null" {
 					fail(w, r, 422, "validation_failed", "capability field missing", detail(fmt.Sprintf("models[%d].%s", i, field), "is required and cannot be null"))
 					return false
 				}

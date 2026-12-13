@@ -1,5 +1,6 @@
 import type { AttemptFact } from "../../features/requests/api";
 import type { RouteRejection, RouteTraceRequest } from "../../features/route-trace/api";
+import { bindingTier, tierRoutable, upstreamTier } from "../../features/upstreams/tier";
 import { fixtureId, iso } from "./fixture-kit";
 import { type DemoRecord, demoLiveRecords } from "./live-records";
 import type { DemoState } from "./state-types";
@@ -33,13 +34,18 @@ function routeAttempts(state: DemoState, record: DemoRecord): AttemptFact[] {
   const bindingModel = record.resolved_model ?? record.requested_model ?? "";
   const alternate = state.upstreams.find(
     (upstream) =>
-      upstream.enabled &&
       upstream.id !== record.upstream_id &&
-      upstream.models.some((model) => model.model_id === bindingModel && model.enabled),
+      upstream.models.some(
+        (model) =>
+          model.model_id === bindingModel &&
+          tierRoutable(bindingTier(upstreamTier(upstream), model.tier)),
+      ),
   );
   if (!alternate) return attempts;
   const capability = alternate.models.find(
-    (model) => model.model_id === bindingModel && model.enabled,
+    (model) =>
+      model.model_id === bindingModel &&
+      tierRoutable(bindingTier(upstreamTier(alternate), model.tier)),
   );
   return attempts.map((attempt, index) =>
     index === attempts.length - 1
@@ -86,8 +92,12 @@ function trace(state: DemoState, record: DemoRecord, focusUpstreamId?: string): 
         : affinitySource === "fault_failover" || affinitySource === "temporary_failover"
           ? "automatic"
           : null;
-  const hasBinding = (upstream: DemoState["upstreams"][number]) =>
-    upstream.models.some((model) => model.model_id === bindingModel && model.enabled);
+  const hasRoutableBinding = (upstream: DemoState["upstreams"][number]) =>
+    upstream.models.some(
+      (model) =>
+        model.model_id === bindingModel &&
+        tierRoutable(bindingTier(upstreamTier(upstream), model.tier)),
+    );
   const ordered = new Map<string, { upstreamId: string; upstreamModel: string; tier: string }>();
   for (const attempt of attempts) {
     const key = `${attempt.upstream_id}\u0000${attempt.upstream_model ?? ""}`;
@@ -101,7 +111,7 @@ function trace(state: DemoState, record: DemoRecord, focusUpstreamId?: string): 
       });
     }
   }
-  for (const upstream of state.upstreams.filter((item) => item.enabled && hasBinding(item))) {
+  for (const upstream of state.upstreams.filter((item) => hasRoutableBinding(item))) {
     const key = `${upstream.id}\u0000${modelName}`;
     if (!ordered.has(key)) {
       ordered.set(key, {
@@ -116,7 +126,9 @@ function trace(state: DemoState, record: DemoRecord, focusUpstreamId?: string): 
     upstream_model: candidate.upstreamModel,
     tier: candidate.tier,
     order: index + 1,
-    state: state.upstreams.find((upstream) => upstream.id === candidate.upstreamId)?.enabled
+    state: state.upstreams.some(
+      (upstream) => upstream.id === candidate.upstreamId && hasRoutableBinding(upstream),
+    )
       ? ("available" as const)
       : ("disabled" as const),
     selected: index === 0,
@@ -130,13 +142,17 @@ function trace(state: DemoState, record: DemoRecord, focusUpstreamId?: string): 
   const excluded = state.upstreams
     .filter(
       (upstream) =>
-        !candidateUpstreams.has(upstream.id) && !upstream.enabled && hasBinding(upstream),
+        !candidateUpstreams.has(upstream.id) &&
+        upstream.models.some((model) => model.model_id === bindingModel),
     )
-    .map((upstream) => ({
-      upstream_id: upstream.id,
-      upstream_model: modelName,
-      reason: "upstream_disabled",
-    }));
+    .map((upstream) => {
+      const binding = upstream.models.find((model) => model.model_id === bindingModel);
+      return {
+        upstream_id: upstream.id,
+        upstream_model: modelName,
+        reason: binding?.tier != null ? "binding_disabled" : "upstream_disabled",
+      };
+    });
   const affinity =
     affinityTarget && affinitySource
       ? {

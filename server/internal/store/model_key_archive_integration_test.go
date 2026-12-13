@@ -100,8 +100,8 @@ func TestModelArchiveRestorePurgeIntegration(t *testing.T) {
 	if _, err := s.SaveKey(ctx, Key{ID: keyID, Name: "archive-key", Prefix: "tn-", Enabled: true, Allowed: []string{"*"}, MaxInflight: 64, Hash: archiveHash()}, true, archiveAudit("downstream_key.create", "downstream_key", keyID)); err != nil {
 		t.Fatalf("create key: %v", err)
 	}
-	if _, err := s.Pool.Exec(ctx, `insert into upstream_models(upstream_id,upstream_model_id,model_id,enabled)
-values($1,$2,$3,true)`, upstreamID, modelID, modelID); err != nil {
+	if _, err := s.Pool.Exec(ctx, `insert into upstream_models(upstream_id,upstream_model_id,model_id,tier)
+values($1,$2,$3,'standard')`, upstreamID, modelID, modelID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.Pool.Exec(ctx, `insert into model_route_rules(id,pattern,match_type,target_model_id,position,enabled)
@@ -631,8 +631,8 @@ func TestLiveRoutingCandidatesExcludeArchivedModelsIntegration(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if _, err := s.Pool.Exec(ctx, `insert into upstream_models(upstream_id,upstream_model_id,model_id,enabled)
-values($1,$2,$3,true),($1,$4,$5,true)`, upstreamID, "live-active-cap-"+suffix, activeModel, "live-archived-cap-"+suffix, archivedModel); err != nil {
+	if _, err := s.Pool.Exec(ctx, `insert into upstream_models(upstream_id,upstream_model_id,model_id,tier)
+values($1,$2,$3,'standard'),($1,$4,$5,'standard')`, upstreamID, "live-active-cap-"+suffix, activeModel, "live-archived-cap-"+suffix, archivedModel); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.ArchiveModel(ctx, archivedModel, nil, archiveAudit("model.archive", "model", archivedModel)); err != nil {

@@ -109,8 +109,16 @@ token-ne 转发到的上游服务及其 API Key 凭据；它的请求/响应线�
 _Avoid_: Provider, backend, target
 
 **Upstream tier** (上游档位):
-**Upstream** 的手工路由档位：`primary`（主力）、`standard`（普通）、`last_resort`（兜底）、`blocked`（禁入）、`disabled`（关闭）。`blocked` 保留目录同步但不参与自动路由；`disabled` 停止批量目录同步。
+**Upstream** 自身的档位，作为其所有未显式覆盖的 **Binding tier** 的缺省值：`primary`（主力）、`standard`（普通）、`last_resort`（兜底）、`blocked`（禁入）、`disabled`（关闭）。`blocked` 保留目录同步，继承它的绑定不产生候选；`disabled` 作为缺省时停止批量目录同步，继承它的绑定同样不产生候选。
 _Avoid_: Priority, weight, health score
+
+**Binding tier** (绑定档位):
+一条 **Upstream model binding** 的有效路由档位：绑定显式档位优先，否则继承所属 **Upstream** 的 **Upstream tier**。`primary`、`standard`、`last_resort` 产生候选；`blocked`、`disabled` 不产生候选。
+_Avoid_: Priority, weight, per-model tier
+
+**Tier override** (档位覆盖):
+**Upstream model binding** 上显式保存的档位；存在时取代 **Upstream tier** 的缺省值，清除后回到继承。
+_Avoid_: Custom tier, override flag
 
 **Usage spool**:
 由一个 core 实例独占的追加式本地日志，保存尚未被控制面持久确认的用量事件；控制面只通过状态接口观察它，从不读取其文件。
@@ -201,7 +209,7 @@ _Avoid_: Attachment, image part
 _Avoid_: Inline image, relocated attachment
 
 **Candidate** (候选):
-某个 **System model** 在一次请求中可以尝试的一条上游与 **Upstream model binding** 组合；候选的 **Upstream tier** 决定自动路由顺序。
+某个 **System model** 在一次请求中可以尝试的一条上游与 **Upstream model binding** 组合；候选的 **Binding tier** 决定自动路由顺序。
 _Avoid_: Option, route target, capability
 
 **Protocol-matched candidate**:
@@ -221,7 +229,7 @@ _Avoid_: 可重试失败, 免费失败, 安全失败
 _Avoid_: 可疑失败, 超时失败, 已计费失败
 
 **Attempt budget** (尝试预算):
-一次请求允许发起的上游尝试次数，含第一次。文本端点默认 3 次，存在 **Upstream tier** 为 `last_resort` 的候选时 4 次；生图端点由 **Upstream** 的 `image_max_attempts` 配置，`1` 表示不重试。
+一次请求允许发起的上游尝试次数，含第一次。文本端点默认 3 次，存在 **Binding tier** 为 `last_resort` 的候选时 4 次；生图端点由 **Upstream** 的 `image_max_attempts` 配置，`1` 表示不重试。
 _Avoid_: 重试次数, max retries, retry count
 
 **In-place retry** (原地重试):
@@ -241,7 +249,7 @@ _Avoid_: Global model, model preset, upstream model
 _Avoid_: Upstream model name, catalog entry, route
 
 **Upstream model binding**:
-一条上下游模型之间的转换关系：把系统模型转换为该上游实际认得的模型 ID，含启用开关。它解决上游命名不统一的问题，是候选与发往上游名称的唯一依据；同一上游内，一条系统模型至多出现一次，一条上游模型可以服务多条系统模型绑定。
+一条上下游模型之间的转换关系：把系统模型转换为该上游实际认得的模型 ID，含可空的 **Tier override**（未设置时继承所属 **Upstream** 的 **Upstream tier**）。它解决上游命名不统一的问题，是候选与发往上游名称的唯一依据；同一上游内，一条系统模型至多出现一次，一条上游模型可以服务多条系统模型绑定。
 _Avoid_: Capability, capability relation, model mapping
 
 **Binding conflict**:
@@ -305,11 +313,11 @@ _Avoid_: Model route, capability, account-model binding
 _Avoid_: Context length, prompt size, estimated tokens
 
 **Tier handover threshold** (档位移交阈值):
-自动 **Conversation-model binding** 允许让位给更高 **Upstream tier** 的最大 **Observed context tokens**；兜底与普通各有一个独立阈值，分别控制 `last_resort → primary/standard` 与 `standard → primary`。
+自动 **Conversation-model binding** 允许让位给更高 **Binding tier** 的最大 **Observed context tokens**；兜底与普通各有一个独立阈值，分别控制 `last_resort → primary/standard` 与 `standard → primary`。
 _Avoid_: Context limit, tier limit, upgrade threshold
 
 **Last-resort binding** (兜底绑定):
-自动精确绑定指向 **Upstream tier** 为 `last_resort` 的上游时的临时绑定；存在未故障的主力/普通候选且该绑定的 **Observed context tokens** 不超过 **Tier handover threshold** 时被忽略；观测缺失时按旧行为让位；目标处于 **Candidate fault** 窗口时按 **Fault failover** 处理；否则用于选路。
+自动精确绑定指向 **Binding tier** 为 `last_resort` 的绑定时产生的临时绑定；存在未故障的主力/普通候选且该绑定的 **Observed context tokens** 不超过 **Tier handover threshold** 时被忽略；观测缺失时按旧行为让位；目标处于 **Candidate fault** 窗口时按 **Fault failover** 处理；否则用于选路。
 _Avoid_: Fallback binding, conversation fallback, manual fallback
 
 **Effective affinity target** (有效亲和目标):
@@ -357,7 +365,7 @@ _Avoid_: Upstream health, circuit breaker, cooldown
 _Avoid_: Fault failover, rebind, sticky failure
 
 **Tier preference switch** (档位偏好切换):
-自动 **Conversation-model binding** 在 **Observed context tokens** 不超过 **Tier handover threshold**、且目标档位候选不在 **Candidate fault** 窗口时主动让位给更高 **Upstream tier** 的行为；`standard → primary` 使用 `tier_preference` 来源，成功后按自动绑定路径改写。
+自动 **Conversation-model binding** 在 **Observed context tokens** 不超过 **Tier handover threshold**、且目标档位候选不在 **Candidate fault** 窗口时主动让位给更高 **Binding tier** 的行为；`standard → primary` 使用 `tier_preference` 来源，成功后按自动绑定路径改写。
 _Avoid_: Tier upgrade, preference failover, manual promotion
 
 **Failover rebinding** (故障接管换绑):
@@ -747,7 +755,7 @@ _Avoid_: Main menu, top tabs
 _Avoid_: Upstreams page, provider page
 
 **Presentation** (展示形式):
-**Upstream surface** 中可 URL 寻址的形态，当前为实时与列表；不是 **Live view**。
+**Upstream surface** 中可 URL 寻址的形态，当前为实时、列表与模型；不是 **Live view**。
 _Avoid_: View, tab, mode
 
 **Access keys page** (访问密钥):

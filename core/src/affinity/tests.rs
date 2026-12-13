@@ -2,7 +2,7 @@ use super::cache::LruCache;
 use super::model::Fallback;
 use super::rank::rank_key;
 use super::{AffinityRuntime, Binding, Resolution, Source, key_from, rank, rank_with_preferences};
-use crate::config::{AffinityPreferences, AuthStyle, Upstream, UpstreamModel};
+use crate::config::{AffinityPreferences, AuthStyle, Upstream, UpstreamModel, UpstreamTier};
 use crate::proxy::commit::{ForwardingFacts, Outcome};
 use crate::proxy::routing::Candidate;
 use crate::telemetry::ControlPlane;
@@ -38,7 +38,9 @@ fn candidate<'a>(upstream: &'a Upstream) -> Candidate<'a> {
             model_id: "m".into(),
             upstream_model_id: "m".into(),
             enabled: true,
+            tier: None,
         })),
+        tier: upstream.tier(),
     }
 }
 
@@ -381,6 +383,49 @@ fn fresh_rank_is_deterministic_and_manual_is_hard() {
     assert_eq!(selection.exact_generation, Some(9));
     assert!(!selection.hard);
     assert_eq!(selection.target_upstream_id, None);
+}
+
+#[test]
+fn binding_tier_drives_rank_primary_promotion() {
+    let mut primary = upstream("00000000-0000-0000-0000-000000000001");
+    let mut standard = upstream("00000000-0000-0000-0000-000000000002");
+    primary.tier = Some(UpstreamTier::Primary);
+    standard.tier = Some(UpstreamTier::Standard);
+    let primary_capability = UpstreamModel {
+        upstream_id: primary.id.clone(),
+        model_id: "m".into(),
+        upstream_model_id: "m".into(),
+        enabled: true,
+        tier: None,
+    };
+    let standard_capability = UpstreamModel {
+        upstream_id: standard.id.clone(),
+        model_id: "m".into(),
+        upstream_model_id: "m".into(),
+        enabled: true,
+        tier: None,
+    };
+    let mut candidates = vec![
+        Candidate {
+            upstream: &primary,
+            capability: &primary_capability,
+            tier: UpstreamTier::Standard,
+        },
+        Candidate {
+            upstream: &standard,
+            capability: &standard_capability,
+            tier: UpstreamTier::Primary,
+        },
+    ];
+    let selection = rank(
+        &mut candidates,
+        &Resolution::default(),
+        "downstream",
+        "prompt",
+        "model",
+    );
+    assert!(!selection.hard);
+    assert_eq!(candidates[0].upstream.id, standard.id);
 }
 
 fn upstream_tier(id: &str, tier: crate::config::UpstreamTier) -> Upstream {

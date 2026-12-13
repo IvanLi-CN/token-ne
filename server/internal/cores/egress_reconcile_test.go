@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/IvanLi-CN/token-ne/server/internal/auth"
 	"github.com/IvanLi-CN/token-ne/server/internal/metrics"
 	"github.com/IvanLi-CN/token-ne/server/internal/store"
 	"github.com/IvanLi-CN/token-ne/server/internal/xray"
@@ -552,9 +553,11 @@ func TestMixedFleetGetsTheShapeEachCoreDeclares(t *testing.T) {
 	suffix := uuid.NewString()[:8]
 	v1Instance, v2Instance := uuid.NewString(), uuid.NewString()
 	v1Version, v2Version := uuid.NewString(), uuid.NewString()
+	v4Instance, v4Version := uuid.NewString(), uuid.NewString()
+	upstreamID := uuid.NewString()
 	modelID := "mix-" + suffix
-	if _, err = s.Pool.Exec(ctx, "insert into core_versions(id,version,image_ref,protocol_version,config_schema_min,config_schema_max) values($1,$2,'image',1,1,1),($3,$4,'image',1,3,3)",
-		v1Version, "v1-"+suffix, v2Version, "v3-"+suffix); err != nil {
+	if _, err = s.Pool.Exec(ctx, "insert into core_versions(id,version,image_ref,protocol_version,config_schema_min,config_schema_max) values($1,$2,'image',1,1,1),($3,$4,'image',1,3,3),($5,$6,'image',1,2,4)",
+		v1Version, "v1-"+suffix, v2Version, "v3-"+suffix, v4Version, "v4-"+suffix); err != nil {
 		t.Fatal(err)
 	}
 	// Declare every capability the snapshot may carry. The shared test database can
@@ -563,9 +566,10 @@ func TestMixedFleetGetsTheShapeEachCoreDeclares(t *testing.T) {
 	// this test fail depending on what ran before it.
 	declared := `{"features":["chat_completions","responses","embeddings","stream_usage_injection","status_rewrite","model_name_routing","upstream_model_policy","egress_proxy"]}`
 	if _, err = s.Pool.Exec(ctx, `insert into core_instances(id,version_id,container_id,container_name,address,state,control_status) values
- ($1,$2,$3,$4,$5,'running',$7::jsonb),($6,$8,$9,$10,$11,'running',$7::jsonb)`,
+ ($1,$2,$3,$4,$5,'running',$7::jsonb),($6,$8,$9,$10,$11,'running',$7::jsonb),($12,$13,$14,$15,$16,'running',$7::jsonb)`,
 		v1Instance, v1Version, "c1-"+suffix, "core1-"+suffix, "core1-"+suffix+":8080",
-		v2Instance, declared, v2Version, "c2-"+suffix, "core2-"+suffix, "core2-"+suffix+":8080"); err != nil {
+		v2Instance, declared, v2Version, "c2-"+suffix, "core2-"+suffix, "core2-"+suffix+":8080",
+		v4Instance, v4Version, "c4-"+suffix, "core4-"+suffix, "core4-"+suffix+":8080"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = s.Pool.Exec(ctx, `with l as (insert into price_ledgers(id,name) values(gen_random_uuid(),$1) returning id),
@@ -579,8 +583,10 @@ select $1,true,r.id,l.id,'0001-01-01 00:00:00+00'::timestamptz from r,l`, modelI
 		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cleanupCancel()
 		for _, step := range []string{
-			"delete from core_instances where id in ('" + v1Instance + "','" + v2Instance + "')",
-			"delete from core_versions where id in ('" + v1Version + "','" + v2Version + "')",
+			"delete from upstream_models where upstream_id='" + upstreamID + "'",
+			"delete from upstreams where id='" + upstreamID + "'",
+			"delete from core_instances where id in ('" + v1Instance + "','" + v2Instance + "','" + v4Instance + "')",
+			"delete from core_versions where id in ('" + v1Version + "','" + v2Version + "','" + v4Version + "')",
 			"delete from models where model_id='" + modelID + "'",
 			"delete from model_price_ledger_bindings where model_id='" + modelID + "'",
 			// The model points at this revision; it can only go once the model is gone.
@@ -602,7 +608,7 @@ select $1,true,r.id,l.id,'0001-01-01 00:00:00+00'::timestamptz from r,l`, modelI
 	if err != nil {
 		t.Fatalf("build for the schema 3 core: %v", err)
 	}
-	if older.Schema != 1 || newer.Schema != SchemaCurrent {
+	if older.Schema != 1 || newer.Schema != 3 {
 		t.Fatalf("shapes = %d and %d", older.Schema, newer.Schema)
 	}
 
@@ -617,7 +623,7 @@ select $1,true,r.id,l.id,'0001-01-01 00:00:00+00'::timestamptz from r,l`, modelI
 	if err = json.Unmarshal(newer.Body, &v2Body); err != nil {
 		t.Fatal(err)
 	}
-	if v1Body.Schema != 1 || v2Body.Schema != SchemaCurrent {
+	if v1Body.Schema != 1 || v2Body.Schema != 3 {
 		t.Fatalf("declared schemas = %d and %d", v1Body.Schema, v2Body.Schema)
 	}
 	// The older body must speak the older field names and omit the newer ones.
@@ -631,5 +637,50 @@ select $1,true,r.id,l.id,'0001-01-01 00:00:00+00'::timestamptz from r,l`, modelI
 	}
 	if err = ValidateSnapshot(newer.Body); err != nil {
 		t.Fatalf("schema 3 body rejected: %v", err)
+	}
+	sealed, nonce, err := auth.Encrypt(make([]byte, 32), "sk-mix")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.Pool.Exec(ctx, `insert into upstreams(id,name,base_url,api_key_ciphertext,api_key_nonce,api_key_hint)
+values($1,$2,'https://mix.example.test',$3,$4,'hint')`, upstreamID, "mix-up-"+suffix, sealed, nonce); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.Pool.Exec(ctx, `insert into upstream_models(upstream_id,upstream_model_id,model_id,tier)
+values($1,'mix-provider',$2,'primary')`, upstreamID, modelID); err != nil {
+		t.Fatal(err)
+	}
+	fourth, err := snapshots.Build(ctx, v4Instance, false)
+	if err != nil {
+		t.Fatalf("build for the schema 4 core: %v", err)
+	}
+	if fourth.Schema != 4 {
+		t.Fatalf("schema 4 shape = %d", fourth.Schema)
+	}
+	var v4Body struct {
+		Schema int              `json:"config_schema_version"`
+		Caps   []map[string]any `json:"upstream_models"`
+	}
+	if err = json.Unmarshal(fourth.Body, &v4Body); err != nil {
+		t.Fatal(err)
+	}
+	if v4Body.Schema != 4 {
+		t.Fatalf("schema 4 shape = %d", v4Body.Schema)
+	}
+	found := false
+	for _, capability := range v4Body.Caps {
+		if capability["upstream_id"] != upstreamID || capability["model_id"] != modelID {
+			continue
+		}
+		found = true
+		if capability["tier"] != "primary" || capability["enabled"] != true {
+			t.Fatalf("schema 4 binding = %+v", capability)
+		}
+	}
+	if !found {
+		t.Fatalf("schema 4 binding for %s/%s missing: %+v", upstreamID, modelID, v4Body.Caps)
+	}
+	if err = ValidateSnapshot(fourth.Body); err != nil {
+		t.Fatalf("schema 4 body rejected: %v", err)
 	}
 }

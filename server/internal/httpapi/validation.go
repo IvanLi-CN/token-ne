@@ -164,6 +164,9 @@ func ValidateUpstream(u store.Upstream, allowInsecure bool) []Detail {
 			return detail(p+".model_id", "must be a unique model ID")
 		}
 		seenModel[c.ModelID] = true
+		if c.Tier != nil && !store.ValidTier(*c.Tier) {
+			return detail(p+".tier", "must be primary, standard, last_resort, blocked, disabled or null")
+		}
 	}
 	return nil
 }

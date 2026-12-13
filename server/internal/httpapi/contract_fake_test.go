@@ -20,6 +20,7 @@ type fakeRepo struct {
 	authFlows         []store.AuthFlow
 	models            map[string]store.Model
 	upstreams         map[string]store.Upstream
+	revisions         map[string]int64
 	trash             map[string]store.UpstreamTrash
 	keys              map[string]store.Key
 	systemKeys        map[string]store.SystemAPIKey
@@ -483,7 +484,38 @@ func (f *fakeRepo) SaveUpstream(_ context.Context, u store.Upstream, create bool
 	}
 	u.Created = time.Now().UTC()
 	u.Updated = u.Created
+	if f.revisions == nil {
+		f.revisions = map[string]int64{}
+	}
+	if f.revisions[u.ID] == 0 {
+		f.revisions[u.ID] = 1
+	}
 	f.upstreams[u.ID] = u
+	f.audits = append(f.audits, a)
+	return u, nil
+}
+
+func (f *fakeRepo) SetBindingTier(_ context.Context, upstreamID, modelID string, tier *string, expected int64, a store.Audit) (store.Upstream, error) {
+	u, ok := f.upstreams[upstreamID]
+	if !ok || u.ArchivedAt != nil {
+		return store.Upstream{}, store.ErrNotFound
+	}
+	if expected != f.revisions[upstreamID] {
+		return store.Upstream{}, store.ErrCapabilitiesRevisionStale
+	}
+	found := false
+	for i := range u.Models {
+		if u.Models[i].ModelID == modelID {
+			u.Models[i].Tier = tier
+			found = true
+			break
+		}
+	}
+	if !found {
+		return store.Upstream{}, store.ErrNotFound
+	}
+	f.revisions[upstreamID]++
+	f.upstreams[upstreamID] = u
 	f.audits = append(f.audits, a)
 	return u, nil
 }
@@ -552,7 +584,11 @@ func (f *fakeRepo) SaveUpstreamPhaseTwo(ctx context.Context, u store.Upstream, _
 func (f *fakeRepo) CapabilitiesRevisions(_ context.Context, ids []string) (map[string]int64, error) {
 	out := make(map[string]int64, len(ids))
 	for _, id := range ids {
-		out[id] = 1
+		if revision, ok := f.revisions[id]; ok {
+			out[id] = revision
+		} else {
+			out[id] = 1
+		}
 	}
 	return out, nil
 }

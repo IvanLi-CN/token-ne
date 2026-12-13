@@ -2,6 +2,7 @@ import { Navigate, useLocation, useSearchParams } from "react-router";
 import { PageTitle } from "../../components/primitives";
 import { UpstreamLiveSection } from "../../features/live/panels-performance";
 import UpstreamsList from "../../features/upstreams/page";
+import { TierBoard } from "../../features/upstreams/tier-board";
 import { LiveModeSwitch } from "../live/controls";
 
 /**
@@ -28,7 +29,8 @@ export default function UpstreamPage() {
       />
     );
   }
-  const presentation = presentationParam === "list" ? "list" : "live";
+  const presentation =
+    presentationParam === "list" ? "list" : presentationParam === "model" ? "model" : "live";
   const setPresentation = (next: string) => {
     setParams(
       (current) => {
@@ -49,11 +51,14 @@ export default function UpstreamPage() {
           options={[
             { value: "live", label: "实时" },
             { value: "list", label: "列表" },
+            { value: "model", label: "模型" },
           ]}
           onChange={setPresentation}
         />
         {presentation === "live" ? (
           <UpstreamLiveSection />
+        ) : presentation === "model" ? (
+          <TierBoard />
         ) : (
           <UpstreamsList embedded onPresentationChange={setPresentation} />
         )}

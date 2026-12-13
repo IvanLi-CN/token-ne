@@ -95,6 +95,7 @@ type snapshotEnvelope struct {
 		ModelID string `json:"model_id"`
 	} `json:"models"`
 	Upstreams        []map[string]json.RawMessage `json:"upstreams"`
+	UpstreamModels   []map[string]json.RawMessage `json:"upstream_models"`
 	ModelRoutes      []map[string]json.RawMessage `json:"model_routes"`
 	UpstreamPolicies []map[string]json.RawMessage `json:"upstream_policies"`
 	EgressProxies    []map[string]json.RawMessage `json:"egress_proxies"`
@@ -126,6 +127,9 @@ func ValidateSnapshot(body []byte) error {
 		return err
 	}
 	if err := validateUpstreamTiers(envelope); err != nil {
+		return err
+	}
+	if err := validateUpstreamModelTiers(envelope); err != nil {
 		return err
 	}
 	if err := validateAffinityPreferences(envelope); err != nil {
@@ -292,6 +296,70 @@ func validateUpstreamTiers(envelope snapshotEnvelope) error {
 		}
 		if u.Enabled != store.TierRoutable(*u.Tier) {
 			return snapshotReject(base+".enabled", "must match the tier's routability")
+		}
+	}
+	return nil
+}
+
+func upstreamTierMap(envelope snapshotEnvelope) map[string]string {
+	out := make(map[string]string, len(envelope.Upstreams))
+	for _, item := range envelope.Upstreams {
+		var u struct {
+			ID      string  `json:"id"`
+			Enabled bool    `json:"enabled"`
+			Tier    *string `json:"tier"`
+		}
+		if unmarshalObject(item, &u) != nil {
+			continue
+		}
+		tier := ""
+		if u.Tier != nil {
+			tier = *u.Tier
+		} else if u.Enabled {
+			tier = store.TierStandard
+		} else {
+			tier = store.TierDisabled
+		}
+		out[u.ID] = tier
+	}
+	return out
+}
+
+// validateUpstreamModelTiers keeps schema 2/3 byte-compatible and makes schema
+// 4's binding tier authoritative. A schema 4 binding always carries the key;
+// null means it inherits the upstream tier.
+func validateUpstreamModelTiers(envelope snapshotEnvelope) error {
+	tiers := upstreamTierMap(envelope)
+	for i, item := range envelope.UpstreamModels {
+		base := fmt.Sprintf("upstream_models[%d]", i)
+		var b struct {
+			UpstreamID string `json:"upstream_id"`
+			Enabled    bool   `json:"enabled"`
+		}
+		if err := unmarshalObject(item, &b); err != nil {
+			return snapshotReject(base, "invalid binding field type")
+		}
+		raw, hasTier := item["tier"]
+		if envelope.Schema < 4 {
+			if hasTier {
+				return snapshotReject(base+".tier", "a pre-schema-4 snapshot must not carry a binding tier")
+			}
+			continue
+		}
+		if !hasTier {
+			return snapshotReject(base+".tier", "a schema 4 snapshot must carry a binding tier")
+		}
+		var tier *string
+		if string(raw) != "null" {
+			var value string
+			if json.Unmarshal(raw, &value) != nil || !store.ValidTier(value) {
+				return snapshotReject(base+".tier", "must be primary, standard, last_resort, blocked or disabled")
+			}
+			tier = &value
+		}
+		effective := store.BindingTier(tiers[b.UpstreamID], tier)
+		if b.Enabled != store.TierRoutable(effective) {
+			return snapshotReject(base+".enabled", "must match the binding tier's routability")
 		}
 	}
 	return nil

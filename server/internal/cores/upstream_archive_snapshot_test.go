@@ -78,7 +78,7 @@ select $1,true,r.id,l.id,'0001-01-01 00:00:00+00'::timestamptz from r,l`, modelI
 	audit := func(action, kind string) store.Audit {
 		return store.Audit{Actor: "tester", Action: action, TargetType: kind}
 	}
-	if _, err = s.Pool.Exec(ctx, `insert into upstream_models(upstream_id,upstream_model_id,model_id,enabled) values($1,$2,$2,true)`, upstreamID, modelID); err != nil {
+	if _, err = s.Pool.Exec(ctx, `insert into upstream_models(upstream_id,upstream_model_id,model_id,tier) values($1,$2,$2,'standard')`, upstreamID, modelID); err != nil {
 		t.Fatal(err)
 	}
 	route, err := s.SaveRoute(ctx, store.ModelRoute{

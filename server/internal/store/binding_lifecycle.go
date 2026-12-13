@@ -30,22 +30,22 @@ func HasRepeatedUpstreamModel(models []Capability) bool {
 // identity is model_id, so a re-added model revives its old row even when the
 // upstream model name changed. A nil catalogModelID leaves the catalog link
 // untouched, which is what the phase-one editor expects.
-func upsertLiveBinding(ctx context.Context, tx pgx.Tx, upstreamID, modelID, upstreamModelID string, enabled bool, catalogModelID *string) error {
+func upsertLiveBinding(ctx context.Context, tx pgx.Tx, upstreamID, modelID, upstreamModelID string, tier *string, catalogModelID *string) error {
 	if catalogModelID != nil {
-		_, e := tx.Exec(ctx, `insert into upstream_models(upstream_id,upstream_model_id,model_id,enabled,catalog_model_id)
+		_, e := tx.Exec(ctx, `insert into upstream_models(upstream_id,upstream_model_id,model_id,tier,catalog_model_id)
 values($1,$2,$3,$4,$5)
 on conflict (upstream_id,model_id) do update
-set upstream_model_id=excluded.upstream_model_id,enabled=excluded.enabled,catalog_model_id=excluded.catalog_model_id,
+set upstream_model_id=excluded.upstream_model_id,tier=excluded.tier,catalog_model_id=excluded.catalog_model_id,
     archived_at=null,archived_by=null,archive_reason=null,updated_at=now()`,
-			upstreamID, upstreamModelID, modelID, enabled, *catalogModelID)
+			upstreamID, upstreamModelID, modelID, tier, *catalogModelID)
 		return normalize(e)
 	}
-	_, e := tx.Exec(ctx, `insert into upstream_models(upstream_id,upstream_model_id,model_id,enabled)
+	_, e := tx.Exec(ctx, `insert into upstream_models(upstream_id,upstream_model_id,model_id,tier)
 values($1,$2,$3,$4)
 on conflict (upstream_id,model_id) do update
-set upstream_model_id=excluded.upstream_model_id,enabled=excluded.enabled,
+set upstream_model_id=excluded.upstream_model_id,tier=excluded.tier,
     archived_at=null,archived_by=null,archive_reason=null,updated_at=now()`,
-		upstreamID, upstreamModelID, modelID, enabled)
+		upstreamID, upstreamModelID, modelID, tier)
 	return normalize(e)
 }
 
@@ -98,7 +98,7 @@ where upstream_id=$1 and archived_at is null and not (model_id = any($2::text[])
 		return normalize(e)
 	}
 	for _, c := range models {
-		if e := upsertLiveBinding(ctx, tx, upstreamID, c.ModelID, c.UpstreamModelID, c.Enabled, nil); e != nil {
+		if e := upsertLiveBinding(ctx, tx, upstreamID, c.ModelID, c.UpstreamModelID, c.Tier, nil); e != nil {
 			return e
 		}
 	}

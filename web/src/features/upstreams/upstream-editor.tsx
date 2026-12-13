@@ -396,6 +396,7 @@ export function UpstreamEditor({
             ) : (
               <BindingEditor
                 models={models.data}
+                upstreamTier={tier}
                 fetchState={fetchState}
                 onFetch={() => {
                   if (formRef.current) void fetchUpstreamModels(formRef.current);

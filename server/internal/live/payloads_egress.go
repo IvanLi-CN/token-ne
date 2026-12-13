@@ -260,7 +260,7 @@ func (h *Hub) buildUpstreams(ctx context.Context, active ActivePayload) (any, er
 		stat := byID[u.ID]
 		bound := 0
 		for _, m := range u.Models {
-			if m.Enabled {
+			if store.TierRoutable(store.BindingTier(u.Tier, m.Tier)) {
 				bound++
 			}
 		}
