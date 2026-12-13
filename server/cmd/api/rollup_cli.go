@@ -36,10 +36,7 @@ func rollupCommand(args []string) error {
 	if *timeout <= 0 {
 		return errors.New("--timeout must be positive")
 	}
-	// wall keeps its minutes: the retention prune line is minute accurate, and
-	// rounding it away would move the rebuild floor into the hour it straddles.
-	wall := time.Now().UTC()
-	now := wall.Truncate(time.Hour)
+	now := time.Now().UTC().Truncate(time.Hour)
 	cfg, e := config.LoadForRetentionCLI()
 	if e != nil {
 		return e
@@ -89,19 +86,13 @@ func rollupCommand(args []string) error {
 	if oldest.IsZero() {
 		return errors.New("no raw gateway rows survive to re-aggregate")
 	}
-	floor := rebuildFloor(oldest, wall, days)
-	// rebuildFloor trusts the configured retention, but the surviving frontier
-	// was produced by a prune that may have run under a different
-	// USAGE_RETENTION_DAYS. When the frontier sits inside the floor hour and a
-	// bucket already covers it, that bucket is the complete record and the rows
-	// left are the fragment the prune did not reach, so the floor moves past it.
-	covered, e := repo.RollupHourCovered(ctx, floor)
-	if e != nil {
-		return e
-	}
-	floor = advancePastCutHour(floor, oldest, covered)
-	if from.Before(floor) {
-		from = floor
+	// RollupUsage refuses to shrink a bucket whose raw rows a prune cut, so the
+	// floor only has to keep the walk above the oldest surviving row. Deriving a
+	// safer floor from the retention setting would be wrong: a replayed row below
+	// the real prune line moves that derivation down and lets the walk reach the
+	// hour the prune cut, which is exactly what the writer-side guard prevents.
+	if oldestHour := oldest.UTC().Truncate(time.Hour); from.Before(oldestHour) {
+		from = oldestHour
 	}
 	if !from.Before(to) {
 		return errors.New("the requested range holds no hour with surviving raw rows")
@@ -125,36 +116,4 @@ func rollupCommand(args []string) error {
 	}
 	fmt.Printf("usage rollup rows: %d\n", rows)
 	return nil
-}
-
-// rebuildFloor picks the first hour a rebuild may touch. The hour holding the
-// oldest surviving row is safe when the gateway history simply starts there,
-// and unsafe when it holds the minute-accurate prune line, because that hour
-// was cut in the middle and rebuilding it would replace a complete bucket with
-// the surviving fragment. Ingestion also accepts an arbitrarily old
-// occurred_at, so one replayed row can drag the oldest row below the real
-// frontier; the prune line is the bound that survives that.
-func rebuildFloor(oldest, now time.Time, days int) time.Time {
-	floor := oldest.UTC().Truncate(time.Hour)
-	if retention := store.RollupCutoff(now, days); floor.Before(retention) {
-		return retention
-	}
-	return floor
-}
-
-// advancePastCutHour raises the floor past the hour holding the surviving
-// frontier when a bucket already covers that hour. The frontier sits mid-hour
-// in two different situations and only the bucket tells them apart: after a
-// prune cut the hour in half (the bucket is complete, the rows are not), or
-// because the gateway history starts there (the bucket was built from exactly
-// those rows). Skipping is correct in both; rebuilding is only correct in the
-// second, where it changes nothing.
-func advancePastCutHour(floor, oldest time.Time, covered bool) time.Time {
-	if !covered {
-		return floor
-	}
-	if !floor.Equal(oldest.UTC().Truncate(time.Hour)) || oldest.UTC().Equal(floor) {
-		return floor
-	}
-	return floor.Add(time.Hour)
 }

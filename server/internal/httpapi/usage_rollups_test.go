@@ -76,8 +76,9 @@ func TestIncludeRollupParsingIsStrict(t *testing.T) {
 	}
 }
 
-// The 5m guard must round the cutoff up like the store, so the documented 400
-// boundary is exactly where the store would stop serving rollups.
+// The 5m guard must use the minute-accurate raw line, the same instant the
+// store's own 5m decision tests. Rounding it up to the rollup boundary would
+// reject up to 59 minutes of data that raw rows can still answer.
 func TestTimeseriesFiveMinuteGuardUsesTheRawCutoff(t *testing.T) {
 	// A real window is what makes the straddling probe reachable: with the
 	// default zero the minute-accurate line sits at now, above the rounded

@@ -14,6 +14,23 @@ import (
 // so the array length stays fixed even if the last threshold is raised.
 const latencyThresholdsSQL = `ARRAY[1,2,4,8,16,32,64,128,256,512,1024,2048,4096,8192,16384,32768,65536,131072,262144,524288,1048576]`
 
+// rollupWriterLockKey serializes every transaction that replaces an hour bucket
+// or removes raw rows an hour still needs. It is a fixed constant rather than a
+// hash so the value never depends on server version or cluster state.
+const rollupWriterLockKey int64 = 4652674419873210
+
+// lockRollupWriters takes the transaction-scoped advisory lock shared by the
+// rollup writer and the usage prune passes. Replacing an hour is idempotent on
+// its own, but two overlapping passes each delete the bucket inside their own
+// snapshot and then reinsert: a dimension the newer pass removed survives from
+// the older one, the events it describes are counted twice, and no mark is left
+// to repair them. A prune is the mirror hazard, cutting an hour in half while a
+// pass aggregates it.
+func lockRollupWriters(ctx context.Context, tx pgx.Tx) error {
+	_, err := tx.Exec(ctx, `select pg_advisory_xact_lock($1)`, rollupWriterLockKey)
+	return err
+}
+
 // RollupUsage aggregates complete gateway hours into usage_rollup_hourly.
 // The upsert replaces the whole bucket, so late events and source corrections
 // are reflected without double counting. Imported history is excluded: it is
@@ -29,6 +46,9 @@ func (s *Store) RollupUsage(ctx context.Context, from, to time.Time) (int64, err
 		return 0, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+	if err := lockRollupWriters(ctx, tx); err != nil {
+		return 0, err
+	}
 	// Record the marks this pass may clear before any aggregate statement runs.
 	// Matching them by value on the way out is what makes the clear safe: a mark
 	// re-raised by a transaction that commits during this pass carries a new
@@ -55,8 +75,16 @@ where bucket_start >= $1 and bucket_start < $2`, from, to)
 		return 0, err
 	}
 	// The hour is deleted before it is rebuilt so no stale dimension bucket
-	// survives.
-	if err := deleteHourBuckets(ctx, tx, from, to); err != nil {
+	// survives. Hours a prune cut in half are excluded: their bucket is the
+	// complete record and rebuilding them would replace it with the fragment.
+	cut, err := cutHours(ctx, tx, from, to)
+	if err != nil {
+		return 0, err
+	}
+	if cut == nil {
+		cut = []time.Time{}
+	}
+	if err := deleteHourBuckets(ctx, tx, from, to, cut); err != nil {
 		return 0, err
 	}
 	tag, err := tx.Exec(ctx, `
@@ -92,6 +120,7 @@ select date_trunc('hour', occurred_at at time zone 'UTC') at time zone 'UTC',
  sum(cost_usd)
 from usage_events
 where source = 'gateway' and occurred_at >= $1 and occurred_at < $2
+  and not (date_trunc('hour', occurred_at at time zone 'UTC') at time zone 'UTC' = any($3::timestamptz[]))
 group by 1,2,3,4,5,6,7
 on conflict (bucket_start, source, requested_model, resolved_model, upstream_id, downstream_key_id, reasoning_effort)
 do update set
@@ -116,7 +145,7 @@ do update set
  audio_output_tokens = excluded.audio_output_tokens,
  image_output_tokens = excluded.image_output_tokens,
  cost_usd = excluded.cost_usd,
- updated_at = now()`, from, to)
+ updated_at = now()`, from, to, cut)
 	if err != nil {
 		return 0, err
 	}
@@ -129,6 +158,7 @@ with base as (
   duration_ms, ttft_ms
  from usage_events
  where source = 'gateway' and occurred_at >= $1 and occurred_at < $2
+  and not (date_trunc('hour', occurred_at at time zone 'UTC') at time zone 'UTC' = any($3::timestamptz[]))
 ), hours as (
  select distinct bucket_start, source from base
 ), duration_counts as (
@@ -159,7 +189,7 @@ on conflict (bucket_start, source) do update set
  ttft_hist = excluded.ttft_hist,
  ttft_sum_ms = excluded.ttft_sum_ms,
  updated_at = now()`
-	if _, err := tx.Exec(ctx, latencySQL, from, to); err != nil {
+	if _, err := tx.Exec(ctx, latencySQL, from, to, cut); err != nil {
 		return 0, err
 	}
 	if err := clearRollupMarks(ctx, tx, markedHours, markedAt); err != nil {
@@ -192,13 +222,41 @@ where d.bucket_start = v.bucket_start and d.marked_at = v.marked_at`, hours, mar
 // combination that vanished from the hour (a corrected resolved_model, a
 // deleted attempt) has no row in the aggregate and survives as a phantom
 // bucket that every later read still sums.
-func deleteHourBuckets(ctx context.Context, tx pgx.Tx, from, to time.Time) error {
+func deleteHourBuckets(ctx context.Context, tx pgx.Tx, from, to time.Time, skip []time.Time) error {
 	for _, table := range []string{"usage_rollup_hourly", "usage_rollup_latency_hourly"} {
-		if _, err := tx.Exec(ctx, `delete from `+table+` where bucket_start >= $1 and bucket_start < $2`, from, to); err != nil {
+		if _, err := tx.Exec(ctx, `delete from `+table+` where bucket_start >= $1 and bucket_start < $2 and not (bucket_start = any($3::timestamptz[]))`, from, to, skip); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// cutHours lists the hours in [from, to) whose bucket records more requests than
+// raw rows still survive. A prune removes a prefix in time, so such an hour was
+// cut in the middle: the bucket is the complete record and the surviving rows
+// are only the fragment the prune did not reach. Rebuilding it would replace the
+// complete record with the fragment, permanently under-counting that hour.
+//
+// The comparison is the only reliable evidence. Inferring the frontier from the
+// oldest surviving row is not enough: ingestion accepts an arbitrarily old
+// occurred_at, so one replayed row below the real frontier moves that inference
+// down and exposes every hour between it and the frontier to a rebuild.
+func cutHours(ctx context.Context, tx pgx.Tx, from, to time.Time) ([]time.Time, error) {
+	rows, err := tx.Query(ctx, `
+select b.bucket_start
+from (select bucket_start, sum(requests) as requests
+      from usage_rollup_hourly
+      where source = 'gateway' and bucket_start >= $1 and bucket_start < $2
+      group by 1) b
+left join (select date_trunc('hour', occurred_at at time zone 'UTC') at time zone 'UTC' as hour, count(*) as raw
+           from usage_events
+           where source = 'gateway' and occurred_at >= $1 and occurred_at < $2
+           group by 1) r on r.hour = b.bucket_start
+where coalesce(r.raw, 0) < b.requests`, from, to)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[time.Time])
 }
 
 // RollupProgress is the durable cursor used before pruning. ResumeFrom is set
@@ -260,17 +318,4 @@ order by bucket_start`, from.UTC(), to.UTC())
 		out = append(out, at.UTC())
 	}
 	return out, rows.Err()
-}
-
-// RollupHourCovered reports whether any bucket already covers the hour. The
-// manual backfill uses it to tell an hour a prune cut in the middle from one
-// where the gateway history merely starts: a bucket means the hour was
-// aggregated before raw rows were removed, so the bucket is the complete
-// record and the surviving rows are only a fragment of it.
-func (s *Store) RollupHourCovered(ctx context.Context, hour time.Time) (bool, error) {
-	var covered bool
-	err := s.Pool.QueryRow(ctx,
-		`select exists(select 1 from usage_rollup_hourly where bucket_start = $1)`,
-		hour.UTC()).Scan(&covered)
-	return covered, err
 }

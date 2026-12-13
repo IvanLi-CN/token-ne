@@ -389,10 +389,11 @@ func (s *Store) rollupCutoff(now time.Time) time.Time {
 	return RollupCutoff(now, s.UsageRetentionDays)
 }
 
-// RollupCutoff is the shared boundary between raw reads and rollup reads. The
-// API guard and the store must both call it: two hand-rolled copies drifted
-// once already, and the disagreement surfaced as a 5xx instead of the
-// documented 400.
+// RollupCutoff is the shared boundary between raw reads and rollup reads. Every
+// reader rounds through it instead of on its own: two hand-rolled copies drifted
+// once already, and the disagreement surfaced as a 5xx instead of the documented
+// 400. The 5m guard is the one exception, and deliberately so: a 5m series has
+// no rollup representation, so it tests RawCutoff instead.
 func RollupCutoff(now time.Time, days int) time.Time {
 	return firstWholeHour(RawCutoff(now, days))
 }
@@ -1260,9 +1261,30 @@ func (s *Store) PruneUsage(ctx context.Context, now time.Time, limit int) (int64
 	if days < 1 || days > 3650 {
 		days = 30
 	}
-	return s.prune(ctx, now.Add(-time.Duration(days)*24*time.Hour), limit, `delete from usage_events where event_id in (
+	if limit < 1 || limit > 10000 {
+		return 0, errors.New("prune limit must be between 1 and 10000")
+	}
+	// The same writer lock a rollup pass takes: deleting rows out of an hour that
+	// pass is aggregating would freeze a fragment as that hour's only record.
+	tx, err := s.Pool.Begin(ctx)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if err := lockRollupWriters(ctx, tx); err != nil {
+		return 0, err
+	}
+	tag, err := tx.Exec(ctx, `delete from usage_events where event_id in (
 		select event_id from usage_events where occurred_at < $1 and source = 'gateway'
-		order by occurred_at,event_id limit $2 for update skip locked)`)
+		order by occurred_at,event_id limit $2 for update skip locked)`,
+		now.Add(-time.Duration(days)*24*time.Hour), limit)
+	if err != nil {
+		return 0, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return 0, err
+	}
+	return tag.RowsAffected(), nil
 }
 
 // PruneUsageRollups deletes old hourly aggregates only when an operator has
@@ -1287,8 +1309,18 @@ func (s *Store) PruneUsageRollups(ctx context.Context, now time.Time, limit int)
 	// per-table row limit would advance the two cutoffs to different hours and
 	// leave hours with counts but no percentiles (or the reverse). One statement
 	// picks the hours once and deletes both tables from that same set.
+	// The writer lock keeps the doomed set stable against a pass rebuilding one of
+	// those hours from rows this prune has not deleted yet.
+	tx, err := s.Pool.Begin(ctx)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if err := lockRollupWriters(ctx, tx); err != nil {
+		return 0, err
+	}
 	var total int64
-	err := s.Pool.QueryRow(ctx, `
+	err = tx.QueryRow(ctx, `
 with doomed as (
  select bucket_start from (
   select bucket_start from usage_rollup_hourly where bucket_start < $1
@@ -1301,7 +1333,13 @@ with doomed as (
  delete from usage_rollup_latency_hourly where bucket_start in (select bucket_start from doomed) returning 1
 )
 select (select count(*) from totals) + (select count(*) from hists)`, cutoff, limit).Scan(&total)
-	return total, err
+	if err != nil {
+		return 0, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return 0, err
+	}
+	return total, nil
 }
 
 func (s *Store) PruneAudit(ctx context.Context, now time.Time, limit int) (int64, error) {

@@ -363,9 +363,14 @@ func TestRollupReplacesVanishedDimensionIntegration(t *testing.T) {
 	instance, version := registerUsageSource(t, ctx, s, suffix)
 	model := "rollup-vanish-" + suffix
 	// An hour no other test uses: the latency table carries no model column, so
-	// the "no buckets left" assertion must not share an hour with their rows.
+	// the assertions below must not share an hour with their rows.
 	hour := time.Now().UTC().Truncate(time.Hour).Add(-213 * time.Hour)
+	resolvedA := "resolved-a-" + suffix
+	resolvedB := "resolved-b-" + suffix
 	if _, err := s.Pool.Exec(ctx, `delete from usage_rollup_hourly where requested_model = $1`, model); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Pool.Exec(ctx, `delete from usage_rollup_latency_hourly where bucket_start = $1`, hour); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.Pool.Exec(ctx, `delete from usage_events where requested_model = $1 and occurred_at >= $2 and occurred_at < $3`,
@@ -378,35 +383,104 @@ func TestRollupReplacesVanishedDimensionIntegration(t *testing.T) {
 	event.OccurredAt = hour.Add(5 * time.Minute)
 	event.ReasoningEffort = &high
 	ingestOne(t, ctx, s, instance, event)
+	if _, err := s.Pool.Exec(ctx, `update usage_events set resolved_model = $1 where requested_model = $2 and occurred_at = $3`,
+		resolvedA, model, event.OccurredAt); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := s.RollupUsage(ctx, hour, hour.Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 
+	// A correction moves the event to another resolved model without changing how
+	// many rows the hour holds, so the hour is complete and may be rebuilt.
+	if _, err := s.Pool.Exec(ctx, `update usage_events set resolved_model = $1 where requested_model = $2 and occurred_at = $3`,
+		resolvedB, model, event.OccurredAt); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.RollupUsage(ctx, hour, hour.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+
+	var stale, current int64
+	if err := s.Pool.QueryRow(ctx, `select count(*) from usage_rollup_hourly where bucket_start = $1 and requested_model = $2 and resolved_model = $3`,
+		hour, model, resolvedA).Scan(&stale); err != nil {
+		t.Fatal(err)
+	}
+	if stale != 0 {
+		t.Fatalf("superseded dimension left %d buckets, want 0", stale)
+	}
+	if err := s.Pool.QueryRow(ctx, `select count(*) from usage_rollup_hourly where bucket_start = $1 and requested_model = $2 and resolved_model = $3`,
+		hour, model, resolvedB).Scan(&current); err != nil {
+		t.Fatal(err)
+	}
+	if current != 1 {
+		t.Fatalf("current dimension holds %d buckets, want 1", current)
+	}
+	// The event still exists, so the hour's latency row must survive the rebuild.
+	var latencyRows int64
+	if err := s.Pool.QueryRow(ctx, `select count(*) from usage_rollup_latency_hourly where bucket_start = $1`, hour).Scan(&latencyRows); err != nil {
+		t.Fatal(err)
+	}
+	if latencyRows != 1 {
+		t.Fatalf("rebuild left %d latency rows, want 1", latencyRows)
+	}
+}
+
+// TestRollupKeepsBucketWhoseRawRowsWerePrunedIntegration pins the writer-side
+// guard. A prune removes a prefix in time, so an hour whose bucket records more
+// requests than raw rows still survive was cut in the middle: the bucket is the
+// complete record and the rows left are a fragment. Rebuilding it would replace
+// the complete record with the fragment, permanently under-counting the hour.
+func TestRollupKeepsBucketWhoseRawRowsWerePrunedIntegration(t *testing.T) {
+	ctx, s := priceTestStore(t)
+	suffix := uuid.NewString()[:8]
+	instance, version := registerUsageSource(t, ctx, s, suffix)
+	model := "rollup-pruned-" + suffix
+	hour := time.Now().UTC().Truncate(time.Hour).Add(-251 * time.Hour)
+	if _, err := s.Pool.Exec(ctx, `delete from usage_rollup_hourly where requested_model = $1`, model); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Pool.Exec(ctx, `delete from usage_rollup_latency_hourly where bucket_start = $1`, hour); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Pool.Exec(ctx, `delete from usage_events where requested_model = $1 and occurred_at >= $2 and occurred_at < $3`,
+		model, hour, hour.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+
+	early := testEvent(instance, version, model, nil, 100, 0, 10)
+	early.OccurredAt = hour.Add(5 * time.Minute)
+	late := testEvent(instance, version, model, nil, 100, 0, 10)
+	late.OccurredAt = hour.Add(55 * time.Minute)
+	ingestOne(t, ctx, s, instance, early)
+	ingestOne(t, ctx, s, instance, late)
+	if _, err := s.RollupUsage(ctx, hour, hour.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+
+	// The prune line sits mid-hour: only the later row survives.
 	if _, err := s.Pool.Exec(ctx, `delete from usage_events where requested_model = $1 and occurred_at = $2`,
-		model, event.OccurredAt); err != nil {
+		model, early.OccurredAt); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.RollupUsage(ctx, hour, hour.Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 
-	var left int64
-	if err := s.Pool.QueryRow(ctx, `select count(*) from usage_rollup_hourly where bucket_start = $1 and requested_model = $2`,
-		hour, model).Scan(&left); err != nil {
+	var requests int64
+	if err := s.Pool.QueryRow(ctx, `select coalesce(sum(requests),0) from usage_rollup_hourly
+where bucket_start = $1 and requested_model = $2`, hour, model).Scan(&requests); err != nil {
 		t.Fatal(err)
 	}
-	if left != 0 {
-		t.Fatalf("vanished dimension left %d buckets, want 0", left)
+	if requests != 2 {
+		t.Fatalf("cut hour records %d requests, want the complete 2", requests)
 	}
-	// The histogram table is rebuilt by the same step; a stale one keeps
-	// reporting the vanished sample's latency in P50/P95.
-	var latLeft int64
-	if err := s.Pool.QueryRow(ctx, `select count(*) from usage_rollup_latency_hourly where bucket_start = $1`,
-		hour).Scan(&latLeft); err != nil {
+	var latencyRows int64
+	if err := s.Pool.QueryRow(ctx, `select count(*) from usage_rollup_latency_hourly where bucket_start = $1`, hour).Scan(&latencyRows); err != nil {
 		t.Fatal(err)
 	}
-	if latLeft != 0 {
-		t.Fatalf("vanished event left %d latency buckets, want 0", latLeft)
+	if latencyRows != 1 {
+		t.Fatalf("cut hour left %d latency rows, want the preserved 1", latencyRows)
 	}
 }
 
@@ -848,5 +922,50 @@ func TestMarkRollupHoursDirtySkipsTheRunningHourIntegration(t *testing.T) {
 	}
 	if len(marked) != 1 || !marked[0].Equal(past) {
 		t.Fatalf("marked hours = %v, want only %v", marked, past)
+	}
+}
+
+// TestRollupWaitsForTheWriterLockIntegration pins the advisory lock that
+// serializes bucket replacement. Without it two overlapping passes can each
+// delete the bucket inside their own snapshot and then reinsert, so a dimension
+// the newer pass removed survives from the older one and its events are counted
+// twice with no mark left to repair them.
+func TestRollupWaitsForTheWriterLockIntegration(t *testing.T) {
+	ctx, s := priceTestStore(t)
+	hour := time.Now().UTC().Truncate(time.Hour).Add(-time.Duration(2000+uuid.New().ID()%10000) * time.Hour)
+
+	holder, err := s.Pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = holder.Rollback(ctx) }()
+	if err := lockRollupWriters(ctx, holder); err != nil {
+		t.Fatal(err)
+	}
+
+	done := make(chan error, 1)
+	go func() {
+		_, err := s.RollupUsage(ctx, hour, hour.Add(time.Hour))
+		done <- err
+	}()
+	// Only a completed pass fails this window; a pass that has not been scheduled
+	// yet simply leaves the assertion untested, so a loaded runner cannot make it
+	// flaky in the passing direction.
+	select {
+	case err := <-done:
+		t.Fatalf("RollupUsage finished while another transaction held the writer lock: %v", err)
+	case <-time.After(300 * time.Millisecond):
+	}
+
+	if err := holder.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(15 * time.Second):
+		t.Fatal("RollupUsage did not resume after the writer lock was released")
 	}
 }
