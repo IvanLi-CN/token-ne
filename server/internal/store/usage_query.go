@@ -397,11 +397,18 @@ func RollupCutoff(now time.Time, days int) time.Time {
 	if days <= 0 {
 		days = 30
 	}
-	cutoff := now.UTC().AddDate(0, 0, -days)
-	if aligned := cutoff.Truncate(time.Hour); aligned.Equal(cutoff) {
-		return cutoff
+	return firstWholeHour(now.UTC().AddDate(0, 0, -days))
+}
+
+// firstWholeHour rounds up to the next hour boundary. A time that already sits
+// on the hour is returned unchanged, so callers can use it for both a cutoff
+// that must not split a bucket and a rebuild floor that must not re-aggregate a
+// partly pruned hour.
+func firstWholeHour(at time.Time) time.Time {
+	if aligned := at.Truncate(time.Hour); aligned.Equal(at) {
+		return aligned
 	}
-	return cutoff.Truncate(time.Hour).Add(time.Hour)
+	return at.Truncate(time.Hour).Add(time.Hour)
 }
 
 // usageFactsSQL unions raw events with hourly rollups. Gateway rows before the
@@ -958,11 +965,12 @@ from usage_rollup_hourly where source = 'gateway' and `+where+` group by 1 order
 	})
 }
 
-// OldestGatewayHour reports the first hour that still has raw gateway rows, or
-// the zero value when none survive. Callers use it as the floor for a rebuild:
-// an hour whose raw rows the retention task already deleted must not be
-// re-aggregated, because the rebuild would replace a complete bucket with
-// nothing and permanently drop that hour from long-term statistics.
+// OldestGatewayHour returns the first whole hour whose raw gateway rows are all
+// still present, or the zero value when none survive. Callers use it as the
+// floor for a rebuild. The hour holding the oldest surviving row is only partly
+// there — the retention prune cut it at a minute-accurate line — so rebuilding
+// it would delete a complete bucket and re-insert the surviving fragment.
+// Starting one hour later is what keeps a rebuild from shrinking an hour.
 func (s *Store) OldestGatewayHour(ctx context.Context) (time.Time, error) {
 	var at *time.Time
 	if err := s.Pool.QueryRow(ctx, `select min(occurred_at) from usage_events where source = 'gateway'`).Scan(&at); err != nil {
@@ -971,7 +979,7 @@ func (s *Store) OldestGatewayHour(ctx context.Context) (time.Time, error) {
 	if at == nil {
 		return time.Time{}, nil
 	}
-	return at.UTC().Truncate(time.Hour), nil
+	return firstWholeHour(at.UTC()), nil
 }
 
 // UsageSources lists every source that has reported usage, with its coverage.

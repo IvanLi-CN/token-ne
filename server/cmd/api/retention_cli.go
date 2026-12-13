@@ -34,9 +34,11 @@ func retentionCommand(args []string) error {
 	if e != nil {
 		return e
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
-	defer cancel()
-	repo, e := store.Open(ctx, cfg.DatabaseURL)
+	// Only the pool handshake uses this one; the prune loop gets its own
+	// budget after the backfill.
+	openCtx, openCancel := context.WithTimeout(context.Background(), time.Minute)
+	defer openCancel()
+	repo, e := store.Open(openCtx, cfg.DatabaseURL)
 	if e != nil {
 		return e
 	}
@@ -60,21 +62,27 @@ func retentionCommand(args []string) error {
 	if e != nil {
 		return fmt.Errorf("rollup before prune: %w", e)
 	}
+	// The prune budget starts only now. Sharing the context that opened the
+	// pool would leave it expired whenever the backfill outran ten minutes, so
+	// every prune batch would fail with a deadline error after the rollup had
+	// already committed.
+	pruneCtx, pruneCancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	defer pruneCancel()
 	var usage, rollups, audit, rejections int64
 	for range maxBatches {
-		u, err := repo.PruneUsage(ctx, now, batch)
+		u, err := repo.PruneUsage(pruneCtx, now, batch)
 		if err != nil {
 			return fmt.Errorf("prune usage: %w", err)
 		}
-		rollupCount, err := repo.PruneUsageRollups(ctx, now, batch)
+		rollupCount, err := repo.PruneUsageRollups(pruneCtx, now, batch)
 		if err != nil {
 			return fmt.Errorf("prune usage rollups: %w", err)
 		}
-		a, err := repo.PruneAudit(ctx, now, batch)
+		a, err := repo.PruneAudit(pruneCtx, now, batch)
 		if err != nil {
 			return fmt.Errorf("prune audit: %w", err)
 		}
-		r, err := repo.PruneRouteRejections(ctx, now, batch)
+		r, err := repo.PruneRouteRejections(pruneCtx, now, batch)
 		if err != nil {
 			return fmt.Errorf("prune route rejections: %w", err)
 		}

@@ -1,6 +1,6 @@
 # 用量小时汇总 生命周期
 
-> 主题局部背景：为何存在、如何演进、兼容性如何保持。完整取舍理由见 `SPEC.md` 与相关 ADR。
+> 主题局部背景：为何存在、如何演进、兼容性如何保持。完整取舍理由见 `SPEC.md`。
 
 ## 背景
 
@@ -9,7 +9,7 @@
 ## 兼容性
 
 - 汇总只覆盖 `source = 'gateway'`；导入历史永久保存在 `usage_events`，不进入汇总，读取面继续走原始表。
-- 读取面默认不启用汇总，`include_rollup` 显式开启后才改变数据来源，既有调用方行为不变。
+- `overview`、`usage/timeseries` 与 `usage/breakdown` 默认不启用汇总，`include_rollup` 显式开启后才改变数据来源。`usage/sources` 与 `usage/rollups` 属于汇总读面：前者把网关覆盖范围延伸到汇总历史，后者的网关门禁读汇总，调用方看到的结果与升级前不同。
 - 新增四张表（`usage_rollup_hourly`、`usage_rollup_latency_hourly`、`usage_rollup_progress`、`usage_rollup_dirty_hours`）与 `USAGE_ROLLUP_RETENTION_DAYS`（默认 `0` 表示永久保留），未设置时不删除任何汇总。
 
 ## 演进

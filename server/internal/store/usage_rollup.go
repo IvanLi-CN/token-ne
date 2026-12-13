@@ -217,7 +217,10 @@ func (s *Store) DeleteDirtyHoursBefore(ctx context.Context, floor time.Time) err
 // normal refresh window. RollupUsage clears each hour in the same transaction.
 func (s *Store) DirtyRollupHours(ctx context.Context, from, to time.Time) ([]time.Time, error) {
 	rows, err := s.Pool.Query(ctx, `select bucket_start from usage_rollup_dirty_hours
-where bucket_start >= $1 and bucket_start < $2 and bucket_start < date_trunc('hour', now())
+-- Pin the complete-hour bound to UTC: date_trunc on a timestamptz uses the
+-- session timezone, and a non-whole-hour offset would admit an unfinished hour.
+where bucket_start >= $1 and bucket_start < $2
+  and bucket_start < date_trunc('hour', now() at time zone 'UTC') at time zone 'UTC'
 order by bucket_start`, from.UTC(), to.UTC())
 	if err != nil {
 		return nil, err

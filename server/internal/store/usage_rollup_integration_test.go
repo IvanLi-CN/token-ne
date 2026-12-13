@@ -205,12 +205,27 @@ func TestUsageOverviewRollupSplitsRawAndRollupAtReferenceTimeIntegration(t *test
 	// source, because the retention task would never have pruned them.
 	recentHour = cutoff.Add(2 * time.Hour)
 
-	if _, err := s.Pool.Exec(ctx, `delete from usage_rollup_hourly where requested_model = $1`, model); err != nil {
-		t.Fatal(err)
+	// The overview assertions are absolute, so the three hours this test owns
+	// must hold nothing else. A baseline delta cannot be used instead:
+	// RollupUsage replaces a whole hour, so re-running this test would delete
+	// the buckets the baseline counted. These hours sit around the retention
+	// cutoff, which no other test in this package uses.
+	for _, at := range []time.Time{oldHour, boundaryHour, recentHour} {
+		if _, err := s.Pool.Exec(ctx, `delete from usage_events where occurred_at >= $1 and occurred_at < $2`, at, at.Add(time.Hour)); err != nil {
+			t.Fatal(err)
+		}
+		for _, table := range []string{"usage_rollup_hourly", "usage_rollup_latency_hourly"} {
+			if _, err := s.Pool.Exec(ctx, `delete from `+table+` where bucket_start = $1`, at); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := s.Pool.Exec(ctx, `delete from usage_rollup_dirty_hours where bucket_start = $1`, at); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if _, err := s.Pool.Exec(ctx, `delete from usage_events where requested_model = $1`, model); err != nil {
-		t.Fatal(err)
-	}
+	s.UsageRetentionDays = 30
+	gateway := "gateway"
+	window := UsageRange{From: oldHour, To: recentHour.Add(time.Hour), Now: reference, Source: &gateway}
 
 	old := testEvent(instance, version, model, nil, 100, 0, 10)
 	old.OccurredAt = oldHour.Add(5 * time.Minute)
@@ -245,9 +260,6 @@ func TestUsageOverviewRollupSplitsRawAndRollupAtReferenceTimeIntegration(t *test
 	recent.TTFT = intPtr(50)
 	ingestOne(t, ctx, s, instance, recent)
 
-	gateway := "gateway"
-	window := UsageRange{From: oldHour, To: recentHour.Add(time.Hour), Now: reference, Source: &gateway}
-	s.UsageRetentionDays = 30
 	groups, err := s.UsageBreakdownRollup(ctx, window, "model")
 	if err != nil {
 		t.Fatal(err)
@@ -262,22 +274,52 @@ func TestUsageOverviewRollupSplitsRawAndRollupAtReferenceTimeIntegration(t *test
 	if got := byModel[model]; got.Requests != 3 {
 		t.Fatalf("split requests = %d, want 3 (old rollup + cutoff rollup + raw), all = %+v", got.Requests, byModel)
 	}
-	// The overview totals are global over the window, and the shared database
-	// carries other tests' hours inside it, so they are checked over this
-	// test's own three hours only.
-	narrow := UsageRange{From: oldHour, To: recentHour.Add(time.Hour), Now: reference, Source: &gateway}
-	overview, err := s.UsageOverviewRollup(ctx, narrow)
+	// The overview totals are global over the window, so they are read over a
+	// window only this test's hours can reach: from the boundary hour to the
+	// raw hour. The 60-day breakdown window above stays model-scoped.
+	overviewWindow := UsageRange{From: boundaryHour, To: recentHour.Add(time.Hour), Now: reference, Source: &gateway}
+	overview, err := s.UsageOverviewRollup(ctx, overviewWindow)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if overview.Requests != 3 {
-		t.Fatalf("split overview requests = %d, want 3", overview.Requests)
+	if overview.Requests != 2 {
+		t.Fatalf("split overview requests = %d, want 2 (boundary from the rollup, raw hour once)", overview.Requests)
 	}
-	if overview.LatencySamples != 3 {
-		t.Fatalf("split latency samples = %d, want 3 (boundary counted once)", overview.LatencySamples)
+	if overview.LatencySamples != 2 {
+		t.Fatalf("split latency samples = %d, want 2 (the boundary hour counted once)", overview.LatencySamples)
 	}
 	if overview.AvgAttempts == nil || *overview.AvgAttempts != 1 {
-		t.Fatalf("split avg attempts = %v", overview.AvgAttempts)
+		t.Fatalf("split avg attempts = %v, want 1", overview.AvgAttempts)
+	}
+
+	// The raw branch keeps the minute-accurate From: starting 37 minutes into
+	// the recent hour must drop the event at +1m. A bound floored to the hour
+	// would count it.
+	minuteFrom := UsageRange{From: recentHour.Add(37 * time.Minute), To: recentHour.Add(time.Hour), Now: reference, Source: &gateway}
+	minuteGroups, err := s.UsageBreakdownRollup(ctx, minuteFrom, "model")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, group := range minuteGroups {
+		if group.Key == model {
+			t.Fatalf("raw branch ignored the minute-accurate From: %d requests", group.Requests)
+		}
+	}
+	// The rollup branch lowers only its own bound to the hour holding From:
+	// starting 37 minutes into the old hour must still count its bucket.
+	oldFrom := UsageRange{From: oldHour.Add(37 * time.Minute), To: oldHour.Add(time.Hour), Now: reference, Source: &gateway}
+	oldGroups, err := s.UsageBreakdownRollup(ctx, oldFrom, "model")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fromHour int64
+	for _, group := range oldGroups {
+		if group.Key == model {
+			fromHour = group.Requests
+		}
+	}
+	if fromHour != 1 {
+		t.Fatalf("rollup branch dropped the bucket holding From: %d requests, want 1", fromHour)
 	}
 }
 
@@ -288,7 +330,9 @@ func TestRollupReplacesVanishedDimensionIntegration(t *testing.T) {
 	suffix := uuid.NewString()[:8]
 	instance, version := registerUsageSource(t, ctx, s, suffix)
 	model := "rollup-vanish-" + suffix
-	hour := time.Now().UTC().Truncate(time.Hour).Add(-200 * time.Hour)
+	// An hour no other test uses: the latency table carries no model column, so
+	// the "no buckets left" assertion must not share an hour with their rows.
+	hour := time.Now().UTC().Truncate(time.Hour).Add(-213 * time.Hour)
 	if _, err := s.Pool.Exec(ctx, `delete from usage_rollup_hourly where requested_model = $1`, model); err != nil {
 		t.Fatal(err)
 	}
@@ -322,6 +366,16 @@ func TestRollupReplacesVanishedDimensionIntegration(t *testing.T) {
 	if left != 0 {
 		t.Fatalf("vanished dimension left %d buckets, want 0", left)
 	}
+	// The histogram table is rebuilt by the same step; a stale one keeps
+	// reporting the vanished sample's latency in P50/P95.
+	var latLeft int64
+	if err := s.Pool.QueryRow(ctx, `select count(*) from usage_rollup_latency_hourly where bucket_start = $1`,
+		hour).Scan(&latLeft); err != nil {
+		t.Fatal(err)
+	}
+	if latLeft != 0 {
+		t.Fatalf("vanished event left %d latency buckets, want 0", latLeft)
+	}
 }
 
 // A mark whose creating transaction predates the pass is cleared by it; the
@@ -335,6 +389,16 @@ func TestRollupClearsMarkThatPredatesThePassIntegration(t *testing.T) {
 values ($1) on conflict (bucket_start) do update set marked_at = now()`, hour); err != nil {
 		t.Fatal(err)
 	}
+	// Marks outside the rolled-up range must survive: the clear is bounded by
+	// the range, and dropping the bounds would erase the marks that recalc and
+	// attribution just raised for other hours.
+	outside := []time.Time{hour.Add(-3 * time.Hour), hour.Add(3 * time.Hour)}
+	for _, at := range outside {
+		if _, err := s.Pool.Exec(ctx, `insert into usage_rollup_dirty_hours (bucket_start)
+values ($1) on conflict (bucket_start) do update set marked_at = now()`, at); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if _, err := s.RollupUsage(ctx, hour, hour.Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
@@ -346,6 +410,18 @@ values ($1) on conflict (bucket_start) do update set marked_at = now()`, hour); 
 	if dirty != 0 {
 		t.Fatalf("mark that predates the pass survived: %d", dirty)
 	}
+	for _, at := range outside {
+		var kept int64
+		if err := s.Pool.QueryRow(ctx, `select count(*) from usage_rollup_dirty_hours where bucket_start = $1`, at).Scan(&kept); err != nil {
+			t.Fatal(err)
+		}
+		if kept != 1 {
+			t.Fatalf("mark at %s was cleared by a pass that never covered it: %d", at, kept)
+		}
+		if _, err := s.Pool.Exec(ctx, `delete from usage_rollup_dirty_hours where bucket_start = $1`, at); err != nil {
+			t.Fatal(err)
+		}
+	}
 }
 
 // The source picker must report the gateway coverage including rolled-up
@@ -355,7 +431,14 @@ func TestUsageSourcesSpanRollupsIntegration(t *testing.T) {
 	suffix := uuid.NewString()[:8]
 	instance, version := registerUsageSource(t, ctx, s, suffix)
 	model := "rollup-sources-" + suffix
-	hour := time.Now().UTC().Truncate(time.Hour).Add(-500 * time.Hour)
+	hour := time.Now().UTC().Truncate(time.Hour).Add(-20000 * time.Hour)
+	// Buckets older than this hour would win the min() no matter which branch
+	// reads them, so the coverage start could only be asserted on a pristine
+	// database. Raw rows older than the hour cannot contribute: the reader
+	// already excludes everything below the retention cutoff.
+	if _, err := s.Pool.Exec(ctx, `delete from usage_rollup_hourly where bucket_start < $1`, hour); err != nil {
+		t.Fatal(err)
+	}
 
 	event := testEvent(instance, version, model, nil, 100, 0, 10)
 	event.OccurredAt = hour.Add(5 * time.Minute)
@@ -381,9 +464,66 @@ func TestUsageSourcesSpanRollupsIntegration(t *testing.T) {
 	if gateway == nil {
 		t.Fatal("gateway source missing")
 	}
-	if gateway.FirstOccurredAt.After(hour) {
-		t.Fatalf("gateway coverage starts at %s, want at or before the rolled-up hour %s",
+	// Exact: the only row at this hour is the rolled-up bucket, so a reader
+	// that ignored the rollup union would report a later start.
+	if !gateway.FirstOccurredAt.Equal(hour) {
+		t.Fatalf("gateway coverage starts at %s, want exactly the rolled-up hour %s",
 			gateway.FirstOccurredAt, hour)
 	}
+}
 
+// A rollup bucket that covers partly priced requests must report only the
+// priced ones as known. Deriving the count from `cost_usd is not null` would
+// mark the whole bucket known and emit a cost-per-token rate computed from
+// partial cost.
+func TestUsageRollupKeepsPartialCostCoverageIntegration(t *testing.T) {
+	ctx, s := priceTestStore(t)
+	suffix := uuid.NewString()[:8]
+	hour := time.Now().UTC().Truncate(time.Hour).Add(-30000 * time.Hour)
+	partial := "rollup-partial-" + suffix
+	full := "rollup-full-" + suffix
+	if _, err := s.Pool.Exec(ctx, `delete from usage_rollup_hourly where requested_model = any($1)`, []string{partial, full}); err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range []struct {
+		model  string
+		at     time.Time
+		known  int64
+		usd    string
+		tokens int64
+	}{
+		{partial, hour, 3, "1.500000", 1000},
+		{full, hour.Add(time.Hour), 10, "1.000000", 1000},
+	} {
+		if _, err := s.Pool.Exec(ctx, `
+insert into usage_rollup_hourly(bucket_start, source, requested_model, requests, cost_known_requests, total_tokens, cost_usd)
+values($1,'gateway',$2,10,$3,$4,$5)`, row.at, row.model, row.known, row.tokens, row.usd); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	s.UsageRetentionDays = 30
+	gateway := "gateway"
+	window := UsageRange{From: hour, To: hour.Add(2 * time.Hour), Now: time.Now().UTC(), Source: &gateway}
+	groups, err := s.UsageRollupBreakdown(ctx, window, "model", 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	byModel := map[string]UsageGroup{}
+	for _, group := range groups {
+		byModel[group.Key] = group
+	}
+	got := byModel[partial]
+	if got.Requests != 10 || got.CostKnownRequests != 3 || got.CostUnknownRequests != 7 {
+		t.Fatalf("partial bucket requests=%d known=%d unknown=%d, want 10/3/7",
+			got.Requests, got.CostKnownRequests, got.CostUnknownRequests)
+	}
+	if got.CostPerMillionTokens != nil {
+		t.Fatalf("partial bucket emitted a rate %v from partial cost", *got.CostPerMillionTokens)
+	}
+	complete := byModel[full]
+	if complete.CostUnknownRequests != 0 || complete.CostPerMillionTokens == nil {
+		t.Fatalf("fully priced bucket unknown=%d rate=%v, want 0 and a rate",
+			complete.CostUnknownRequests, complete.CostPerMillionTokens)
+	}
 }

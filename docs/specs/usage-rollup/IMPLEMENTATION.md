@@ -24,7 +24,7 @@
 - `api rollup --from/--to`：手动回填，默认当前保留窗口。
 - `GET /api/usage/rollups`：按模型、上游、下游 Key、思考等级或来源读取长期汇总。
 - `GET /api/overview?include_rollup=true`、`GET /api/usage/timeseries?include_rollup=true` 与 `GET /api/usage/breakdown?include_rollup=true`：近期网关读原始事件，保留期之前读小时汇总，导入历史继续读原始事件；1h/1d 趋势使用汇总，5m 仍读原始事件。
-- 总览 P50/P95 延迟由原始样本与汇总直方图合并后按桶上界估算；统计页区间摘要/模型排名与总览页摘要/趋势/模型与上游分布已使用汇总模式。
+- 总览 P50/P95 延迟由原始样本与汇总直方图合并后按桶上界估算；统计页区间摘要/模型排名与总览页摘要/趋势/模型与上游分布共用同一数据来源，5m 区间三者一致读原始事件。
 - 平均尝试次数：汇总行保存 `attempts`，读取面用 `sum(attempts)/sum(requests)` 合并原始与汇总，汇总区间不再退化为空值。
 - 保留期任务的汇总在每个分块与迟到小时重算前续租；租约丢失时立即停止，不再继续先于清理写入。
 - `UsageRange.Now` 固定读取参考时刻，rollup cutoff 不再在方法内读实时时钟；迟到小时标记按批单语句写入。
