@@ -372,6 +372,12 @@ func TestRollupResumesFromDurableCursor(t *testing.T) {
 	if len(fake.clearCovered) != 1 || !fake.clearCovered[0].Equal(now.Truncate(time.Hour)) {
 		t.Fatalf("clear covered = %v", fake.clearCovered)
 	}
+	// The dirty floor must skip the hour holding the prune line: its bucket is
+	// complete but its early raw rows are already gone, so rebuilding it would
+	// shrink it.
+	if want := now.Truncate(time.Hour).AddDate(0, 0, -30).Add(time.Hour); len(fake.dirtyFloor) != 1 || !fake.dirtyFloor[0].Equal(want) {
+		t.Fatalf("dirty floor = %v, want %s", fake.dirtyFloor, want)
+	}
 }
 
 // A first-time backfill spans many chunks. Every chunk must renew the lease
@@ -428,6 +434,12 @@ func TestRollupStopsWhenLeaseRenewalFails(t *testing.T) {
 	}
 	if len(fake.clearCovered) != 0 {
 		t.Fatalf("covered cursor advanced after a lost lease: %v", fake.clearCovered)
+	}
+	// The cursor is written only after the lease is renewed: a stale owner that
+	// regressed the global resume point would make the next run rebuild hours
+	// from raw rows the prune already deleted.
+	if len(fake.resumeCalls) != 0 {
+		t.Fatalf("resume cursor written after a lost lease: %v", fake.resumeCalls)
 	}
 }
 
