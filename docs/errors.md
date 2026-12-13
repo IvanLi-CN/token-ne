@@ -88,6 +88,7 @@
 | 409 | `spool_not_drained` | prune 时实例未取得排水后的 spool 清零证明 |
 | 413 | `payload_too_large` | 请求体、批量导入内容或订阅响应过大 |
 | 422 | `validation_failed` | 字段、范围、引用或重复 ID 错误 |
+| 422 | `upstream_name_taken` | 上游名称已被其他行占用（含已归档行；`details[].path=name`） |
 | 500 | `internal_error` | 未预期错误 |
 | 503 | `storage_unavailable` | PostgreSQL 或依赖不可用 |
 

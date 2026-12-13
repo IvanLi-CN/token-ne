@@ -184,10 +184,13 @@ export class TokenNeClient {
       return new CompanionError("tokenne", "conflict", `${action}冲突（HTTP 409）${detail}`, { status });
     }
     if (status === 400 || status === 415 || status === 422) {
+      // The name-taken code is kept in the message so the flow can retry with the
+      // next sequence; every other 422 must not be retried.
+      const nameTaken = body?.code === "upstream_name_taken" ? "，upstream_name_taken" : "";
       return new CompanionError(
         "tokenne",
         "validation",
-        `${action}被拒绝（HTTP ${status}）${detail}`,
+        `${action}被拒绝（HTTP ${status}${nameTaken}）${detail}`,
         { status },
       );
     }
@@ -332,6 +335,21 @@ export class TokenNeClient {
     }
     this.deps.diagnostics?.add("info", `token-ne 上游已创建 id=${parsed.data.id}`);
     return parsed.data;
+  }
+
+  /** Archive an upstream (reversible through `/restore`). Idempotent server-side. */
+  async archiveUpstream(upstreamId: string): Promise<void> {
+    const response = await this.send({
+      url: `${this.base()}/api/upstreams/${encodeURIComponent(upstreamId)}/archive`,
+      method: "POST",
+      headers: { ...this.authHeaders(), "Content-Type": "application/json" },
+      body: JSON.stringify({ reason: "HUB Companion：HUB LLM Key 已归档" }),
+      timeoutMs: WRITE_TIMEOUT_MS,
+    });
+    if (response.status < 200 || response.status >= 300) {
+      throw this.mapFailure(response.status, response.text, "归档上游");
+    }
+    this.deps.diagnostics?.add("info", `token-ne 上游已归档 id=${upstreamId}`);
   }
 }
 

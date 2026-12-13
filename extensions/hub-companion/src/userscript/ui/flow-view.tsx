@@ -247,7 +247,7 @@ export function FlowView({ runtime }: { runtime: CompanionRuntime }) {
       {state.stage === "models_selected" ? (
         <div className="tnx-card tnx-section">
           <div className="tnx-title-sm">
-            {upstreamName(state.listing?.name ?? state.key.name, state.key.id)}
+            {upstreamName(state.listing?.name ?? state.key.name)}
           </div>
           <div className="tnx-meta">
             HUB LLM Key：{state.key.name}（<span className="tnx-mono">{state.key.id}</span>）
@@ -262,7 +262,7 @@ export function FlowView({ runtime }: { runtime: CompanionRuntime }) {
             ))}
           </ul>
           <div className="tnx-meta">
-            发布前会按名称预检查已有上游；只有同一 HUB LLM Key 的 Managed upstream 会被接管，其他同名冲突会中止。
+            发布前会按名称预检查已有上游；只有同一 HUB LLM Key 的 Managed upstream 会被接管，同名但归属不明的会改用序号名称，例如「Fast Relay_1」。
           </div>
           {handoff.status === "waiting" || handoff.status === "submitting" ? (
             <div className="tnx-notice tnx-success" role="status">

@@ -125,7 +125,7 @@ export class HubHandoff {
       return null;
     }
     return {
-      name: upstreamName(state.listing?.name ?? state.key.name, state.key.id),
+      name: upstreamName(state.listing?.name ?? state.key.name),
       base_url: HUB_ORIGIN,
       api_key: state.key.plaintext,
       capabilities: [],
