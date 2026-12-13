@@ -500,6 +500,12 @@ func histogramPercentile(hist []int64, p float64) *int {
 	return nil
 }
 
+// usageQuerier is the read surface shared by the pool and a transaction, so the
+// overview can read its totals and its histograms from one snapshot.
+type usageQuerier interface {
+	Query(context.Context, string, ...any) (pgx.Rows, error)
+}
+
 // rollupLatency merges recent raw latency samples with the stored histograms
 // for old gateway hours. Imported rows stay in the raw side, matching the
 // totals union.
@@ -507,12 +513,12 @@ func histogramPercentile(hist []int64, p float64) *int {
 // All three results come from one statement on purpose: separate reads take
 // separate snapshots, so a concurrent ingest could make latency_samples exceed
 // the request count, and avg_ttft could divide a later sum by an earlier
-// sample count.
-func (s *Store) rollupLatency(ctx context.Context, r UsageRange) ([]int64, []int64, int64, error) {
+// sample count. The caller passes a transaction for the same reason: the
+// totals it reports beside these histograms must come from that snapshot too.
+func (s *Store) rollupLatency(ctx context.Context, q usageQuerier, r UsageRange) ([]int64, []int64, int64, error) {
 	cutoff := s.rollupCutoff(r.now())
 	args := []any{r.From, r.To, cutoff, r.Source}
-	rows, err := s.Pool.Query(ctx, `
-select kind, bucket, sum(n)::bigint from (
+	rows, err := q.Query(ctx, `select kind, bucket, sum(n)::bigint from (
  select 0 as kind, width_bucket(duration_ms, `+latencyThresholdsSQL+`)::int as bucket, count(*)::bigint as n
  from usage_events
  where occurred_at >= $1 and occurred_at < $2
@@ -589,9 +595,21 @@ func (s *Store) UsageOverviewRollup(ctx context.Context, r UsageRange) (UsageOve
 	if !r.From.Before(s.rollupCutoff(r.now())) {
 		return s.UsageOverview(ctx, r)
 	}
+	// The totals and the histograms are two statements. Read from separate
+	// snapshots a concurrent ingest can add a sample the totals never counted,
+	// so latency_samples would exceed requests and the percentiles would cover
+	// samples the totals exclude. One repeatable-read transaction closes that.
+	tx, err := s.Pool.Begin(ctx)
+	if err != nil {
+		return UsageOverview{}, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := tx.Exec(ctx, `set transaction isolation level repeatable read, read only`); err != nil {
+		return UsageOverview{}, err
+	}
 	var v UsageOverview
 	facts, args := s.usageFactsSQL(r)
-	err := s.Pool.QueryRow(ctx, `select `+usageTotalsPaired+`,
+	err = tx.QueryRow(ctx, `select `+usageTotalsPaired+`,
  null::int, null::int, null::int, 0::bigint, null::int, 0::bigint, null::float8,
  -- A rollup bucket stands for its own requests as attempts; a raw row carries
  -- its attempt_count. Both sides contribute the same quantity, so a window
@@ -605,7 +623,7 @@ func (s *Store) UsageOverviewRollup(ctx context.Context, r UsageRange) (UsageOve
 	if err != nil {
 		return v, err
 	}
-	duration, ttft, ttftSum, err := s.rollupLatency(ctx, r)
+	duration, ttft, ttftSum, err := s.rollupLatency(ctx, tx, r)
 	if err != nil {
 		return v, err
 	}
@@ -622,6 +640,9 @@ func (s *Store) UsageOverviewRollup(ctx context.Context, r UsageRange) (UsageOve
 	v.normalize()
 	if v.Requests > 0 {
 		v.SuccessRate = float64(v.SuccessRequests) / float64(v.Requests)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return v, err
 	}
 	return v, nil
 }
@@ -695,6 +716,12 @@ func (s *Store) UsageTimeseriesRollup(ctx context.Context, r UsageRange, interva
 		if zone == "" {
 			zone = "UTC"
 		}
+		// Rollup rows carry bucket_start, so their day is the day of the bucket
+		// start while raw rows are grouped by their own instant. The two agree
+		// whenever the business offset is a whole hour; at +05:30 or +05:45 an
+		// hour bucket can straddle local midnight and is attributed whole to the
+		// day it starts on. A bucket cannot be split without a finer histogram,
+		// so the boundary shifts by up to an hour and docs/api.md says so.
 		query = `select date_trunc('day', occurred_at at time zone $5) at time zone $5 as bucket, ` + usageTotalsPaired +
 			` from ` + facts + ` group by bucket order by bucket`
 		args = append(args, zone)
