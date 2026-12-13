@@ -10,20 +10,28 @@ read only the `ci` workflow run for the source SHA and take its check list from
 
 from __future__ import annotations
 
+import contextlib
+import io
 import json
+import os
 import re
+import shlex
 import subprocess
 import tempfile
 import unittest
+import unittest.mock
 from pathlib import Path
 
 from ci_gate import (
     GateError,
+    GhCli,
     check_failures,
     ci_run_jobs,
+    cli,
     job_state,
     latest_ci_run,
     load_required_checks,
+    page_items,
     run_jobs_path,
     source_failures,
     verify,
@@ -129,6 +137,59 @@ def set_origin_main(repo: Path, sha: str) -> None:
     git(repo, "update-ref", "refs/remotes/origin/main", sha)
 
 
+class FakeGh:
+    """A `gh` executable that serves queued payloads and records each call."""
+
+    def __init__(
+        self,
+        root: Path,
+        responses: list[str],
+        *,
+        exit_code: int = 0,
+        stderr: str = "",
+    ) -> None:
+        self.root = root
+        self.exit_code = exit_code
+        self.calls = root / "calls.log"
+        self.counter = root / "counter"
+        self.script = root / "bin" / "gh"
+        self._write(responses, stderr)
+
+    def _write(self, responses: list[str], stderr: str) -> None:
+        self.script.parent.mkdir(parents=True, exist_ok=True)
+        lines = [
+            "#!/usr/bin/env bash",
+            "set -u",
+            f"printf '%s\\n' \"$*\" >> {shlex.quote(str(self.calls))}",
+            f"count=0; [ -f {shlex.quote(str(self.counter))} ] && "
+            f"count=$(cat {shlex.quote(str(self.counter))})",
+            "count=$((count + 1))",
+            f"printf '%s\\n' \"$count\" > {shlex.quote(str(self.counter))}",
+        ]
+        if self.exit_code != 0:
+            lines.append(f"printf '%s\\n' {shlex.quote(stderr or 'boom')} >&2")
+            lines.append(f"exit {self.exit_code}")
+        else:
+            lines.append('case "$count" in')
+            for index, payload in enumerate(responses, start=1):
+                path = self.root / f"response-{index}.json"
+                path.write_text(payload, encoding="utf-8")
+                lines.append(f"  {index}) cat {shlex.quote(str(path))} ;;")
+            lines.append("  *) echo 'unexpected gh call' >&2; exit 9 ;;")
+            lines.append("esac")
+            lines.append("exit 0")
+        self.script.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        self.script.chmod(0o755)
+
+    def env(self) -> dict[str, str]:
+        return {"PATH": f"{self.script.parent}{os.pathsep}{os.environ['PATH']}"}
+
+    def invocation_count(self) -> int:
+        if not self.counter.exists():
+            return 0
+        return int(self.counter.read_text(encoding="utf-8").strip())
+
+
 class CiGateTest(unittest.TestCase):
     def setUp(self) -> None:
         self.required = load_required_checks(QUALITY_GATES)
@@ -197,6 +258,19 @@ class CiGateTest(unittest.TestCase):
         self.assertEqual(
             ["CI check web: completed:failure"], check_failures(self.required, jobs)
         )
+
+    def test_newer_run_attempt_wins_over_started_at(self):
+        older = job(
+            "web",
+            status="in_progress",
+            conclusion=None,
+            started="2026-12-13T04:00:00Z",
+            ident=9,
+        )
+        older["run_attempt"] = 1
+        newer = job("web", started="2026-12-13T03:00:00Z", ident=1)
+        newer["run_attempt"] = 2
+        self.assertEqual([], check_failures(["web"], [older, newer]))
 
     def test_latest_ci_run_wins_and_fails_closed_while_running(self):
         api = FakeApi(
@@ -275,6 +349,9 @@ class RequiredChecksTest(unittest.TestCase):
             path = Path(tmp) / "quality-gates.json"
             for document in (
                 {},
+                [],
+                None,
+                "web",
                 {"required_checks": []},
                 {"required_checks": ["web", "web"]},
             ):
@@ -327,6 +404,25 @@ class RequiredChecksTest(unittest.TestCase):
             jobs,
             set(gates["required_checks"]) | set(gates["informational_checks"]),
         )
+
+    def test_ci_workflow_jobs_do_not_override_display_names(self):
+        jobs_source = CI_WORKFLOW.read_text(encoding="utf-8").split("\njobs:", 1)[1]
+        names = re.findall(r"^  ([a-z][a-z0-9-]*):$", jobs_source, re.MULTILINE)
+        self.assertTrue(names)
+        for name in names:
+            match = re.search(
+                rf"^  {re.escape(name)}:$\n(.*?)(?=^  [a-z][a-z0-9-]*:$|\Z)",
+                jobs_source,
+                re.MULTILINE | re.DOTALL,
+            )
+            self.assertIsNotNone(match, name)
+            block = match.group(0) if match else ""
+            self.assertNotRegex(
+                block,
+                r"^    name:",
+                f"ci.yml job {name} overrides its display name; the gate matches "
+                "API job names, so the quality-gates sync must account for it",
+            )
 
 
 class SourceGateTest(unittest.TestCase):
@@ -393,6 +489,138 @@ class SourceGateTest(unittest.TestCase):
                 self.repo, "refs/heads/main", self.second, divergent, True
             ),
         )
+
+
+class GhCliTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+
+    def test_gh_cli_flattens_every_slurped_page(self):
+        fake = FakeGh(
+            self.root,
+            [
+                json.dumps(
+                    [
+                        {"total_count": 2, "jobs": [job("web")]},
+                        {"total_count": 2, "jobs": [job("core")]},
+                    ]
+                )
+            ],
+        )
+        with unittest.mock.patch.dict(os.environ, fake.env()):
+            payload = GhCli().get(run_jobs_path(REPO, 7))
+        self.assertEqual(
+            ["web", "core"],
+            [item["name"] for item in page_items(payload, "jobs")],
+        )
+        self.assertEqual(1, fake.invocation_count())
+
+    def test_gh_cli_failure_is_a_gate_error(self):
+        fake = FakeGh(self.root, [], exit_code=3, stderr="boom")
+        with unittest.mock.patch.dict(os.environ, fake.env()):
+            with self.assertRaises(GateError) as caught:
+                GhCli().get(run_jobs_path(REPO, 7))
+        self.assertIn("gh api", str(caught.exception))
+        self.assertIn("boom", str(caught.exception))
+
+    def test_gh_cli_invalid_json_is_a_gate_error(self):
+        fake = FakeGh(self.root, ["{not json"])
+        with unittest.mock.patch.dict(os.environ, fake.env()):
+            with self.assertRaises(GateError) as caught:
+                GhCli().get(run_jobs_path(REPO, 7))
+        self.assertIn("invalid JSON", str(caught.exception))
+
+
+class CliTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.repo = self.root / "repo"
+        self.head = init_repo(self.repo)
+        set_origin_main(self.repo, self.head)
+        self.gates = self.root / "quality-gates.json"
+        self.gates.write_text(
+            json.dumps({"required_checks": ["web", "core"]}), encoding="utf-8"
+        )
+
+    def arguments(self, ref: str = "refs/heads/main") -> list[str]:
+        return [
+            "verify",
+            "--repo",
+            REPO,
+            "--sha",
+            self.head,
+            "--ref",
+            ref,
+            "--source",
+            self.head,
+            "--recovery",
+            "false",
+            "--repo-path",
+            str(self.repo),
+            "--quality-gates",
+            str(self.gates),
+        ]
+
+    def test_cli_consumes_two_page_jobs_and_passes(self):
+        fake = FakeGh(
+            self.root,
+            [
+                json.dumps(runs_page(run(ident=7, sha=self.head))),
+                json.dumps(
+                    [
+                        {"total_count": 2, "jobs": [job("web")]},
+                        {"total_count": 2, "jobs": [job("core")]},
+                    ]
+                ),
+            ],
+        )
+        stdout = io.StringIO()
+        with unittest.mock.patch.dict(os.environ, fake.env()):
+            with contextlib.redirect_stdout(stdout):
+                self.assertEqual(0, cli(self.arguments()))
+        self.assertEqual(2, fake.invocation_count())
+        self.assertIn("passed every required ci check", stdout.getvalue())
+
+    def test_cli_returns_1_for_a_failing_check(self):
+        fake = FakeGh(
+            self.root,
+            [
+                json.dumps(runs_page(run(ident=7, sha=self.head))),
+                json.dumps(
+                    jobs_page(
+                        job("web", status="in_progress", conclusion=None),
+                        job("core"),
+                    )
+                ),
+            ],
+        )
+        stderr = io.StringIO()
+        with unittest.mock.patch.dict(os.environ, fake.env()):
+            with contextlib.redirect_stderr(stderr):
+                self.assertEqual(1, cli(self.arguments()))
+        self.assertIn("CI check web: in_progress", stderr.getvalue())
+
+    def test_cli_returns_2_when_gh_fails(self):
+        fake = FakeGh(self.root, [], exit_code=2, stderr="rate limited")
+        stderr = io.StringIO()
+        with unittest.mock.patch.dict(os.environ, fake.env()):
+            with contextlib.redirect_stderr(stderr):
+                self.assertEqual(2, cli(self.arguments()))
+        self.assertIn("release gate:", stderr.getvalue())
+        self.assertIn("rate limited", stderr.getvalue())
+
+    def test_cli_short_circuits_source_failure_before_gh(self):
+        stderr = io.StringIO()
+        with unittest.mock.patch.object(
+            GhCli, "get", side_effect=AssertionError("API must not be called")
+        ):
+            with contextlib.redirect_stderr(stderr):
+                self.assertEqual(1, cli(self.arguments(ref="refs/heads/topic")))
+        self.assertIn("release ref must be refs/heads/main", stderr.getvalue())
 
 
 class ReleaseWorkflowContractTest(unittest.TestCase):

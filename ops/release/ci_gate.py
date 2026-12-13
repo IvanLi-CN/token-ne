@@ -51,6 +51,8 @@ def load_required_checks(path: Path) -> list[str]:
         document = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as error:
         raise GateError(f"quality gates: cannot read {path}: {error}") from error
+    if not isinstance(document, dict):
+        raise GateError(f"quality gates: {path} must contain a JSON object")
     checks = document.get("required_checks")
     if not isinstance(checks, list) or not checks:
         raise GateError(f"quality gates: {path} declares no required_checks")
