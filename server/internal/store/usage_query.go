@@ -394,10 +394,19 @@ func (s *Store) rollupCutoff(now time.Time) time.Time {
 // once already, and the disagreement surfaced as a 5xx instead of the
 // documented 400.
 func RollupCutoff(now time.Time, days int) time.Time {
+	return firstWholeHour(RawCutoff(now, days))
+}
+
+// RawCutoff is the minute-accurate retention line: every raw gateway row at or
+// after it still exists. The 5m interval has no rollup representation, so a 5m
+// window is servable exactly when it starts at or after this instant. Comparing
+// against the rounded rollup boundary instead would reject up to 59 minutes of
+// complete data that the store can serve from raw rows.
+func RawCutoff(now time.Time, days int) time.Time {
 	if days <= 0 {
 		days = 30
 	}
-	return firstWholeHour(now.UTC().AddDate(0, 0, -days))
+	return now.UTC().AddDate(0, 0, -days)
 }
 
 // firstWholeHour rounds up to the next hour boundary. A time that already sits
@@ -707,6 +716,13 @@ func (s *Store) UsageTimeseriesRollup(ctx context.Context, r UsageRange, interva
 		return s.UsageTimeseries(ctx, r, interval)
 	}
 	if interval == "5m" {
+		// Five-minute buckets have no rollup representation, so the raw query is
+		// the only source. It is complete for a window starting at or after the
+		// minute-accurate retention line, which reaches earlier than the rounded
+		// rollup boundary this function already tested above.
+		if fiveMinuteIsRaw(r.From, r.now(), s.UsageRetentionDays) {
+			return s.UsageTimeseries(ctx, r, interval)
+		}
 		return nil, errors.New("5m interval cannot cover rollups")
 	}
 	facts, args := s.usageFactsSQL(r)
@@ -748,7 +764,14 @@ func (s *Store) UsageTimeseriesRollup(ctx context.Context, r UsageRange, interva
 		return nil, err
 	}
 	if interval == "1d" {
-		return fillUsageDayBuckets(points, r)
+		// The rollup branch reaches back to the whole hour holding From, and a
+		// bucket that straddles local midnight is attributed to the day it starts
+		// on. With a non-whole-hour offset that day can precede From's own, so the
+		// grid has to start there or the point is silently dropped and the trend
+		// disagrees with the summary that counts it.
+		filled := r
+		filled.From = dayGridFrom(points, r.From)
+		return fillUsageDayBuckets(points, filled)
 	}
 	return points, nil
 }
@@ -804,6 +827,25 @@ func dayBucketStarts(from, to time.Time, loc *time.Location) []time.Time {
 		day = time.Date(next.Year(), next.Month(), next.Day()+1, 0, 0, 0, 0, loc)
 	}
 	return days
+}
+
+// fiveMinuteIsRaw reports whether a 5m window can be answered from raw rows.
+// They survive to the minute-accurate retention line, so the window must start
+// at or after it; the rounded rollup boundary is later and would refuse windows
+// whose data is still complete.
+func fiveMinuteIsRaw(from, now time.Time, days int) bool {
+	return !from.Before(RawCutoff(now, days))
+}
+
+// dayGridFrom widens the day grid to cover a point the rollup branch reached
+// back for. The grid otherwise starts at From's own local day, which is later
+// than the day a straddling bucket is attributed to whenever the business
+// offset is not a whole hour, and the point would be dropped.
+func dayGridFrom(points []UsagePoint, from time.Time) time.Time {
+	if len(points) > 0 && points[0].Bucket.Before(from) {
+		return from.UTC().Truncate(time.Hour)
+	}
+	return from
 }
 
 // fillUsageDayBuckets emits a zero point for every idle local day. The API

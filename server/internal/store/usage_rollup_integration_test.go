@@ -28,6 +28,13 @@ func TestRollupUsageKeepsReasoningEffortAndExcludesImportedRowsIntegration(t *te
 	if _, err := s.Pool.Exec(ctx, `delete from usage_rollup_dirty_hours where bucket_start = $1`, hour); err != nil {
 		t.Fatal(err)
 	}
+	// The window assertions below are global, and a shared database can still
+	// hold raw rows from an earlier run that drew the same hour. RollupUsage
+	// rebuilds the hour from exactly these rows, so a leftover would be counted
+	// twice and fail a correct implementation.
+	if _, err := s.Pool.Exec(ctx, `delete from usage_events where occurred_at >= $1 and occurred_at < $2`, hour, hour.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
 	high := "high"
 	low := "low"
 	model := "rollup-" + suffix
