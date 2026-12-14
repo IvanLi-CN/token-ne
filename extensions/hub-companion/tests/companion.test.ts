@@ -275,6 +275,22 @@ describe("Companion create flow", () => {
     });
   });
 
+  it("forwards the upstream tier from the handoff draft", async () => {
+    const { companion, tokenNeRequests } = setup({});
+    await runCreateToModels(companion);
+    await companion.createUpstreamFromDraft({
+      name: "Blocked relay",
+      base_url: "https://hub.linux.do",
+      enabled: true,
+      tier: "blocked",
+      models: [{ upstreamModelId: "gpt-4o", modelId: "gpt-4o", tier: null }],
+    });
+    const create = tokenNeRequests.find(
+      (request) => request.method === "POST" && request.url.endsWith("/api/upstreams"),
+    );
+    expect(bodyRecord(create!)).toMatchObject({ enabled: true, tier: "blocked" });
+  });
+
   it("rejects and archives a key whose returned name does not match the request", async () => {
     const { companion, store, order } = setup({
       hub: {

@@ -141,6 +141,7 @@ describe("HubHandoff", () => {
         name: "Edited relay",
         base_url: "https://hub.linux.do",
         enabled: true,
+        tier: "blocked",
         models: [{ upstream_model_id: "gpt-4o", model_id: "gpt-4o", tier: "disabled" }],
         wire_protocol: "openai_responses",
         request_compression_algorithm: "gzip",
@@ -152,6 +153,7 @@ describe("HubHandoff", () => {
       name: "Edited relay",
       base_url: "https://hub.linux.do",
       enabled: true,
+      tier: "blocked",
       models: [{ upstreamModelId: "gpt-4o", modelId: "gpt-4o", tier: "disabled" }],
       wire_protocol: "openai_responses",
       request_compression_algorithm: "gzip",
@@ -234,9 +236,45 @@ describe("HubHandoff", () => {
     await vi.waitFor(() => expect(companion.create).toHaveBeenCalled());
     expect(companion.create).toHaveBeenCalledWith(
       expect.objectContaining({
+        tier: "standard",
         models: [{ upstreamModelId: "gpt-4o", modelId: "gpt-4o", tier: null }],
       }),
     );
+  });
+
+  it("rejects an upstream tier outside the enum", async () => {
+    const fake = fakeWindow();
+    const companion = fakeCompanion();
+    const handoff = new HubHandoff({
+      pageWindow: fake.pageWindow,
+      companion: companion.companion,
+      origin: () => "https://token.example.com",
+    });
+    handoff.open();
+    const url = (fake.pageWindow.open as ReturnType<typeof vi.fn>).mock.calls[0]?.[0] as string;
+    const id = new URL(url).searchParams.get("hub_handoff");
+    fake.emit({ type: "token-ne:hub-ready", handoff: id });
+    fake.emit({
+      type: "token-ne:hub-submit",
+      handoff: id,
+      payload: {
+        name: "Edited relay",
+        base_url: "https://hub.linux.do",
+        enabled: true,
+        tier: "paused",
+        models: [{ upstream_model_id: "gpt-4o", model_id: "gpt-4o", tier: null }],
+      },
+    });
+    expect(companion.create).not.toHaveBeenCalled();
+    expect(fake.popup.postMessage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: "hub-companion:error",
+        handoff: id,
+        payload: { message: "token-ne 返回的上游配置不完整。" },
+      }),
+      "https://token.example.com",
+    );
+    await handoff.cancel();
   });
 
   it("ignores submit and cancel messages from the wrong origin, source, or id", async () => {

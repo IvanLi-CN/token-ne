@@ -117,6 +117,33 @@ describe("HUB handoff window lifecycle", () => {
     expect(closeSpy).not.toHaveBeenCalled();
   });
 
+  it("forwards the upstream tier in the submit payload", async () => {
+    const { hook, opener } = setup();
+    await act(async () => {
+      const pending = hook.result.current.submit({
+        name: "HUB upstream",
+        kind: "api_key",
+        auth_style: "bearer",
+        base_url: "https://hub.linux.do",
+        api_key: "hub-llm-secret",
+        enabled: true,
+        tier: "blocked",
+        models: [{ upstream_model_id: "gpt-4o", model_id: "gpt-4o", tier: null }],
+        wire_protocol: null,
+        egress_proxy_id: null,
+      });
+      expect(opener.postMessage).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: "token-ne:hub-submit",
+          payload: expect.objectContaining({ enabled: true, tier: "blocked" }),
+        }),
+        HUB,
+      );
+      send("hub-companion:created", { id: "u1", name: "HUB upstream" });
+      await pending;
+    });
+  });
+
   it("does not tell HUB Companion that a saved handoff was canceled", () => {
     const { hook, opener } = setup();
     act(() => send("hub-companion:created", { id: "u1", name: "HUB upstream" }));

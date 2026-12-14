@@ -20,7 +20,7 @@ import { hubKeyName, sequencedName, upstreamName } from "./names";
 import { UPSTREAM_BASE_URL } from "../userscript/metadata";
 import type { HubListing } from "./market";
 import type { DiagnosticsSink } from "./ports";
-import type { CreatedHubKey, HubKey, TokenNeUpstream } from "./schemas";
+import type { CreatedHubKey, HubKey, TokenNeUpstream, UpstreamTier } from "./schemas";
 
 /** Profile created/pinned on a HUB LLM Key before it can reach token-ne. */
 export const PINNED_PROFILE_NAME = "hub-companion";
@@ -49,6 +49,7 @@ export interface UpstreamHandoffDraft {
   name: string;
   base_url: string;
   enabled: boolean;
+  tier?: UpstreamTier;
   models: ModelBinding[];
   wire_protocol?: WireProtocol | null;
   request_compression_algorithm?: RequestCompressionAlgorithm | null;
@@ -376,6 +377,7 @@ export class Companion {
             name: candidate,
             base_url: draft.base_url,
             enabled: draft.enabled,
+            tier: draft.tier,
             api_key: plaintext,
             models: draft.models.map((binding) => ({
               upstream_model_id: binding.upstreamModelId,
