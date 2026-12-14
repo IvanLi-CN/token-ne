@@ -177,7 +177,7 @@ describe("Companion create flow", () => {
       base_url: "https://hub.linux.do",
       auth_style: "bearer",
       api_key: "hub-llm-secret",
-      models: [{ upstream_model_id: "gpt-4o", model_id: "gpt-4o", enabled: true }],
+      models: [{ upstream_model_id: "gpt-4o", model_id: "gpt-4o", tier: null }],
       source: {
         type: "hub_companion",
         hub_key_id: "key-1",

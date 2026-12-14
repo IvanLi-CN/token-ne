@@ -11,6 +11,7 @@ import {
   upstreamListSchema,
   upstreamSchema,
   type TokenNeUpstream,
+  type UpstreamTier,
 } from "./schemas";
 import { HUB_ORIGIN, normalizeOrigin } from "../userscript/metadata";
 
@@ -41,7 +42,7 @@ export interface UpstreamSourceInput {
 export interface CreateUpstreamInput {
   name: string;
   api_key: string;
-  models: Array<{ upstream_model_id: string; model_id: string; enabled: boolean }>;
+  models: Array<{ upstream_model_id: string; model_id: string; tier: UpstreamTier | null }>;
   source: UpstreamSourceInput;
   base_url?: string;
   enabled?: boolean;
@@ -230,7 +231,7 @@ export class TokenNeClient {
       throw new CompanionError(
         "tokenne",
         "schema",
-        "token-ne 上游列表不符合 openapi 契约（缺少 data/id/name/source），请核对 token-ne 版本。",
+        `token-ne 上游列表不符合 openapi 契约${describeIssues(parsed.error.issues)}，请核对 token-ne 版本。`,
       );
     }
     return parsed.data.data;
@@ -256,7 +257,7 @@ export class TokenNeClient {
       throw new CompanionError(
         "tokenne",
         "schema",
-        "token-ne 上游列表不符合 openapi 契约，无法确认 System API Key 可用。",
+        `token-ne 上游列表不符合 openapi 契约${describeIssues(parsed.error.issues)}，无法确认 System API Key 可用。`,
       );
     }
   }
@@ -286,7 +287,7 @@ export class TokenNeClient {
       throw new CompanionError(
         "tokenne",
         "schema",
-        "token-ne 模型发现响应不符合 openapi 契约（data 应为字符串数组）。",
+        `token-ne 模型发现响应不符合 openapi 契约（data 应为字符串数组）${describeIssues(parsed.error.issues)}。`,
       );
     }
     return parsed.data.data;
@@ -331,7 +332,7 @@ export class TokenNeClient {
       throw new CompanionError(
         "tokenne",
         "schema",
-        "token-ne 创建上游的响应缺少 id/name，无法确认上游已落库，请在 token-ne 中核对。",
+        `token-ne 创建上游的响应不符合 openapi 契约${describeIssues(parsed.error.issues)}，无法确认上游已落库，请在 token-ne 中核对。`,
       );
     }
     this.deps.diagnostics?.add("info", `token-ne 上游已创建 id=${parsed.data.id}`);
@@ -352,6 +353,17 @@ export class TokenNeClient {
     }
     this.deps.diagnostics?.add("info", `token-ne 上游已归档 id=${upstreamId}`);
   }
+}
+
+type SchemaIssue = { path?: readonly PropertyKey[]; message: string };
+
+/** Names the failing field so a contract break is not misreported as a missing envelope. */
+function describeIssues(issues: readonly SchemaIssue[]): string {
+  const parts = issues.slice(0, 3).map((issue) => {
+    const path = (issue.path ?? []).map((segment) => String(segment)).join(".");
+    return path ? `${path}: ${issue.message}` : issue.message;
+  });
+  return parts.length > 0 ? `（${parts.join("；")}）` : "";
 }
 
 function safeJson(text: string): unknown {

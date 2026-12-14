@@ -15,6 +15,16 @@ const hubSourceSchema = z.object({
   imported: z.boolean().nullish(),
 });
 
+/** Routing tier shared by an upstream and each of its bindings (openapi.yaml). */
+export const upstreamTierSchema = z.enum([
+  "primary",
+  "standard",
+  "last_resort",
+  "blocked",
+  "disabled",
+]);
+export type UpstreamTier = z.infer<typeof upstreamTierSchema>;
+
 export const upstreamSchema = z.object({
   id: z.string().min(1),
   name: z.string().min(1),
@@ -26,7 +36,7 @@ export const upstreamSchema = z.object({
       z.object({
         upstream_model_id: z.string(),
         model_id: z.string(),
-        enabled: z.boolean(),
+        tier: upstreamTierSchema.nullable(),
       }),
     )
     .nullish(),

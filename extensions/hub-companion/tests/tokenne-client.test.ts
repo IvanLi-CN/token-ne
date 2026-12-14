@@ -84,7 +84,7 @@ describe("TokenNeClient", () => {
     const created = await client.createUpstream({
       name: "Fast Relay [HUB abcd1234]",
       api_key: "hub-llm-secret",
-      models: [{ upstream_model_id: "gpt-4o", model_id: "gpt-4o", enabled: true }],
+      models: [{ upstream_model_id: "gpt-4o", model_id: "gpt-4o", tier: null }],
       wire_protocol: "openai_responses",
       request_compression_algorithm: "gzip",
       source: {
@@ -107,7 +107,7 @@ describe("TokenNeClient", () => {
       auth_style: "bearer",
       api_key: "hub-llm-secret",
       enabled: true,
-      models: [{ upstream_model_id: "gpt-4o", model_id: "gpt-4o", enabled: true }],
+      models: [{ upstream_model_id: "gpt-4o", model_id: "gpt-4o", tier: null }],
       wire_protocol: "openai_responses",
       request_compression_algorithm: "gzip",
       source: {
@@ -134,7 +134,7 @@ describe("TokenNeClient", () => {
       .createUpstream({
         name: "relay",
         api_key: "hub-secret",
-        models: [{ upstream_model_id: "gpt-4o", model_id: "gpt-4o", enabled: true }],
+        models: [{ upstream_model_id: "gpt-4o", model_id: "gpt-4o", tier: null }],
         wire_protocol: "openai_responses",
         source: {
           type: "hub_companion",
@@ -163,6 +163,7 @@ describe("TokenNeClient", () => {
             base_url: "https://hub.linux.do",
             auth_style: "bearer",
             enabled: true,
+            models: [{ upstream_model_id: "gpt-4o", model_id: "gpt-4o", tier: "standard" }],
             source: { type: "hub_companion", hub_key_id: "k1" },
           },
         ],
@@ -170,6 +171,7 @@ describe("TokenNeClient", () => {
     );
     const upstreams = await client.listUpstreams();
     expect(upstreams[0]?.source?.hub_key_id).toBe("k1");
+    expect(upstreams[0]?.models?.[0]?.tier).toBe("standard");
     expect(requests[0]!.url).toBe("https://token.example.com/api/upstreams");
   });
 
@@ -194,6 +196,24 @@ describe("TokenNeClient", () => {
     await expect(
       badModels.client.fetchModels({ baseUrl: "https://hub.linux.do", apiKey: "secret" }),
     ).rejects.toMatchObject({ kind: "schema" });
+
+    // A field-level break must name the failing path, not imply a missing envelope.
+    const badList = makeClient(() =>
+      jsonResponse(200, {
+        data: [
+          {
+            id: "up-1",
+            name: "",
+            base_url: "https://hub.linux.do",
+            auth_style: "bearer",
+            enabled: true,
+          },
+        ],
+      }),
+    );
+    const listFailure = await badList.client.listUpstreams().catch((error: unknown) => error);
+    expect(listFailure).toMatchObject({ kind: "schema" });
+    expect(String((listFailure as Error).message)).toContain("data.0.name");
 
     const badUpstream = makeClient(() =>
       jsonResponse(201, { id: "up-1", base_url: "https://hub.linux.do", auth_style: "bearer", enabled: true }),

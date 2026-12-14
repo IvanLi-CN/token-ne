@@ -5,6 +5,7 @@
  */
 import type { FlowErrorInfo } from "./ports";
 import type { HubListing } from "./market";
+import type { UpstreamTier } from "./schemas";
 
 export type FlowStage =
   | "selected"
@@ -29,8 +30,8 @@ export interface FlowKey {
 export interface ModelBinding {
   upstreamModelId: string;
   modelId: string;
-  /** false disables the binding; omitted means enabled. */
-  enabled?: boolean;
+  /** Binding tier override; null or omitted inherits the upstream tier. */
+  tier?: UpstreamTier | null;
 }
 
 export type RetryKind = "create" | "models" | "upstream";

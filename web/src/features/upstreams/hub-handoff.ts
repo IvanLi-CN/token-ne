@@ -39,13 +39,22 @@ function asHandoffRecord(value: unknown): Record<string, unknown> | null {
     : null;
 }
 
+const UPSTREAM_TIER: Record<string, true> = {
+  primary: true,
+  standard: true,
+  last_resort: true,
+  blocked: true,
+  disabled: true,
+};
+
 function asHandoffCapability(value: unknown): value is Capability {
   const record = asHandoffRecord(value);
-  return Boolean(
-    record &&
-      typeof record.upstream_model_id === "string" &&
-      typeof record.model_id === "string" &&
-      typeof record.enabled === "boolean",
+  if (!record) return false;
+  const tier = record.tier;
+  return (
+    typeof record.upstream_model_id === "string" &&
+    typeof record.model_id === "string" &&
+    (tier === null || (typeof tier === "string" && UPSTREAM_TIER[tier] === true))
   );
 }
 
