@@ -62,6 +62,19 @@ function asTier(record: Rec | null): UpstreamTier | null | undefined {
   return parsed.success ? parsed.data : undefined;
 }
 
+function asUpstreamTier(record: Rec | null): UpstreamTier | undefined {
+  const value = record?.tier;
+  if (value === undefined || value === null) {
+    // Pages older than the tier field only send `enabled`; mirror the server mapping.
+    if (typeof record?.enabled === "boolean") {
+      return record.enabled ? "standard" : "disabled";
+    }
+    return undefined;
+  }
+  const parsed = upstreamTierSchema.safeParse(value);
+  return parsed.success ? parsed.data : undefined;
+}
+
 function asModels(value: unknown): ModelBinding[] | null {
   if (!Array.isArray(value)) return null;
   const models: ModelBinding[] = [];
@@ -150,10 +163,15 @@ export class HubHandoff {
     const name = asText(record?.name);
     const baseUrl = asText(record?.base_url);
     const models = asModels(record?.models);
+    const tier = asUpstreamTier(record);
     const wireProtocol = asWireProtocol(record?.wire_protocol);
     const compression = asCompressionAlgorithm(record?.request_compression_algorithm);
     if (!name || !baseUrl || !models || wireProtocol === undefined || compression === undefined) {
       this.post("hub-companion:error", { message: "token-ne 返回的上游配置不完整。" });
+      return;
+    }
+    if (tier === undefined) {
+      this.post("hub-companion:error", { message: "上游 tier 无效，请刷新创建页面后重试。" });
       return;
     }
     const egressProxyId =
@@ -164,6 +182,7 @@ export class HubHandoff {
       name,
       base_url: baseUrl,
       enabled: record?.enabled === true,
+      tier,
       models,
       wire_protocol: wireProtocol,
       request_compression_algorithm: compression,

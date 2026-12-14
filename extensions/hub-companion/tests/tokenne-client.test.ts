@@ -124,6 +124,36 @@ describe("TokenNeClient", () => {
     expect(requests[0]!.url).not.toContain("hub-llm-secret");
   });
 
+  it("sends the upstream tier when the draft provides one", async () => {
+    const { client, requests } = makeClient(() =>
+      jsonResponse(201, {
+        id: "up-1",
+        name: "relay",
+        base_url: "https://hub.linux.do",
+        auth_style: "bearer",
+        enabled: true,
+      }),
+    );
+    await client.createUpstream({
+      name: "relay",
+      api_key: "hub-secret",
+      enabled: true,
+      tier: "blocked",
+      models: [{ upstream_model_id: "gpt-4o", model_id: "gpt-4o", tier: null }],
+      source: {
+        type: "hub_companion",
+        hub_key_id: "k1",
+        hub_key_name: "token-ne/demo",
+        hub_project_id: null,
+        hub_listing_id: null,
+        hub_channel_ids: [],
+        hub_model_ids: ["gpt-4o"],
+        imported: false,
+      },
+    });
+    expect(bodyRecord(requests[0]!)).toMatchObject({ enabled: true, tier: "blocked" });
+  });
+
   it("maps core_feature_unavailable 409 to a wire-protocol recovery", async () => {
     const { client } = makeClient(() =>
       jsonResponse(409, {

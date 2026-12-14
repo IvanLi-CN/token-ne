@@ -46,6 +46,7 @@ export interface CreateUpstreamInput {
   source: UpstreamSourceInput;
   base_url?: string;
   enabled?: boolean;
+  tier?: UpstreamTier;
   wire_protocol?: "openai_chat_completions" | "openai_responses" | null;
   request_compression_algorithm?: "follow" | "identity" | "gzip" | "deflate" | "zstd" | null;
   egress_proxy_id?: string | null;
@@ -304,6 +305,7 @@ export class TokenNeClient {
       models: input.models,
       source: input.source,
     };
+    if (input.tier !== undefined) body.tier = input.tier;
     if (input.wire_protocol !== undefined) body.wire_protocol = input.wire_protocol;
     if (input.request_compression_algorithm !== undefined) {
       body.request_compression_algorithm = input.request_compression_algorithm;

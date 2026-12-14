@@ -117,6 +117,60 @@ describe("HUB handoff window lifecycle", () => {
     expect(closeSpy).not.toHaveBeenCalled();
   });
 
+  it("forwards the upstream tier in the submit payload", async () => {
+    const { hook, opener } = setup();
+    await act(async () => {
+      const pending = hook.result.current.submit({
+        name: "HUB upstream",
+        kind: "api_key",
+        auth_style: "bearer",
+        base_url: "https://hub.linux.do",
+        api_key: "hub-llm-secret",
+        enabled: true,
+        tier: "blocked",
+        models: [{ upstream_model_id: "gpt-4o", model_id: "gpt-4o", tier: null }],
+        wire_protocol: null,
+        egress_proxy_id: null,
+      });
+      send("hub-companion:created", { id: "u1", name: "HUB upstream" });
+      await pending;
+    });
+    // The settled payload is the one the companion acts on.
+    expect(opener.postMessage).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        type: "token-ne:hub-submit",
+        payload: expect.objectContaining({ enabled: true, tier: "blocked" }),
+      }),
+      HUB,
+    );
+  });
+
+  it("leaves the tier to the companion when the body omits it", async () => {
+    const { hook, opener } = setup();
+    await act(async () => {
+      const pending = hook.result.current.submit({
+        name: "HUB upstream",
+        kind: "api_key",
+        auth_style: "bearer",
+        base_url: "https://hub.linux.do",
+        api_key: "hub-llm-secret",
+        enabled: false,
+        models: [{ upstream_model_id: "gpt-4o", model_id: "gpt-4o", tier: null }],
+        wire_protocol: null,
+        egress_proxy_id: null,
+      });
+      send("hub-companion:created", { id: "u1", name: "HUB upstream" });
+      await pending;
+    });
+    const submitted = opener.postMessage.mock.calls
+      .map(([message]) => message as { type?: string; payload?: Record<string, unknown> })
+      .find((message) => message.type === "token-ne:hub-submit");
+    // Legacy companions only read `enabled`; inventing a tier here would pin a
+    // mapping the companion and the server own.
+    expect(submitted?.payload).toMatchObject({ enabled: false });
+    expect(submitted?.payload).not.toHaveProperty("tier");
+  });
+
   it("does not tell HUB Companion that a saved handoff was canceled", () => {
     const { hook, opener } = setup();
     act(() => send("hub-companion:created", { id: "u1", name: "HUB upstream" }));

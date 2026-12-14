@@ -273,6 +273,24 @@ describe("Companion create flow", () => {
       image_max_attempts: 3,
       source: { type: "hub_companion", hub_key_id: "key-1" },
     });
+    // No draft tier: the field is omitted so the server keeps deriving it from enabled.
+    expect(bodyRecord(create!)).not.toHaveProperty("tier");
+  });
+
+  it("forwards the upstream tier from the handoff draft", async () => {
+    const { companion, tokenNeRequests } = setup({});
+    await runCreateToModels(companion);
+    await companion.createUpstreamFromDraft({
+      name: "Blocked relay",
+      base_url: "https://hub.linux.do",
+      enabled: true,
+      tier: "blocked",
+      models: [{ upstreamModelId: "gpt-4o", modelId: "gpt-4o", tier: null }],
+    });
+    const create = tokenNeRequests.find(
+      (request) => request.method === "POST" && request.url.endsWith("/api/upstreams"),
+    );
+    expect(bodyRecord(create!)).toMatchObject({ enabled: true, tier: "blocked" });
   });
 
   it("rejects and archives a key whose returned name does not match the request", async () => {
