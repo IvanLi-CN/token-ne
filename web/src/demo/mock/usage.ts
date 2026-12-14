@@ -210,7 +210,7 @@ export function breakdown(
   rows: RequestSummary[],
   from: string,
   to: string,
-  group: "model" | "upstream" | "source",
+  group: "model" | "upstream" | "downstream_key" | "reasoning_effort" | "source",
   source?: string | null,
 ): UsageGroup[] {
   const groups = new Map<string, Totals>();
@@ -220,21 +220,36 @@ export function breakdown(
         ? (row.requested_model ?? "未归属")
         : group === "upstream"
           ? (row.upstream_id ?? "未归属")
-          : sourceOf(row);
+          : group === "downstream_key"
+            ? (row.downstream_key_id ?? "未归属")
+            : group === "reasoning_effort"
+              ? // The server coalesces a NULL effort to "unknown"; an empty
+                // stored value renders as a blank cell, which the table labels.
+                (reasoningEffort(row) ?? "unknown")
+              : sourceOf(row);
     groups.set(key, addRow(groups.get(key) ?? emptyTotals(), row));
   }
-  return [...groups.entries()]
-    .map(([key, sum]) => ({
-      key,
-      ...sum,
-      // Any unknown-cost request makes `cost_usd` a lower bound, so the unit
-      // cost is unknowable, matching UsageGroup.normalize on the server.
-      cost_per_million_tokens:
-        sum.cost_usd == null || sum.total_tokens === 0 || sum.cost_unknown_requests > 0
-          ? null
-          : (sum.cost_usd / sum.total_tokens) * 1_000_000,
-    }))
-    .sort((left, right) => right.requests - left.requests);
+  return (
+    [...groups.entries()]
+      .map(([key, sum]) => ({
+        key,
+        ...sum,
+        // Any unknown-cost request makes `cost_usd` a lower bound, so the unit
+        // cost is unknowable, matching UsageGroup.normalize on the server.
+        cost_per_million_tokens:
+          sum.cost_usd == null || sum.total_tokens === 0 || sum.cost_unknown_requests > 0
+            ? null
+            : (sum.cost_usd / sum.total_tokens) * 1_000_000,
+      }))
+      // The server orders by requests desc then key, so a tie here must not
+      // reorder the rows the limit slices off.
+      .sort((left, right) => right.requests - left.requests || left.key.localeCompare(right.key))
+  );
+}
+
+function reasoningEffort(row: RequestSummary): string | null {
+  if (!("reasoning_effort" in row)) return null;
+  return typeof row.reasoning_effort === "string" ? row.reasoning_effort : null;
 }
 
 export function sources(rows: RequestSummary[]): UsageSource[] {

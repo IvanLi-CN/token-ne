@@ -569,9 +569,10 @@ order by occurred_at,event_id limit 500`, job.ModelID, job.FromAt, job.ToAt, cur
 }
 
 type recalcUpdate struct {
-	ID       string
-	Cost     *string
-	Revision *string
+	ID         string
+	Cost       *string
+	Revision   *string
+	OccurredAt time.Time
 }
 
 func findTimelineSegment(segs []TimelineSegment, at time.Time) *TimelineSegment {
@@ -640,7 +641,7 @@ func evaluateRecalcEvents(events []recalcEvent, global TimelineState, overrides 
 			}
 			continue
 		}
-		updates = append(updates, recalcUpdate{ID: e.ID, Cost: wantCost, Revision: wantRevision})
+		updates = append(updates, recalcUpdate{ID: e.ID, Cost: wantCost, Revision: wantRevision, OccurredAt: e.OccurredAt})
 		if seg != nil {
 			seg.Updated++
 		}
@@ -685,6 +686,7 @@ where j.id=$1`, jobID).Scan(&pricingVersion); err != nil {
 	if pricingVersion != job.LedgerPricingVersion {
 		return errRecalcSuperseded
 	}
+	repricedHours := make([]time.Time, 0, len(updates))
 	for _, u := range updates {
 		if _, err := tx.Exec(ctx, `update usage_events
 set cost_usd=$2::numeric,price_revision_id=$3::uuid,
@@ -692,7 +694,13 @@ set cost_usd=$2::numeric,price_revision_id=$3::uuid,
 where event_id=$1 and source='gateway'`, u.ID, u.Cost, u.Revision); err != nil {
 			return normalize(err)
 		}
+		repricedHours = append(repricedHours, u.OccurredAt)
 		job.Updated++
+	}
+	// Repriced hours must be re-aggregated: once their raw rows are pruned the
+	// bucket is the only source, and it still holds the old cost.
+	if err := markRollupHoursDirty(ctx, tx, rollupHoursOf(repricedHours)); err != nil {
+		return normalize(err)
 	}
 	job.Scanned += int64(len(events))
 	job.Skipped = job.Scanned - job.Updated - job.Unknown

@@ -49,6 +49,13 @@ func main() {
 		}
 		return
 	}
+	if len(os.Args) > 1 && os.Args[1] == "rollup" {
+		if err := rollupCommand(os.Args[2:]); err != nil {
+			slog.Error("rollup command failed", "error", err)
+			os.Exit(1)
+		}
+		return
+	}
 	if len(os.Args) > 1 && os.Args[1] == "config" {
 		if err := exportConfig(os.Args[2:]); err != nil {
 			slog.Error("configuration export failed", "error", err)
@@ -90,6 +97,7 @@ func main() {
 	defer repo.Close()
 	repo.UsageRetentionDays = cfg.UsageRetentionDays
 	repo.RouteRejectionRetentionDays = cfg.RouteRejectionRetentionDays
+	repo.UsageRollupRetentionDays = cfg.UsageRollupRetentionDays
 	if err := repo.Bootstrap(startup, cfg.AdminUsername, cfg.AdminPassword); err != nil {
 		slog.Error("admin bootstrap failed")
 		os.Exit(1)
@@ -188,7 +196,7 @@ func main() {
 	go pruneAffinity(serviceCtx, repo)
 	subscriptionService := &proxysub.Service{Store: repo, MasterKey: cfg.MasterKey, AllowPrivate: cfg.AllowPrivateUpstreams, Metrics: registry,
 		Timezone: cfg.Timezone, TimezoneSet: cfg.TimezoneSet}
-	retentionService := &retention.Service{Store: repo, Timezone: cfg.Timezone, TimezoneSet: cfg.TimezoneSet}
+	retentionService := &retention.Service{Store: repo, Timezone: cfg.Timezone, TimezoneSet: cfg.TimezoneSet, RetentionDays: cfg.UsageRetentionDays}
 	snapshotService := &pricesnapshot.Service{Store: repo, Timezone: cfg.Timezone, TimezoneSet: cfg.TimezoneSet}
 	httpapi.SetPriceSnapshotRefresher(snapshotService.Refresh)
 	schedulerDone := make(chan struct{})
