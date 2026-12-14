@@ -104,7 +104,6 @@ export default function UpstreamsList({
   return (
     <>
       {editorRoute ? (
-        <>
           <div className="upstream-editor-route">
             <PageHeader
               eyebrow="上游"
@@ -141,7 +140,6 @@ export default function UpstreamsList({
               <Spinner label="正在加载上游信息" />
             )}
           </div>
-        </>
       ) : (
         <>
           {!embedded && <PageTitle title="上游" />}

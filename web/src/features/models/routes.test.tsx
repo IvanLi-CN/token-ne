@@ -458,7 +458,7 @@ describe("models route rules", () => {
     expect(patterns[1]).toContain("gpt-4*");
   });
 
-  it("saves a scoped rule from the upstream drawer without submitting the upstream form", async () => {
+  it("saves a scoped rule from the upstream page without submitting the upstream form", async () => {
     const writes: string[] = [];
     mock((url, init) => {
       const method = init?.method ?? "GET";
@@ -483,7 +483,9 @@ describe("models route rules", () => {
     await waitFor(() => expect(writes).toContain("POST /api/model-routes"));
     // The rule form must never bubble into the surrounding upstream form.
     expect(writes.some((entry) => entry.startsWith("PUT /api/upstreams/"))).toBe(false);
-    expect(screen.getByRole("dialog", { name: "编辑上游" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "编辑上游" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "保存上游" })).toBeTruthy();
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 
   it("lists only this upstream's rules inside the upstream editor", async () => {
