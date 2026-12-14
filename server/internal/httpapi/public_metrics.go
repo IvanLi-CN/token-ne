@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"net/url"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -12,6 +14,12 @@ import (
 )
 
 const publicTokenMetricsPath = "/api/public/metrics/v1/token-ne"
+
+// publicMetricsOriginsEnv lists the browser origins that may read the anonymous
+// aggregate; the console origin serves the visitor frontend too.
+const publicMetricsOriginsEnv = "PUBLIC_METRICS_CORS_ORIGINS"
+
+const publicMetricsDefaultOrigin = "https://ivanli.cc"
 
 const publicMetricsCacheControl = store.PublicTokenMetricsCacheControl
 
@@ -66,13 +74,14 @@ type publicTokenMetricsResponse struct {
 }
 
 type publicTokenMetricsAPI struct {
-	repo publicMetricsRepository
-	peer publicMetricsPeer
-	now  func() time.Time
+	repo    publicMetricsRepository
+	peer    publicMetricsPeer
+	now     func() time.Time
+	origins map[string]struct{}
 }
 
 // PublicTokenMetricsRegistrar mounts the one anonymous read-only aggregate.
-// CORS is limited to the blog consumer; every other API path remains unchanged.
+// CORS is limited to the configured consumers; every other API path remains unchanged.
 func PublicTokenMetricsRegistrar(repo publicMetricsRepository, peer publicMetricsPeer) RouteRegistrar {
 	return publicTokenMetricsRegistrar(repo, peer, time.Now)
 }
@@ -80,8 +89,9 @@ func PublicTokenMetricsRegistrar(repo publicMetricsRepository, peer publicMetric
 // publicTokenMetricsRegistrar keeps the clock injectable so the route can be
 // exercised through the real mux without depending on wall-clock time.
 func publicTokenMetricsRegistrar(repo publicMetricsRepository, peer publicMetricsPeer, now func() time.Time) RouteRegistrar {
+	origins := publicMetricsOrigins(os.Getenv(publicMetricsOriginsEnv))
 	return func(m *http.ServeMux) {
-		api := publicTokenMetricsAPI{repo: repo, peer: peer, now: now}
+		api := publicTokenMetricsAPI{repo: repo, peer: peer, now: now, origins: origins}
 		m.HandleFunc("GET "+publicTokenMetricsPath, api.get)
 		m.HandleFunc("OPTIONS "+publicTokenMetricsPath, api.options)
 	}
@@ -111,11 +121,41 @@ func (a publicTokenMetricsAPI) cors(w http.ResponseWriter, r *http.Request) bool
 	if origin == "" {
 		return true
 	}
-	if origin != "https://ivanli.cc" {
+	if _, ok := a.origins[origin]; !ok {
 		return false
 	}
 	w.Header().Set("Access-Control-Allow-Origin", origin)
 	return true
+}
+
+// publicMetricsOrigins resolves the allowed readers. A blank value keeps the
+// historical single blog origin, and one malformed entry falls back to it
+// instead of widening the anonymous endpoint.
+func publicMetricsOrigins(raw string) map[string]struct{} {
+	value := strings.TrimSpace(raw)
+	if value == "" {
+		value = publicMetricsDefaultOrigin
+	}
+	origins := make(map[string]struct{})
+	for _, entry := range strings.Split(value, ",") {
+		origin := strings.TrimSpace(entry)
+		if !validPublicMetricsOrigin(origin) {
+			return map[string]struct{}{publicMetricsDefaultOrigin: {}}
+		}
+		origins[origin] = struct{}{}
+	}
+	return origins
+}
+
+func validPublicMetricsOrigin(origin string) bool {
+	parsed, err := url.Parse(origin)
+	if err != nil || parsed.User != nil || parsed.RawQuery != "" || parsed.Fragment != "" {
+		return false
+	}
+	if parsed.Scheme != "http" && parsed.Scheme != "https" {
+		return false
+	}
+	return parsed.Host != "" && (parsed.Path == "" || parsed.Path == "/")
 }
 
 func publicMetricsHeadersAllowed(requested string) bool {
