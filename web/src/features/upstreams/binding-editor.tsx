@@ -6,25 +6,26 @@ import { Select } from "../../components/select";
 import { Tooltip } from "../../components/tooltip";
 import type { Model } from "../models/api";
 import type { Capability, UpstreamTier } from "./api";
+import { defaultSystemModelMatch, normalizeModelId, rankModelMatches } from "./model-match";
 import { tierLabels, tierOptions, tierRoutable } from "./tier";
 
 /**
  * Combobox over a list of IDs with free text input.
  *
- * Typing an ID the list does not hold stays possible and is reported verbatim,
- * which is how an upstream-reported ID that nobody fetched gets entered.
+ * The focused field starts with its upstream ID, ranks known system models
+ * fuzzily, and keeps an explicit option for creating a new system model ID.
  */
 /**
- * A note on one combobox option. `info` marks what saving will create;
- * `warning` marks a real constraint that applies right now. The two tones must
- * stay visually distinct: accent orange and warning yellow read almost the same.
+ * A warning note marks an unavailable system model or a model already used by
+ * another binding in this upstream.
  */
-type OptionNote = { text: string; tone: "info" | "warning" };
+type OptionNote = { text: string; tone: "warning" };
 
 function Combo({
   label,
   value,
   options,
+  defaultQuery,
   placeholder,
   onChange,
   hideLabel = false,
@@ -33,6 +34,7 @@ function Combo({
   label: string;
   value: string;
   options: { value: string; notes?: readonly OptionNote[] }[];
+  defaultQuery: string;
   placeholder: string;
   onChange: (next: string) => void;
   hideLabel?: boolean;
@@ -42,13 +44,24 @@ function Combo({
   const id = useId();
   const listId = `${id}-list`;
   const [open, setOpen] = useState(false);
-  const shown = value.trim().toLowerCase();
-  // A binding row can carry an empty upstream ID while the owner is still typing
-  // it, so filtering must tolerate a blank value instead of throwing on the whole
-  // drawer.
-  const matches = shown
-    ? options.filter((option) => (option.value ?? "").toLowerCase().includes(shown))
-    : options;
+  const [query, setQuery] = useState("");
+  // Score the model catalog only while the picker is open.
+  const optionsByValue = open ? new Map(options.map((option) => [option.value, option])) : null;
+  const modelIds = options.map((option) => option.value);
+  const matches = open
+    ? rankModelMatches(query, modelIds)
+        .map(({ value: optionValue }) => optionsByValue?.get(optionValue))
+        .filter((option): option is (typeof options)[number] => option !== undefined)
+    : [];
+  const manualValue = query.trim();
+  const canCreate =
+    manualValue !== "" &&
+    !options.some((option) => normalizeModelId(option.value) === normalizeModelId(manualValue));
+
+  function select(next: string) {
+    onChange(next);
+    setOpen(false);
+  }
   return (
     <div className="field relative min-w-0 flex-1">
       <label htmlFor={id} className={hideLabel ? "visually-hidden" : undefined}>
@@ -62,27 +75,44 @@ function Combo({
         aria-autocomplete="list"
         aria-expanded={open}
         aria-invalid={invalid || undefined}
-        aria-controls={open ? listId : undefined}
+        aria-controls={open && (matches.length > 0 || canCreate) ? listId : undefined}
         autoComplete="off"
-        value={value}
+        autoCapitalize="none"
+        autoCorrect="off"
+        spellCheck={false}
+        value={open ? query : value}
         placeholder={placeholder}
-        onFocus={() => setOpen(true)}
-        onClick={() => setOpen(true)}
-        onChange={(event) => {
+        onFocus={() => {
+          setQuery(defaultQuery || value);
           setOpen(true);
-          onChange(event.target.value);
+        }}
+        onClick={() => {
+          if (!open) {
+            setQuery(defaultQuery || value);
+            setOpen(true);
+          }
+        }}
+        onChange={(event) => {
+          const next = event.target.value;
+          setOpen(true);
+          setQuery(next);
+          onChange(next.trim() && rankModelMatches(next, modelIds).length > 0 ? "" : next);
         }}
         onBlur={() => setOpen(false)}
         onKeyDown={(event) => {
+          if (event.nativeEvent.isComposing) return;
           if (event.key === "Escape") setOpen(false);
           if (event.key === "ArrowDown" && open && matches[0]) {
             event.preventDefault();
-            onChange(matches[0].value);
-            setOpen(false);
+            select(matches[0].value);
+          } else if (event.key === "Enter" && open) {
+            event.preventDefault();
+            if (matches[0]) select(matches[0].value);
+            else if (canCreate) select(manualValue);
           }
         }}
       />
-      {open && matches.length > 0 && (
+      {open && (matches.length > 0 || canCreate) && (
         <div
           id={listId}
           role="listbox"
@@ -95,27 +125,38 @@ function Combo({
               role="option"
               aria-selected={option.value === value}
               className="flex w-full items-center gap-2 rounded-lg px-2 py-1 text-left"
-              // Pick on mousedown so the input never blurs first.
               onMouseDown={(event) => {
                 event.preventDefault();
-                onChange(option.value);
-                setOpen(false);
               }}
+              onClick={() => select(option.value)}
             >
               <code className="break-all">{option.value}</code>
               {option.notes?.map((note) => (
-                <small
-                  key={note.text}
-                  className={
-                    note.tone === "info" ? "text-[var(--primary)]" : "text-[var(--warning)]"
-                  }
-                >
+                <small key={note.text} className="text-[var(--warning)]">
                   {note.text}
                 </small>
               ))}
             </button>
           ))}
+          {canCreate && (
+            <button
+              type="button"
+              role="option"
+              aria-selected={false}
+              className="flex w-full items-center gap-2 rounded-lg px-2 py-1 text-left text-[var(--primary)]"
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={() => select(manualValue)}
+            >
+              <span>使用「{manualValue}」作为系统模型 ID</span>
+              <small>保存时新建停用模型</small>
+            </button>
+          )}
         </div>
+      )}
+      {open && matches.length === 0 && !canCreate && (
+        <p role="status" className="muted text-sm">
+          没有匹配的系统模型
+        </p>
       )}
     </div>
   );
@@ -216,6 +257,7 @@ export function BindingEditor({
   rowErrors?: ReadonlyMap<number, { short: string; detail: string }>;
 }) {
   const [draft, setDraft] = useState("");
+  const modelCandidates = models.map((model) => model.model_id);
   const [selected, setSelected] = useState<string[]>([]);
   const fetching = fetchState.status === "loading";
   const success = fetchState.status === "success" ? fetchState : null;
@@ -279,12 +321,19 @@ export function BindingEditor({
       const upstreamId = raw.trim();
       if (!upstreamId || existing.has(upstreamId)) continue;
       existing.add(upstreamId);
-      // The same-name system model leads only when it is not already bound in
-      // this upstream; otherwise the row starts empty and waits for a choice.
+      const matchedModel = defaultSystemModelMatch(upstreamId, modelCandidates);
+      const modelId = matchedModel
+        ? usedModels.has(matchedModel)
+          ? ""
+          : matchedModel
+        : usedModels.has(upstreamId)
+          ? ""
+          : upstreamId;
+      if (modelId) usedModels.add(modelId);
       additions.push({
         upstream_model_id: upstreamId,
-        model_id: usedModels.has(upstreamId) ? "" : upstreamId,
-        tier: "disabled" as const,
+        model_id: modelId,
+        tier: null,
       });
     }
     if (additions.length > 0) {
@@ -298,12 +347,19 @@ export function BindingEditor({
   /** Append one system-model row inside an existing upstream-model group. */
   function appendSystemModel(upstreamId: string) {
     const usedModels = new Set(value.map((row) => row.model_id));
+    const matchedModel = defaultSystemModelMatch(upstreamId, modelCandidates);
     const next = [
       ...value,
       {
         upstream_model_id: upstreamId,
-        model_id: usedModels.has(upstreamId) ? "" : upstreamId,
-        tier: "disabled" as const,
+        model_id: matchedModel
+          ? usedModels.has(matchedModel)
+            ? ""
+            : matchedModel
+          : usedModels.has(upstreamId)
+            ? ""
+            : upstreamId,
+        tier: null,
       },
     ];
     onChange(next);
@@ -551,61 +607,26 @@ export function BindingEditor({
                               label="系统模型 ID"
                               hideLabel
                               value={row.model_id}
-                              placeholder="选择系统模型 ID"
+                              defaultQuery={row.upstream_model_id}
+                              placeholder="搜索或输入系统模型 ID"
                               invalid={invalid}
-                              options={[
-                                ...(models.some((model) => model.model_id === row.upstream_model_id)
-                                  ? [
-                                      {
-                                        value: row.upstream_model_id,
-                                        notes: (() => {
-                                          const same = models.find(
-                                            (model) => model.model_id === row.upstream_model_id,
-                                          );
-                                          if (!same) return [];
-                                          const notes: OptionNote[] = [];
-                                          if (!same.enabled)
-                                            notes.push({ text: "已停用", tone: "warning" });
-                                          const occupier = value.find(
-                                            (other, position) =>
-                                              position !== index &&
-                                              other.model_id === same.model_id,
-                                          );
-                                          if (occupier)
-                                            notes.push({
-                                              text: `已被「${occupier.upstream_model_id || "另一项"}」使用`,
-                                              tone: "warning",
-                                            });
-                                          return notes;
-                                        })(),
-                                      },
-                                    ]
-                                  : row.upstream_model_id
-                                    ? [
-                                        {
-                                          value: row.upstream_model_id,
-                                          notes: [{ text: "将新建", tone: "info" } as const],
-                                        },
-                                      ]
-                                    : []),
-                                ...models
-                                  .filter((model) => model.model_id !== row.upstream_model_id)
-                                  .map((model) => {
-                                    const notes: OptionNote[] = [];
-                                    if (!model.enabled)
-                                      notes.push({ text: "已停用", tone: "warning" });
-                                    const occupier = value.find(
-                                      (other, position) =>
-                                        position !== index && other.model_id === model.model_id,
-                                    );
-                                    if (occupier)
-                                      notes.push({
-                                        text: `已被「${occupier.upstream_model_id || "另一项"}」使用`,
-                                        tone: "warning",
-                                      });
-                                    return { value: model.model_id, notes };
-                                  }),
-                              ]}
+                              options={models.map((model) => {
+                                const notes: OptionNote[] = [];
+                                if (!model.enabled) notes.push({ text: "已停用", tone: "warning" });
+                                const occupier = value.find(
+                                  (other, position) =>
+                                    position !== index && other.model_id === model.model_id,
+                                );
+                                if (occupier)
+                                  notes.push({
+                                    text: `已被「${occupier.upstream_model_id || "另一项"}」使用`,
+                                    tone: "warning",
+                                  });
+                                return {
+                                  value: model.model_id,
+                                  notes,
+                                };
+                              })}
                               onChange={(next) => change(index, { model_id: next })}
                             />
                           </div>

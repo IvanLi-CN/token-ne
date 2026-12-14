@@ -6,7 +6,7 @@ import type { ModelFetchState } from "./binding-editor";
 export type UpstreamModelToast = { tone: "loading" | "success"; message: string };
 
 /**
- * 上游自身的 `GET /v1/models` 结果只保留在抽屉内。密钥只写不读，编辑态输入框
+ * 上游自身的 `GET /v1/models` 结果仅留在当前编辑页状态里。密钥只写不读，编辑态输入框
  * 恒为空；带上 upstream_id 让服务端复用已保存的密钥。
  */
 export function useUpstreamModelFetch(upstream: Upstream | null, initialFetch?: ModelFetchState) {

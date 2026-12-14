@@ -105,7 +105,7 @@ describe("upstreams management", () => {
       kind: "api_key",
       auth_style: "bearer",
       api_key: "write-only-secret",
-      models: [{ upstream_model_id: "fresh-model", model_id: "typed-model", tier: "disabled" }],
+      models: [{ upstream_model_id: "fresh-model", model_id: "typed-model", tier: null }],
     });
     // Creating an upstream has no saved row to borrow a key from.
     expect(body).not.toHaveProperty("upstream_id");
@@ -375,7 +375,7 @@ describe("upstreams management", () => {
     fireEvent.click(screen.getByRole("button", { name: "获取模型列表" }));
     expect((await screen.findByRole("alert")).textContent).toContain("HTTP 401");
   });
-  it("binds a system model on the list item and marks the item until it is bound", async () => {
+  it("offers a matching system model and inherits the upstream tier", async () => {
     modelFetch();
     mountUpstreams();
     fireEvent.click(await screen.findByRole("button", { name: "创建上游" }));
@@ -388,27 +388,24 @@ describe("upstreams management", () => {
     expect(within(list).getByText("only-upstream")).toBeTruthy();
     expect(
       within(item).getByRole("combobox", { name: /only-upstream.*档位/ }).textContent,
-    ).toContain("关闭");
+    ).toContain("继承（普通）");
     expect(within(item).getByText("不可用")).toBeTruthy();
-    // The system model defaults to the same ID; because it does not exist yet,
-    // it is offered with a plain "将新建" note and created at save time.
+    // With no confident match, the upstream ID stays as a manual system-model
+    // value and is only created at save time.
     expect(
       (within(item).getByRole("combobox", { name: "系统模型 ID" }) as HTMLInputElement).value,
     ).toBe("only-upstream");
     const binding = within(item).getByRole("combobox", { name: "系统模型 ID" });
     fireEvent.focus(binding);
-    const virtual = within(item)
-      .getAllByRole("option")
-      .find((option) => option.querySelector("code")?.textContent === "only-upstream");
-    expect(virtual?.textContent).toContain("将新建");
-    fireEvent.change(binding, { target: { value: "" } });
-    fireEvent.focus(binding);
-    const options = within(item).getAllByRole("option");
-    const preset = options.find((option) => option.textContent?.includes("example"));
-    expect(preset).toBeTruthy();
-    fireEvent.mouseDown(preset as HTMLElement);
-    // The system model is chosen, but the new binding still starts disabled.
-    expect(within(item).getByText("不可用")).toBeTruthy();
+    const createOption = within(item).getByRole("option", {
+      name: /使用「only-upstream」作为系统模型 ID/,
+    });
+    fireEvent.click(createOption);
+    fireEvent.change(binding, { target: { value: "exa" } });
+    const preset = within(item).getByRole("option", { name: "example" });
+    fireEvent.click(preset);
+    expect((binding as HTMLInputElement).value).toBe("example");
+    expect(within(item).queryByText("不可用")).toBeNull();
 
     fireEvent.click(within(item).getByRole("button", { name: /移除 only-upstream/ }));
     expect(screen.getByText("还没有绑定上游模型")).toBeTruthy();
@@ -443,9 +440,10 @@ describe("upstreams management", () => {
     expect(
       (within(item).getByRole("combobox", { name: "系统模型 ID" }) as HTMLInputElement).value,
     ).toBe("example");
-    // The new binding starts disabled, so the row is not routable yet.
-    expect(within(item).getByText("不可用")).toBeTruthy();
+    // An enabled same-name model inherits the routable upstream tier.
+    expect(within(item).queryByText("不可用")).toBeNull();
   });
+
   it("refuses to save while an upstream model has no system model", async () => {
     modelFetch();
     mountUpstreams();
@@ -665,7 +663,7 @@ describe("upstreams management", () => {
     expect(screen.getByText("HTTP 401 · 37 ms")).toBeTruthy();
     expect(screen.getByText("认证失败")).toBeTruthy();
   });
-  it("opens create and edit drawers from their routes, even on a fresh mount", async () => {
+  it("opens create and edit pages from their routes, even on a fresh mount", async () => {
     stub();
     mountUpstreams("/upstreams/new", {
       upstreamDraft: {
@@ -675,6 +673,9 @@ describe("upstreams management", () => {
       },
     });
     expect(await screen.findByRole("heading", { name: "创建上游" })).toBeTruthy();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.querySelector(".upstream-editor-layout")).toBeTruthy();
+    expect(screen.getByRole("link", { name: "返回上游列表" })).toBeTruthy();
     expect((screen.getByLabelText("名称") as HTMLInputElement).value).toBe("Preset draft");
     expect((screen.getByLabelText("Base URL") as HTMLInputElement).value).toBe(
       "https://preset.test/v1",
@@ -683,6 +684,7 @@ describe("upstreams management", () => {
     modelFetch();
     mountUpstreams("/upstreams/upstream-1/edit");
     expect(await screen.findByRole("heading", { name: "编辑上游" })).toBeTruthy();
+    expect(screen.queryByRole("dialog")).toBeNull();
     expect(await screen.findByDisplayValue("Primary")).toBeTruthy();
   });
   it("warns before leaving dirty bindings and keeps fields after a server error", async () => {

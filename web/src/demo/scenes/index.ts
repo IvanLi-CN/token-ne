@@ -107,12 +107,12 @@ export const scenes: Record<SceneId, SceneDefinition> = {
     path: "/upstreams?presentation=model",
     summary: "系统模型 × 档位看板；拖动芯片改绑定档位",
   },
-  "upstreams-new": { label: "创建上游", path: "/upstreams/new", summary: "创建上游抽屉" },
+  "upstreams-new": { label: "创建上游", path: "/upstreams/new", summary: "创建上游页面" },
   "upstreams-edit": {
     label: "编辑上游",
     path: `/upstreams/${demoUpstreamId}/edit`,
     match: "/upstreams/:upstream_id/edit",
-    summary: "编辑上游抽屉；默认打开 Atlas 演示上游",
+    summary: "编辑上游页面；默认打开演示上游 Atlas",
   },
   keys: {
     label: "下游密钥",
@@ -204,7 +204,7 @@ export interface PresetDefinition {
   fetchPreview?: "models" | "empty" | "error" | "idle";
   /** Explicit seeded list, used when a preview must omit an existing binding. */
   fetchPreviewModels?: readonly string[];
-  /** Seed local bindings for the create drawer so missing-upstream is visible. */
+  /** Seed local bindings for the create page so missing-upstream is visible. */
   upstreamModels?: readonly Capability[];
 }
 

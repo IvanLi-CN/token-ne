@@ -45,8 +45,8 @@ describe("HUB handoff window lifecycle", () => {
     const { hook, closeSpy } = setup();
     act(() => send("hub-companion:created", { id: "u1", name: "HUB upstream" }));
     expect(hook.result.current.done).toEqual({ name: "HUB upstream" });
-    // The handoff page renders the form without the drawer's beforeunload guard,
-    // so this close is not what produced the "离开此网站？" prompt.
+    // The handoff form suppresses beforeunload after save confirmation, so
+    // closing this window does not produce the "离开此网站？" prompt.
     expect(closeSpy).toHaveBeenCalledTimes(1);
   });
 

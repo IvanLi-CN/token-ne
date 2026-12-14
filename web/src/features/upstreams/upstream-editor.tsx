@@ -2,12 +2,14 @@ import { useQuery } from "@tanstack/react-query";
 import { CheckCircle2, Loader2 } from "lucide-react";
 import { type FormEvent, type ReactNode, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { useBlocker } from "react-router";
+import { ConfirmDialog } from "../../components/confirm-dialog";
 import { Button, ErrorState, Spinner } from "../../components/primitives";
 import { effectiveRequestCompression, requestCompressionAlgorithmOf } from "../../lib/compression";
 import { queryKeys } from "../../lib/query-client";
 import { coresApi } from "../cores/api";
 import { modelsApi } from "../models/api";
-import { Editor, errorMessage } from "../models/management";
+import { errorMessage } from "../models/management";
 import {
   type Capability,
   egressApi,
@@ -47,46 +49,75 @@ import {
 export { timeouts } from "./upstream-editor-fields";
 
 /**
- * The one upstream form, in either shell. `drawer` keeps the list's overlay and
- * its close/discard affordances; `page` renders the same fields inline so a
- * dedicated route can own the whole window (the HUB handoff popup) and close it
- * after a save instead of relying on an overlay that blocks the close.
+ * The create and edit routes are standalone pages; route-level dirty-state
+ * protection blocks accidental navigation and releases after a successful save.
+ * Handoff popups suppress only the browser unload prompt used for their close.
  */
 export function UpstreamFormFrame({
-  frame,
-  title,
-  description,
-  onClose,
   dirty,
   pending,
+  allowLeave,
+  protectBeforeUnload,
   children,
 }: {
-  frame: "drawer" | "page";
-  title: string;
-  description: string;
-  onClose: () => void;
   dirty: boolean;
   pending: boolean;
+  allowLeave: boolean;
+  protectBeforeUnload: boolean;
   children: ReactNode;
 }) {
-  if (frame === "drawer") {
-    return (
-      <Editor
-        drawer
-        title={title}
-        description={description}
-        onClose={onClose}
+  return (
+    <UpstreamPageFrame
+      dirty={dirty}
+      pending={pending}
+      allowLeave={allowLeave}
+      protectBeforeUnload={protectBeforeUnload}
+    >
+      {children}
+    </UpstreamPageFrame>
+  );
+}
+
+function UpstreamPageFrame({
+  dirty,
+  pending,
+  allowLeave,
+  protectBeforeUnload,
+  children,
+}: {
+  dirty: boolean;
+  pending: boolean;
+  allowLeave: boolean;
+  protectBeforeUnload: boolean;
+  children: ReactNode;
+}) {
+  const blocker = useBlocker(!allowLeave && (dirty || pending));
+
+  useEffect(() => {
+    if (!protectBeforeUnload || allowLeave || (!dirty && !pending)) return;
+    const handler = (event: BeforeUnloadEvent) => event.preventDefault();
+    window.addEventListener("beforeunload", handler);
+    return () => window.removeEventListener("beforeunload", handler);
+  }, [allowLeave, dirty, pending, protectBeforeUnload]);
+
+  return (
+    <>
+      <section className="upstream-editor-page-frame">{children}</section>
+      <ConfirmDialog
+        title="放弃未保存修改？"
+        description="离开后表单中的修改将丢失。"
+        open={blocker.state === "blocked"}
         pending={pending}
-        dirty={dirty}
-      >
-        {children}
-      </Editor>
-    );
-  }
-  // A page owns its own heading and actions; the shell only lays the form out.
-  // Rendering a second title here would duplicate the route's page header, and a
-  // "取消" in the corner is not how this product ends a form.
-  return <section className="flex flex-col gap-4">{children}</section>;
+        confirmLabel="放弃修改"
+        onOpenChange={(open) => {
+          if (!open && blocker.state === "blocked") blocker.reset();
+        }}
+        onConfirm={() => {
+          if (blocker.state === "blocked") blocker.proceed();
+        }}
+      />
+    </>
+  );
 }
 
 export function UpstreamEditor({
@@ -96,7 +127,6 @@ export function UpstreamEditor({
   initialFetch,
   onSubmitOverride,
   lockConnection = false,
-  frame = "drawer",
   onClose,
   onSaved,
 }: {
@@ -106,8 +136,6 @@ export function UpstreamEditor({
   initialFetch?: ModelFetchState;
   onSubmitOverride?: (body: UpstreamInput & { api_key: string }) => Promise<void>;
   lockConnection?: boolean;
-  /** `drawer` keeps the overlay used by the list; `page` renders the same form inline. */
-  frame?: "drawer" | "page";
   onClose: () => void;
   onSaved: () => Promise<void>;
 }) {
@@ -310,12 +338,10 @@ export function UpstreamEditor({
   return (
     <>
       <UpstreamFormFrame
-        frame={frame}
-        title={upstream ? "编辑上游" : "创建上游"}
-        description="API Key 只写不读；保存时整体替换下面的列表。"
-        onClose={closeEditor}
         pending={pending}
         dirty={dirty}
+        allowLeave={leaving}
+        protectBeforeUnload={!onSubmitOverride}
       >
         <form
           ref={formRef}
@@ -323,98 +349,115 @@ export function UpstreamEditor({
           onChange={() => setDirty(true)}
           className="flex flex-col gap-6"
         >
-          <fieldset disabled={pending} className="flex flex-col gap-6">
-            <UpstreamProviderSection
-              providers={providers}
-              value={providerPreset}
-              onChange={(next) => {
-                selectPreset(next, presets);
-                invalidateFetch();
-                setCompatibilityError(undefined);
-                setDirty(true);
-              }}
-              disabled={lockConnection || pending}
-              preset={selectedPreset}
-              preservedFields={selectedPreset ? preservedFields(selectedPreset) : []}
-            />
-            <UpstreamConnectionSection
-              upstream={upstream}
-              draft={draft}
-              lockConnection={lockConnection}
-              baseUrl={baseUrl}
-              onBaseUrlChange={changeBaseUrl}
-              replaceBaseUrl={replaceBaseUrl}
-              replaceNote={replaceNote}
-              authStyle={authStyle}
-              wireProtocol={wireProtocol}
-              onWireProtocolChange={(next) => {
-                changeWireProtocol(next);
-                setDirty(true);
-              }}
-              tier={tier}
-              onTierChange={(next) => {
-                setTier(next);
-                setDirty(true);
-              }}
-              onConnectionChange={invalidateFetch}
-            />
-            <UpstreamTimeoutsSection upstream={upstream} />
-            <UpstreamEgressSection
-              proxies={egressProxies}
-              value={egressProxyId}
-              onChange={(next) => {
-                setEgressProxyId(next);
-                setDirty(true);
-              }}
-            />
-            <UpstreamCompressionSection
-              algorithm={requestCompression.algorithm}
-              onAlgorithmChange={(next) => {
-                setRequestCompression((current) => ({ ...current, algorithm: next }));
-                setDirty(true);
-              }}
-              defaults={compressionDefaults}
-              effective={effectiveCompression}
-            />
-            {onSubmitOverride ? null : (
-              <UpstreamCompatibilitySection
-                value={compatibilityText}
+          <fieldset disabled={pending} className="upstream-editor-layout">
+            <legend className="visually-hidden">上游配置</legend>
+            <section
+              className="surface-card upstream-editor-card upstream-editor-connection"
+              aria-labelledby="upstream-connection-title"
+            >
+              <h2 id="upstream-connection-title">连接与路由</h2>
+              <UpstreamProviderSection
+                providers={providers}
+                value={providerPreset}
                 onChange={(next) => {
-                  changeCompatibility(next);
+                  selectPreset(next, presets);
+                  invalidateFetch();
                   setCompatibilityError(undefined);
-                }}
-                error={compatibilityError}
-              />
-            )}
-            {models.isPending ? (
-              <Spinner label="正在加载模型选项" />
-            ) : models.isError ? (
-              <ErrorState
-                message={errorMessage(models.error) ?? "模型加载失败"}
-                onRetry={() => void models.refetch()}
-              />
-            ) : (
-              <BindingEditor
-                models={models.data}
-                upstreamTier={tier}
-                fetchState={fetchState}
-                onFetch={() => {
-                  if (formRef.current) void fetchUpstreamModels(formRef.current);
-                }}
-                value={capabilities}
-                onChange={(next) => {
-                  setCapabilities(next);
                   setDirty(true);
-                  // The owner is editing the row the server rejected; keep the
-                  // stale field error from outliving its content.
-                  setRowErrors(new Map());
                 }}
-                rowErrors={rowErrors}
+                disabled={lockConnection || pending}
+                preset={selectedPreset}
+                preservedFields={selectedPreset ? preservedFields(selectedPreset) : []}
               />
-            )}
-            <p className="muted">
-              先把上游提供的模型加进列表，再在下方为它们选系统模型；系统模型还不存在时，保存会新建一个停用的系统模型。
-            </p>
+              <UpstreamConnectionSection
+                upstream={upstream}
+                draft={draft}
+                lockConnection={lockConnection}
+                baseUrl={baseUrl}
+                onBaseUrlChange={changeBaseUrl}
+                replaceBaseUrl={replaceBaseUrl}
+                replaceNote={replaceNote}
+                authStyle={authStyle}
+                wireProtocol={wireProtocol}
+                onWireProtocolChange={(next) => {
+                  changeWireProtocol(next);
+                  setDirty(true);
+                }}
+                tier={tier}
+                onTierChange={(next) => {
+                  setTier(next);
+                  setDirty(true);
+                }}
+                onConnectionChange={invalidateFetch}
+              />
+            </section>
+            <section
+              className="surface-card upstream-editor-card upstream-editor-bindings"
+              aria-labelledby="upstream-binding-title"
+            >
+              <h2 id="upstream-binding-title">模型绑定</h2>
+              {models.isPending ? (
+                <Spinner label="正在加载模型选项" />
+              ) : models.isError ? (
+                <ErrorState
+                  message={errorMessage(models.error) ?? "模型加载失败"}
+                  onRetry={() => void models.refetch()}
+                />
+              ) : (
+                <BindingEditor
+                  models={models.data}
+                  upstreamTier={tier}
+                  fetchState={fetchState}
+                  onFetch={() => {
+                    if (formRef.current) void fetchUpstreamModels(formRef.current);
+                  }}
+                  value={capabilities}
+                  onChange={(next) => {
+                    setCapabilities(next);
+                    setDirty(true);
+                    setRowErrors(new Map());
+                  }}
+                  rowErrors={rowErrors}
+                />
+              )}
+              <p className="muted">
+                新绑定默认继承上游档位；系统模型不存在时，选择“使用该 ID”会在保存时新建停用模型。
+              </p>
+            </section>
+            <section
+              className="surface-card upstream-editor-card upstream-editor-requests"
+              aria-labelledby="upstream-request-title"
+            >
+              <h2 id="upstream-request-title">请求设置</h2>
+              <UpstreamTimeoutsSection upstream={upstream} />
+              <UpstreamEgressSection
+                proxies={egressProxies}
+                value={egressProxyId}
+                onChange={(next) => {
+                  setEgressProxyId(next);
+                  setDirty(true);
+                }}
+              />
+              <UpstreamCompressionSection
+                algorithm={requestCompression.algorithm}
+                onAlgorithmChange={(next) => {
+                  setRequestCompression((current) => ({ ...current, algorithm: next }));
+                  setDirty(true);
+                }}
+                defaults={compressionDefaults}
+                effective={effectiveCompression}
+              />
+              {onSubmitOverride ? null : (
+                <UpstreamCompatibilitySection
+                  value={compatibilityText}
+                  onChange={(next) => {
+                    changeCompatibility(next);
+                    setCompatibilityError(undefined);
+                  }}
+                  error={compatibilityError}
+                />
+              )}
+            </section>
           </fieldset>
           <UpstreamSaveNotices
             error={error}
@@ -424,7 +467,7 @@ export function UpstreamEditor({
             models={models}
             onReloadCapabilities={() => void reloadCapabilities()}
           />
-          <div className="dialog-actions">
+          <div className="upstream-editor-form-actions">
             <Button
               className="rounded-xl"
               type="submit"

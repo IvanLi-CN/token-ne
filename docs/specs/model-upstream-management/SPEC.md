@@ -211,7 +211,7 @@
 
 - Method: Web component tests over the upstream editor plus the `upstreams-new`/`upstreams-edit` demo scenes and their `model-fetch`/`list-empty`/`fetch-empty`/`fetch-error` presets.
 - covers: `REQ-MUM-015`, `REQ-MUM-016`
-- Pass condition: after a successful fetch of two names, the status segments read `已绑定 0` / `上游缺少 0` / `上游总数 2`, and the picker exposes exactly the two fetched IDs with no system-only presets, both names are selectable in the multi-select popover, which starts with a focused search field; and no separate returned-model list exists; selecting one changes the Add button to `添加 1 个`, selecting both changes it to `添加 2 个`, and more than nine selections show `添加多个` with reserved width; adding creates one upstream-model group with one binding row per selected ID and updates the bound segment; a local upstream model absent from the fetched list increments `上游缺少` once regardless of its binding count; an already-bound ID is excluded; the idle result area renders the concise `还没有获取模型列表` prompt; an empty bound list renders the shared compact `EmptyState` with `empty-art` and `还没有绑定上游模型`; a zero-length response renders the shared warning `Alert` with title `未获取到模型` and the `上游返回了 0 个模型` explanation; a 502 renders a block-level alert below the selector row; success and loading show a global toast, and the fetch button shows a disabled loading state; changing the base URL hides the previous result; clicking fetch with an empty base URL renders a field error. The demo scene is route-addressable at `/upstreams/new`; its `model-fetch` preset opens the prefilled create form with the seeded chip and dropdown, and the mock route records no simulated mutation. The `fetch-empty` preset seeds the empty `未获取到模型` state, while the `list-empty` preset seeds the idle `还没有获取模型列表` state; switching between them immediately rewrites the drawer's fetch area without changing the edit scene's saved upstreams.
+- Pass condition: after a successful fetch of two names, the status segments read `已绑定 0` / `上游缺少 0` / `上游总数 2`, and the picker exposes exactly the two fetched IDs with no system-only presets, both names are selectable in the multi-select popover, which starts with a focused search field; and no separate returned-model list exists; selecting one changes the Add button to `添加 1 个`, selecting both changes it to `添加 2 个`, and more than nine selections show `添加多个` with reserved width; adding creates one upstream-model group with one binding row per selected ID and updates the bound segment; a local upstream model absent from the fetched list increments `上游缺少` once regardless of its binding count; an already-bound ID is excluded; the idle result area renders the concise `还没有获取模型列表` prompt; an empty bound list renders the shared compact `EmptyState` with `empty-art` and `还没有绑定上游模型`; a zero-length response renders the shared warning `Alert` with title `未获取到模型` and the `上游返回了 0 个模型` explanation; a 502 renders a block-level alert below the selector row; success and loading show a global toast, and the fetch button shows a disabled loading state; changing the base URL hides the previous result; clicking fetch with an empty base URL renders a field error. The demo scene is route-addressable at `/upstreams/new`; its `model-fetch` preset opens the prefilled create page with the seeded chip and dropdown, and the mock route records no simulated mutation. The `fetch-empty` preset seeds the empty `未获取到模型` state, while the `list-empty` preset seeds the idle `还没有获取模型列表` state; switching between them immediately rewrites the page's fetch area without changing the edit scene's saved upstreams.
 
 ### VER-MUM-010
 
@@ -243,11 +243,11 @@
 
 ## Visual Evidence
 
-![创建上游抽屉：标题三段状态显示已绑定、上游缺少、上游总数，返回模型位于多选下拉并可多选，右侧添加按钮按选择数量显示](./assets/upstream-model-fetch.png)
+![创建上游页面：标题三段状态显示已绑定、上游缺少、上游总数，返回模型位于多选下拉并可多选，右侧添加按钮按选择数量显示](./assets/upstream-model-fetch.png)
 
-![获取模型空结果：创建上游抽屉显示 warning 变体的共享 Alert（三角图标、`未获取到模型`、`上游返回了 0 个模型`），Inspector 预设为 `获取模型空结果`](./assets/upstream-model-fetch-empty.png)
+![获取模型空结果：创建上游页面显示 warning 变体的共享 Alert（三角图标、`未获取到模型`、`上游返回了 0 个模型`），Inspector 预设为 `获取模型空结果`](./assets/upstream-model-fetch-empty.png)
 
-![列表空结果：创建上游抽屉的绑定列表使用带大图的 compact EmptyState（`还没有绑定上游模型`），上方保留 `还没有获取模型列表` 的简短提示](./assets/upstream-model-list-empty.png)
+![列表空结果：创建上游页面的绑定列表使用带大图的 compact EmptyState（`还没有绑定上游模型`），上方保留 `还没有获取模型列表` 的简短提示](./assets/upstream-model-list-empty.png)
 
 ![获取模型失败：下拉选择器行下方显示块级 alert，包含“获取模型列表失败”和服务器错误摘要](./assets/upstream-model-fetch-error.png)
 
