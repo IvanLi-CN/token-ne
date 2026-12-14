@@ -166,15 +166,12 @@ export class HubHandoff {
     const tier = asUpstreamTier(record);
     const wireProtocol = asWireProtocol(record?.wire_protocol);
     const compression = asCompressionAlgorithm(record?.request_compression_algorithm);
-    if (
-      !name ||
-      !baseUrl ||
-      !models ||
-      tier === undefined ||
-      wireProtocol === undefined ||
-      compression === undefined
-    ) {
+    if (!name || !baseUrl || !models || wireProtocol === undefined || compression === undefined) {
       this.post("hub-companion:error", { message: "token-ne 返回的上游配置不完整。" });
+      return;
+    }
+    if (tier === undefined) {
+      this.post("hub-companion:error", { message: "上游 tier 无效，请刷新创建页面后重试。" });
       return;
     }
     const egressProxyId =

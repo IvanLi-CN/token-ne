@@ -17,7 +17,7 @@ interface HubHandoffSubmit {
   name: string;
   base_url: string;
   enabled: boolean;
-  tier: UpstreamTier;
+  tier?: UpstreamTier;
   models: Capability[];
   wire_protocol: WireProtocol | null;
   request_compression_algorithm?: UpstreamInput["request_compression_algorithm"];
@@ -202,8 +202,10 @@ export function useHubHandoff(createMatch: boolean) {
     const payload: HubHandoffSubmit = {
       name: body.name,
       base_url: body.base_url,
-      enabled: body.enabled,
-      tier: body.tier ?? (body.enabled ? "standard" : "disabled"),
+      // Older companions ignore `tier`; deriving `enabled` from it keeps the pair
+      // from describing different upstreams.
+      enabled: body.tier ? body.tier !== "disabled" : body.enabled,
+      ...(body.tier === undefined ? {} : { tier: body.tier }),
       models: body.models,
       wire_protocol: body.wire_protocol ?? null,
       request_compression_algorithm: body.request_compression_algorithm,

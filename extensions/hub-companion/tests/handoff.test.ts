@@ -90,6 +90,21 @@ function fakeCompanion() {
   };
 }
 
+function openHandoff() {
+  const fake = fakeWindow();
+  const companion = fakeCompanion();
+  const handoff = new HubHandoff({
+    pageWindow: fake.pageWindow,
+    companion: companion.companion,
+    origin: () => "https://token.example.com",
+  });
+  handoff.open();
+  const url = (fake.pageWindow.open as ReturnType<typeof vi.fn>).mock.calls[0]?.[0] as string;
+  const id = new URL(url).searchParams.get("hub_handoff");
+  fake.emit({ type: "token-ne:hub-ready", handoff: id });
+  return { fake, companion, handoff, id };
+}
+
 describe("HubHandoff", () => {
   it("opens the token-ne page and sends prefill to the validated origin", async () => {
     const fake = fakeWindow();
@@ -211,7 +226,7 @@ describe("HubHandoff", () => {
     }
   });
 
-  it("inherits the upstream tier when the page sends an explicit null", async () => {
+  it("maps a missing upstream tier from enabled and keeps a null binding tier", async () => {
     const fake = fakeWindow();
     const companion = fakeCompanion();
     const handoff = new HubHandoff({
@@ -243,17 +258,7 @@ describe("HubHandoff", () => {
   });
 
   it("rejects an upstream tier outside the enum", async () => {
-    const fake = fakeWindow();
-    const companion = fakeCompanion();
-    const handoff = new HubHandoff({
-      pageWindow: fake.pageWindow,
-      companion: companion.companion,
-      origin: () => "https://token.example.com",
-    });
-    handoff.open();
-    const url = (fake.pageWindow.open as ReturnType<typeof vi.fn>).mock.calls[0]?.[0] as string;
-    const id = new URL(url).searchParams.get("hub_handoff");
-    fake.emit({ type: "token-ne:hub-ready", handoff: id });
+    const { fake, companion, handoff, id } = openHandoff();
     fake.emit({
       type: "token-ne:hub-submit",
       handoff: id,
@@ -270,7 +275,66 @@ describe("HubHandoff", () => {
       expect.objectContaining({
         type: "hub-companion:error",
         handoff: id,
-        payload: { message: "token-ne 返回的上游配置不完整。" },
+        payload: { message: "上游 tier 无效，请刷新创建页面后重试。" },
+      }),
+      "https://token.example.com",
+    );
+    await handoff.cancel();
+  });
+
+  it("forwards every upstream tier the enum allows", async () => {
+    for (const tier of ["primary", "standard", "last_resort", "blocked", "disabled"] as const) {
+      const { fake, companion, id } = openHandoff();
+      fake.emit({
+        type: "token-ne:hub-submit",
+        handoff: id,
+        payload: {
+          name: "Edited relay",
+          base_url: "https://hub.linux.do",
+          enabled: tier !== "disabled",
+          tier,
+          models: [{ upstream_model_id: "gpt-4o", model_id: "gpt-4o", tier: null }],
+        },
+      });
+      expect(companion.create).toHaveBeenCalledWith(expect.objectContaining({ tier }));
+    }
+  });
+
+  it("maps a missing upstream tier from enabled for pages older than the field", async () => {
+    const { fake, companion, id } = openHandoff();
+    fake.emit({
+      type: "token-ne:hub-submit",
+      handoff: id,
+      payload: {
+        name: "Edited relay",
+        base_url: "https://hub.linux.do",
+        enabled: false,
+        models: [{ upstream_model_id: "gpt-4o", model_id: "gpt-4o", tier: null }],
+      },
+    });
+    await vi.waitFor(() => expect(companion.create).toHaveBeenCalled());
+    expect(companion.create).toHaveBeenCalledWith(
+      expect.objectContaining({ enabled: false, tier: "disabled" }),
+    );
+  });
+
+  it("rejects a submit that carries neither an upstream tier nor enabled", async () => {
+    const { fake, companion, handoff, id } = openHandoff();
+    fake.emit({
+      type: "token-ne:hub-submit",
+      handoff: id,
+      payload: {
+        name: "Edited relay",
+        base_url: "https://hub.linux.do",
+        models: [{ upstream_model_id: "gpt-4o", model_id: "gpt-4o", tier: null }],
+      },
+    });
+    expect(companion.create).not.toHaveBeenCalled();
+    expect(fake.popup.postMessage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: "hub-companion:error",
+        handoff: id,
+        payload: { message: "上游 tier 无效，请刷新创建页面后重试。" },
       }),
       "https://token.example.com",
     );

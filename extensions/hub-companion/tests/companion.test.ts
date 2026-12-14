@@ -273,6 +273,8 @@ describe("Companion create flow", () => {
       image_max_attempts: 3,
       source: { type: "hub_companion", hub_key_id: "key-1" },
     });
+    // No draft tier: the field is omitted so the server keeps deriving it from enabled.
+    expect(bodyRecord(create!)).not.toHaveProperty("tier");
   });
 
   it("forwards the upstream tier from the handoff draft", async () => {
