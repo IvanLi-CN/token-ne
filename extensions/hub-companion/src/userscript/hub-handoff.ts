@@ -54,9 +54,11 @@ function asCompressionAlgorithm(
   return undefined;
 }
 
-function asTier(value: unknown): UpstreamTier | null | undefined {
-  if (value === undefined || value === null) return null;
-  const parsed = upstreamTierSchema.safeParse(value);
+function asTier(record: Rec | null): UpstreamTier | null | undefined {
+  // Absence is a contract break, not "inherit": a pre-2.0 page only sends `enabled`.
+  if (!record || !("tier" in record)) return undefined;
+  if (record.tier === null) return null;
+  const parsed = upstreamTierSchema.safeParse(record.tier);
   return parsed.success ? parsed.data : undefined;
 }
 
@@ -67,7 +69,7 @@ function asModels(value: unknown): ModelBinding[] | null {
     const record = asRecord(entry);
     const upstreamModelId = asText(record?.upstream_model_id);
     const modelId = asText(record?.model_id);
-    const tier = asTier(record?.tier);
+    const tier = asTier(record);
     if (!upstreamModelId || !modelId || tier === undefined) return null;
     models.push({ upstreamModelId, modelId, tier });
   }

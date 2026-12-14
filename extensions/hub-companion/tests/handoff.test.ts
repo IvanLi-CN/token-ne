@@ -170,6 +170,75 @@ describe("HubHandoff", () => {
     );
   });
 
+  it("rejects a per-model tier that is missing or outside the enum", async () => {
+    for (const models of [
+      [{ upstream_model_id: "gpt-4o", model_id: "gpt-4o", enabled: false }],
+      [{ upstream_model_id: "gpt-4o", model_id: "gpt-4o", tier: "paused" }],
+    ]) {
+      const fake = fakeWindow();
+      const companion = fakeCompanion();
+      const handoff = new HubHandoff({
+        pageWindow: fake.pageWindow,
+        companion: companion.companion,
+        origin: () => "https://token.example.com",
+      });
+      handoff.open();
+      const url = (fake.pageWindow.open as ReturnType<typeof vi.fn>).mock.calls[0]?.[0] as string;
+      const id = new URL(url).searchParams.get("hub_handoff");
+      fake.emit({ type: "token-ne:hub-ready", handoff: id });
+      fake.emit({
+        type: "token-ne:hub-submit",
+        handoff: id,
+        payload: {
+          name: "Edited relay",
+          base_url: "https://hub.linux.do",
+          enabled: true,
+          models,
+        },
+      });
+      expect(companion.create).not.toHaveBeenCalled();
+      expect(fake.popup.postMessage).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: "hub-companion:error",
+          handoff: id,
+          payload: { message: "token-ne 返回的上游配置不完整。" },
+        }),
+        "https://token.example.com",
+      );
+      await handoff.cancel();
+    }
+  });
+
+  it("inherits the upstream tier when the page sends an explicit null", async () => {
+    const fake = fakeWindow();
+    const companion = fakeCompanion();
+    const handoff = new HubHandoff({
+      pageWindow: fake.pageWindow,
+      companion: companion.companion,
+      origin: () => "https://token.example.com",
+    });
+    handoff.open();
+    const url = (fake.pageWindow.open as ReturnType<typeof vi.fn>).mock.calls[0]?.[0] as string;
+    const id = new URL(url).searchParams.get("hub_handoff");
+    fake.emit({ type: "token-ne:hub-ready", handoff: id });
+    fake.emit({
+      type: "token-ne:hub-submit",
+      handoff: id,
+      payload: {
+        name: "Edited relay",
+        base_url: "https://hub.linux.do",
+        enabled: true,
+        models: [{ upstream_model_id: "gpt-4o", model_id: "gpt-4o", tier: null }],
+      },
+    });
+    await vi.waitFor(() => expect(companion.create).toHaveBeenCalled());
+    expect(companion.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        models: [{ upstreamModelId: "gpt-4o", modelId: "gpt-4o", tier: null }],
+      }),
+    );
+  });
+
   it("ignores submit and cancel messages from the wrong origin, source, or id", async () => {
     const fake = fakeWindow();
     const companion = fakeCompanion();

@@ -359,11 +359,13 @@ type SchemaIssue = { path?: readonly PropertyKey[]; message: string };
 
 /** Names the failing field so a contract break is not misreported as a missing envelope. */
 function describeIssues(issues: readonly SchemaIssue[]): string {
-  const parts = issues.slice(0, 3).map((issue) => {
+  const shown = issues.slice(0, 3);
+  const parts = shown.map((issue) => {
     const path = (issue.path ?? []).map((segment) => String(segment)).join(".");
     return path ? `${path}: ${issue.message}` : issue.message;
   });
-  return parts.length > 0 ? `（${parts.join("；")}）` : "";
+  const more = issues.length > shown.length ? `；另有 ${issues.length - shown.length} 项` : "";
+  return parts.length > 0 ? `（${parts.join("；")}${more}）` : "";
 }
 
 function safeJson(text: string): unknown {

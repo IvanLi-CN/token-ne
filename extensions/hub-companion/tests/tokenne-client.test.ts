@@ -215,6 +215,25 @@ describe("TokenNeClient", () => {
     expect(listFailure).toMatchObject({ kind: "schema" });
     expect(String((listFailure as Error).message)).toContain("data.0.name");
 
+    // A 1.x binding shape must fail closed instead of inheriting the upstream tier.
+    const badBindings = makeClient(() =>
+      jsonResponse(200, {
+        data: [
+          {
+            id: "up-1",
+            name: "Managed",
+            base_url: "https://hub.linux.do",
+            auth_style: "bearer",
+            enabled: true,
+            models: [{ upstream_model_id: "gpt-4o", model_id: "gpt-4o", enabled: true }],
+          },
+        ],
+      }),
+    );
+    const bindingFailure = await badBindings.client.listUpstreams().catch((error: unknown) => error);
+    expect(bindingFailure).toMatchObject({ kind: "schema" });
+    expect(String((bindingFailure as Error).message)).toContain("models.0.tier");
+
     const badUpstream = makeClient(() =>
       jsonResponse(201, { id: "up-1", base_url: "https://hub.linux.do", auth_style: "bearer", enabled: true }),
     );
