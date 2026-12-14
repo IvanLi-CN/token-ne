@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"strings"
 	"testing"
@@ -234,6 +235,8 @@ type usageTxFake struct {
 	existing          bool
 	lastInsert        []byte
 	priceJSON         []byte
+	dirtyHours        []time.Time
+	dirtyExecs        int
 	insertArgs        []any
 }
 
@@ -270,6 +273,26 @@ func (t *usageTxFake) Query(_ context.Context, q string, args ...any) (pgx.Rows,
 		ids = []string{"0193f0c2-7b1a-7c3e-9f00-000000000001"}
 	}
 	return &usageRows{ids: ids}, nil
+}
+func (t *usageTxFake) Exec(_ context.Context, q string, args ...any) (pgconn.CommandTag, error) {
+	if strings.Contains(q, "usage_rollup_dirty_hours") {
+		// The mark must be one array parameter of UTC-truncated hours, and the
+		// statement must skip the still-filling hour.
+		if len(args) != 1 {
+			return pgconn.CommandTag{}, fmt.Errorf("dirty hours exec args = %d, want 1", len(args))
+		}
+		hours, ok := args[0].([]time.Time)
+		if !ok {
+			return pgconn.CommandTag{}, fmt.Errorf("dirty hours arg is %T, want []time.Time", args[0])
+		}
+		t.dirtyHours = hours
+		t.dirtyExecs++
+		if !strings.Contains(q, "date_trunc('hour', now() at time zone 'UTC')") {
+			return pgconn.CommandTag{}, errors.New("dirty hours statement must skip the current hour in UTC")
+		}
+		return pgconn.NewCommandTag("INSERT 0 1"), nil
+	}
+	return pgconn.CommandTag{}, errors.New("unexpected exec")
 }
 func (t *usageTxFake) Commit(context.Context) error { t.committed = true; return t.commitErr }
 func (t *usageTxFake) Rollback(context.Context) error {
@@ -353,6 +376,12 @@ func TestUsageTransactionReturnsOnlyCommittedRows(t *testing.T) {
 	}
 	if result.Inserted[0].Cost == nil || *result.Inserted[0].Cost != "0.000000" {
 		t.Fatal("free model should be stored as zero cost")
+	}
+	if tx.dirtyExecs != 1 || len(tx.dirtyHours) != 1 {
+		t.Fatalf("dirty marks = %d execs of %v, want one hour", tx.dirtyExecs, tx.dirtyHours)
+	}
+	if want := result.Inserted[0].Event.OccurredAt.UTC().Truncate(time.Hour); !tx.dirtyHours[0].Equal(want) {
+		t.Fatalf("dirty hour = %s, want %s", tx.dirtyHours[0], want)
 	}
 	tx = &usageTxFake{existing: true}
 	inserter = NewUsageInserter(usagePoolFake{tx})
@@ -566,5 +595,52 @@ func TestSaveUpstreamStoredOverrideBeatsDeploymentDefault(t *testing.T) {
 				t.Fatalf("want commit: err=%v commit=%v", e, tx.commit)
 			}
 		})
+	}
+}
+
+func TestFirstWholeHourRoundsUpIntegration(t *testing.T) {
+	base := time.Date(2026, 3, 4, 5, 0, 0, 0, time.UTC)
+	cases := []struct {
+		name string
+		at   time.Time
+		want time.Time
+	}{
+		{"aligned stays put", base, base},
+		{"minute past the hour", base.Add(time.Minute), base.Add(time.Hour)},
+		{"last second of the hour", base.Add(59*time.Minute + 59*time.Second), base.Add(time.Hour)},
+		// A non-UTC input is rounded in UTC, not in its own zone: 10:45 at
+		// +05:30 is 05:15 UTC, so the boundary is 06:00 UTC rather than the
+		// 05:00 UTC that rounding in the caller's zone would produce.
+		{"non-UTC input", time.Date(2026, 3, 4, 10, 45, 0, 0, time.FixedZone("IST", 5*3600+1800)), base.Add(time.Hour)},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if got := firstWholeHour(c.at.UTC()); !got.Equal(c.want) {
+				t.Fatalf("firstWholeHour(%s) = %s, want %s", c.at, got, c.want)
+			}
+		})
+	}
+}
+
+// A single ingest batch can carry events from several hours, and every distinct
+// hour has to be marked. Mapping only the first event would leave the other
+// hours' late events unaggregated forever.
+func TestRollupHoursOfMarksEveryDistinctHour(t *testing.T) {
+	base := time.Date(2026, 5, 6, 7, 0, 0, 0, time.UTC)
+	// Two events in the same hour must collapse to one mark, and the third
+	// hour must still be present.
+	got := rollupHoursOf([]time.Time{
+		base.Add(5 * time.Minute),
+		base.Add(40 * time.Minute),
+		base.Add(3*time.Hour + 2*time.Minute),
+	})
+	want := []time.Time{base, base.Add(3 * time.Hour)}
+	if len(got) != len(want) {
+		t.Fatalf("hours = %v, want %v", got, want)
+	}
+	for i := range want {
+		if !got[i].Equal(want[i]) {
+			t.Fatalf("hours[%d] = %s, want %s", i, got[i], want[i])
+		}
 	}
 }

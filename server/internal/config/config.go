@@ -74,6 +74,9 @@ type Config struct {
 	RejectionBurst              int
 	UsageRetentionDays          int
 	RouteRejectionRetentionDays int
+	// UsageRollupRetentionDays keeps hourly rollups bounded when set. Zero
+	// keeps them forever, which is the default for long-term statistics.
+	UsageRollupRetentionDays int
 }
 
 func Load() (Config, error) {
@@ -100,6 +103,7 @@ func Load() (Config, error) {
 		RejectionBurst:               120,
 		UsageRetentionDays:           30,
 		RouteRejectionRetentionDays:  7,
+		UsageRollupRetentionDays:     0,
 	}
 	var e error
 	c.MasterKey, e = base64.StdEncoding.DecodeString(os.Getenv("MASTER_KEY"))
@@ -123,6 +127,7 @@ func Load() (Config, error) {
 		{"REJECTION_BURST", &c.RejectionBurst, 1, 1200},
 		{"USAGE_RETENTION_DAYS", &c.UsageRetentionDays, 1, 3650},
 		{"ROUTE_REJECTION_RETENTION_DAYS", &c.RouteRejectionRetentionDays, 1, 3650},
+		{"USAGE_ROLLUP_RETENTION_DAYS", &c.UsageRollupRetentionDays, 0, 36500},
 	} {
 		if value, ok := lookup(item.name); ok {
 			n, err := strconv.Atoi(value)
@@ -285,17 +290,21 @@ func LoadForRetentionCLI() (Config, error) {
 	}
 	c.UsageRetentionDays = 30
 	c.RouteRejectionRetentionDays = 7
+	c.UsageRollupRetentionDays = 0
 	for _, item := range []struct {
 		name string
 		dst  *int
+		min  int
+		max  int
 	}{
-		{"USAGE_RETENTION_DAYS", &c.UsageRetentionDays},
-		{"ROUTE_REJECTION_RETENTION_DAYS", &c.RouteRejectionRetentionDays},
+		{"USAGE_RETENTION_DAYS", &c.UsageRetentionDays, 1, 3650},
+		{"ROUTE_REJECTION_RETENTION_DAYS", &c.RouteRejectionRetentionDays, 1, 3650},
+		{"USAGE_ROLLUP_RETENTION_DAYS", &c.UsageRollupRetentionDays, 0, 36500},
 	} {
 		if value, ok := lookup(item.name); ok {
 			n, err := strconv.Atoi(value)
-			if err != nil || n < 1 || n > 3650 {
-				return c, fmt.Errorf("%s must be an integer between 1 and 3650", item.name)
+			if err != nil || n < item.min || n > item.max {
+				return c, fmt.Errorf("%s must be an integer between %d and %d", item.name, item.min, item.max)
 			}
 			*item.dst = n
 		}
