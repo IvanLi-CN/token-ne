@@ -91,14 +91,14 @@ function UpstreamPageFrame({
   protectBeforeUnload: boolean;
   children: ReactNode;
 }) {
-  const blocker = useBlocker(!allowLeave && (dirty || pending));
+  const blocker = useBlocker(!allowLeave && dirty);
 
   useEffect(() => {
-    if (!protectBeforeUnload || allowLeave || (!dirty && !pending)) return;
+    if (!protectBeforeUnload || allowLeave || !dirty) return;
     const handler = (event: BeforeUnloadEvent) => event.preventDefault();
     window.addEventListener("beforeunload", handler);
     return () => window.removeEventListener("beforeunload", handler);
-  }, [allowLeave, dirty, pending, protectBeforeUnload]);
+  }, [allowLeave, dirty, protectBeforeUnload]);
 
   return (
     <>

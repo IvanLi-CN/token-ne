@@ -790,8 +790,8 @@ describe("upstreams management", () => {
       target: { value: "gamma" },
     });
     const after = bindingRows(region);
-    expect(within(after[2]).getByText("绑定冲突")).toBeTruthy();
-    expect(within(after[3]).getByText("绑定冲突")).toBeTruthy();
+    expect(within(after[2]).getByText("系统模型重复")).toBeTruthy();
+    expect(within(after[3]).getByText("系统模型重复")).toBeTruthy();
     fireEvent.change(screen.getByLabelText("名称"), { target: { value: "Grouped" } });
     fireEvent.change(screen.getByLabelText("Base URL"), {
       target: { value: "https://grouped.test/v1" },

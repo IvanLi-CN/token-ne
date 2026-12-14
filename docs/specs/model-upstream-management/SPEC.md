@@ -243,7 +243,7 @@
 
 ## Visual Evidence
 
-![创建上游页面：标题三段状态显示已绑定、上游缺少、上游总数，返回模型位于多选下拉并可多选，右侧添加按钮按选择数量显示](./assets/upstream-model-fetch.png)
+![创建上游页面：标题三段状态显示已绑定、上游缺少、上游总数，返回模型位于模型绑定区并可多选，右侧添加按钮按选择数量显示](./assets/upstream-model-fetch.png)
 
 ![获取模型空结果：创建上游页面显示 warning 变体的共享 Alert（三角图标、`未获取到模型`、`上游返回了 0 个模型`），Inspector 预设为 `获取模型空结果`](./assets/upstream-model-fetch-empty.png)
 

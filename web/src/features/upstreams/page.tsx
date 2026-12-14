@@ -64,18 +64,19 @@ export default function UpstreamsList({
     : undefined;
   const editorOpen = Boolean(createMatch || editing);
   const editorRoute = Boolean(createMatch || editMatch);
-  const [missingNotice, setMissingNotice] = useState(false);
+  const missingNotice = new URLSearchParams(location.search).get("missing") === "1";
   // A stale or unknown edit link returns to the list once the list has loaded.
   useEffect(() => {
     if (!editMatch || !upstreams.isSuccess || editing) return;
-    setMissingNotice(true);
-    void navigate("/upstreams", { replace: true });
+    void navigate("/upstreams?missing=1", { replace: true });
   }, [editMatch, upstreams.isSuccess, editing, navigate]);
   useEffect(() => {
     if (!missingNotice) return;
-    const timer = setTimeout(() => setMissingNotice(false), 5000);
+    const timer = setTimeout(() => {
+      void navigate("/upstreams", { replace: true });
+    }, 5000);
     return () => clearTimeout(timer);
-  }, [missingNotice]);
+  }, [missingNotice, navigate]);
   const [catalog, setCatalog] = useState<Upstream>();
   const [batch, setBatch] = useState<CatalogSyncBatchItem[]>();
   const [batchError, setBatchError] = useState<unknown>();
@@ -104,21 +105,21 @@ export default function UpstreamsList({
     <>
       {editorRoute ? (
         <>
-          <PageHeader
-            eyebrow="上游"
-            title={createMatch ? "创建上游" : "编辑上游"}
-            description="连接、请求策略与模型绑定分区管理；API Key 只写不读。"
-            back={
-              <Link
-                to="/upstreams?presentation=list"
-                className="page-back"
-                aria-label="返回上游列表"
-              >
-                <ArrowLeft size={18} aria-hidden="true" />
-              </Link>
-            }
-          />
-          <div className="upstream-editor-page">
+          <div className="upstream-editor-route">
+            <PageHeader
+              eyebrow="上游"
+              title={createMatch ? "创建上游" : "编辑上游"}
+              description="连接、请求策略与模型绑定分区管理；API Key 只写不读。"
+              back={
+                <Link
+                  to="/upstreams?presentation=list"
+                  className="page-back"
+                  aria-label="返回上游列表"
+                >
+                  <ArrowLeft size={18} aria-hidden="true" />
+                </Link>
+              }
+            />
             {editorOpen ? (
               <UpstreamEditor
                 key={location.key}

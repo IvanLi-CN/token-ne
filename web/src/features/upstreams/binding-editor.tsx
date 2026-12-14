@@ -45,6 +45,7 @@ function Combo({
   const listId = `${id}-list`;
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
+  const [activeIndex, setActiveIndex] = useState(-1);
   // Score the model catalog only while the picker is open.
   const optionsByValue = open ? new Map(options.map((option) => [option.value, option])) : null;
   const modelIds = options.map((option) => option.value);
@@ -61,6 +62,7 @@ function Combo({
   function select(next: string) {
     onChange(next);
     setOpen(false);
+    setActiveIndex(-1);
   }
   return (
     <div className="field relative min-w-0 flex-1">
@@ -85,30 +87,39 @@ function Combo({
         onFocus={() => {
           setQuery(defaultQuery || value);
           setOpen(true);
+          setActiveIndex(-1);
         }}
         onClick={() => {
           if (!open) {
             setQuery(defaultQuery || value);
             setOpen(true);
+            setActiveIndex(-1);
           }
         }}
         onChange={(event) => {
-          const next = event.target.value;
           setOpen(true);
-          setQuery(next);
-          onChange(next.trim() && rankModelMatches(next, modelIds).length > 0 ? "" : next);
+          setQuery(event.target.value);
+          setActiveIndex(-1);
+          onChange(event.target.value);
         }}
         onBlur={() => setOpen(false)}
         onKeyDown={(event) => {
           if (event.nativeEvent.isComposing) return;
-          if (event.key === "Escape") setOpen(false);
-          if (event.key === "ArrowDown" && open && matches[0]) {
+          if (event.key === "Escape") {
             event.preventDefault();
-            select(matches[0].value);
-          } else if (event.key === "Enter" && open) {
+            setQuery(value);
+            setOpen(false);
+            setActiveIndex(-1);
+          }
+          if (event.key === "ArrowDown" && open && matches.length > 0) {
             event.preventDefault();
-            if (matches[0]) select(matches[0].value);
-            else if (canCreate) select(manualValue);
+            setActiveIndex((current) => (current + 1) % matches.length);
+          } else if (event.key === "ArrowUp" && open && matches.length > 0) {
+            event.preventDefault();
+            setActiveIndex((current) => (current - 1 + matches.length) % matches.length);
+          } else if (event.key === "Enter" && open && activeIndex >= 0 && matches[activeIndex]) {
+            event.preventDefault();
+            select(matches[activeIndex].value);
           }
         }}
       />
@@ -118,12 +129,13 @@ function Combo({
           role="listbox"
           className="absolute inset-x-0 top-full z-10 mt-1 max-h-56 overflow-auto rounded-xl border border-border bg-[var(--surface)] p-1 shadow"
         >
-          {matches.map((option) => (
+          {matches.map((option, index) => (
             <button
               key={option.value}
               type="button"
               role="option"
               aria-selected={option.value === value}
+              data-active={activeIndex === index || undefined}
               className="flex w-full items-center gap-2 rounded-lg px-2 py-1 text-left"
               onMouseDown={(event) => {
                 event.preventDefault();

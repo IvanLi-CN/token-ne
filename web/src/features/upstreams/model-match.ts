@@ -53,7 +53,7 @@ function similarity(query: string, candidate: string): number {
   const longer = Math.max(query.length, candidate.length);
   if (shorter < 3) return 0;
   if (query.includes(candidate) || candidate.includes(query)) {
-    return 0.58 + (shorter / longer) * 0.3;
+    return 0.52 + (shorter / longer) * 0.35;
   }
   if (longer - shorter > Math.max(2, Math.floor(longer * 0.3))) return 0;
   return 1 - editDistance(query, candidate) / longer;
@@ -67,9 +67,11 @@ function tokenSimilarity(query: string, candidate: string): number {
     candidateTokens.some(
       (candidateToken) =>
         candidateToken === queryToken ||
-        candidateToken.includes(queryToken) ||
-        queryToken.includes(candidateToken) ||
-        similarity(queryToken, candidateToken) >= 0.68,
+        (queryToken.length >= 3 && candidateToken.startsWith(queryToken)) ||
+        (candidateToken.length >= 3 && queryToken.startsWith(candidateToken)) ||
+        (queryToken.length >= 4 &&
+          candidateToken.length >= 4 &&
+          similarity(queryToken, candidateToken) >= 0.72),
     ),
   ).length;
   return matched / queryTokens.length;
@@ -91,7 +93,7 @@ export function rankModelMatches(
       score: Math.max(
         similarity(normalized, normalizeModelId(value)),
         similarity(compactQuery, canonicalModelId(value)),
-        tokenSimilarity(query.toLowerCase(), value.toLowerCase()),
+        tokenSimilarity(query.toLowerCase(), value.toLowerCase()) * 0.86,
       ),
     }))
     .filter(({ score }) => score >= 0.5)

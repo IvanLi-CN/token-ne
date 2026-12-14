@@ -4,6 +4,11 @@
   margin-inline: auto;
 }
 
+.upstream-editor-route {
+  inline-size: min(100%, 1440px);
+  margin-inline: auto;
+}
+
 .upstream-editor-page-frame {
   min-inline-size: 0;
 }
