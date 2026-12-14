@@ -104,42 +104,42 @@ export default function UpstreamsList({
   return (
     <>
       {editorRoute ? (
-          <div className="upstream-editor-route">
-            <PageHeader
-              eyebrow="上游"
-              title={createMatch ? "创建上游" : "编辑上游"}
-              description="连接、请求策略与模型绑定分区管理；API Key 只写不读。"
-              back={
-                <Link
-                  to="/upstreams?presentation=list"
-                  className="page-back"
-                  aria-label="返回上游列表"
-                >
-                  <ArrowLeft size={18} aria-hidden="true" />
-                </Link>
-              }
+        <div className="upstream-editor-route">
+          <PageHeader
+            eyebrow="上游"
+            title={createMatch ? "创建上游" : "编辑上游"}
+            description="连接、请求策略与模型绑定分区管理；API Key 只写不读。"
+            back={
+              <Link
+                to="/upstreams?presentation=list"
+                className="page-back"
+                aria-label="返回上游列表"
+              >
+                <ArrowLeft size={18} aria-hidden="true" />
+              </Link>
+            }
+          />
+          {editorOpen ? (
+            <UpstreamEditor
+              key={location.key}
+              upstream={createMatch ? null : (editing ?? null)}
+              draft={createMatch ? draft : undefined}
+              initialCapabilities={createMatch ? initialCapabilities : undefined}
+              initialFetch={initialFetchState}
+              onClose={() => void navigate("/upstreams?presentation=list", { replace: true })}
+              onSaved={refresh}
             />
-            {editorOpen ? (
-              <UpstreamEditor
-                key={location.key}
-                upstream={createMatch ? null : (editing ?? null)}
-                draft={createMatch ? draft : undefined}
-                initialCapabilities={createMatch ? initialCapabilities : undefined}
-                initialFetch={initialFetchState}
-                onClose={() => void navigate("/upstreams?presentation=list", { replace: true })}
-                onSaved={refresh}
-              />
-            ) : upstreams.isError ? (
-              <ErrorState
-                message={errorMessage(upstreams.error) ?? "上游列表加载失败"}
-                onRetry={() => void upstreams.refetch()}
-              />
-            ) : upstreams.isSuccess ? (
-              <ErrorState message="该上游不存在或已归档；请回到上游列表，或从回收站恢复。" />
-            ) : (
-              <Spinner label="正在加载上游信息" />
-            )}
-          </div>
+          ) : upstreams.isError ? (
+            <ErrorState
+              message={errorMessage(upstreams.error) ?? "上游列表加载失败"}
+              onRetry={() => void upstreams.refetch()}
+            />
+          ) : upstreams.isSuccess ? (
+            <ErrorState message="该上游不存在或已归档；请回到上游列表，或从回收站恢复。" />
+          ) : (
+            <Spinner label="正在加载上游信息" />
+          )}
+        </div>
       ) : (
         <>
           {!embedded && <PageTitle title="上游" />}
