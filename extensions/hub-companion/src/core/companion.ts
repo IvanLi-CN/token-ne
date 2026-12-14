@@ -380,7 +380,7 @@ export class Companion {
             models: draft.models.map((binding) => ({
               upstream_model_id: binding.upstreamModelId,
               model_id: binding.modelId,
-              enabled: binding.enabled !== false,
+              tier: binding.tier ?? null,
             })),
             wire_protocol: draft.wire_protocol,
             request_compression_algorithm: draft.request_compression_algorithm,

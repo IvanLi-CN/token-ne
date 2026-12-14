@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useLocation } from "react-router";
-import type { Capability, UpstreamInput, WireProtocol } from "./api";
+import type { Capability, UpstreamInput, UpstreamTier, WireProtocol } from "./api";
 
 const HUB_COMPANION_ORIGIN = "https://hub.linux.do";
 const HUB_HANDOFF_PARAM = "hub_handoff";
@@ -39,13 +39,26 @@ function asHandoffRecord(value: unknown): Record<string, unknown> | null {
     : null;
 }
 
+const UPSTREAM_TIER: Record<UpstreamTier, true> = {
+  primary: true,
+  standard: true,
+  last_resort: true,
+  blocked: true,
+  disabled: true,
+};
+
+function isUpstreamTier(value: string): value is UpstreamTier {
+  return Object.prototype.hasOwnProperty.call(UPSTREAM_TIER, value);
+}
+
 function asHandoffCapability(value: unknown): value is Capability {
   const record = asHandoffRecord(value);
-  return Boolean(
-    record &&
-      typeof record.upstream_model_id === "string" &&
-      typeof record.model_id === "string" &&
-      typeof record.enabled === "boolean",
+  if (!record) return false;
+  const tier = record.tier;
+  return (
+    typeof record.upstream_model_id === "string" &&
+    typeof record.model_id === "string" &&
+    (tier === null || (typeof tier === "string" && isUpstreamTier(tier)))
   );
 }
 

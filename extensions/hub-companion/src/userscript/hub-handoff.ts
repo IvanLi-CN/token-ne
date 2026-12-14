@@ -7,6 +7,7 @@
 import type { Companion, UpstreamHandoffDraft } from "../core/companion";
 import type { ModelBinding } from "../core/flow";
 import { upstreamName } from "../core/names";
+import { upstreamTierSchema, type UpstreamTier } from "../core/schemas";
 import { HUB_ORIGIN, normalizeOrigin } from "./metadata";
 
 export type HandoffStatus = "idle" | "waiting" | "submitting" | "error";
@@ -53,6 +54,14 @@ function asCompressionAlgorithm(
   return undefined;
 }
 
+function asTier(record: Rec | null): UpstreamTier | null | undefined {
+  // Absence is a contract break, not "inherit": a pre-2.0 page only sends `enabled`.
+  if (!record || !("tier" in record)) return undefined;
+  if (record.tier === null) return null;
+  const parsed = upstreamTierSchema.safeParse(record.tier);
+  return parsed.success ? parsed.data : undefined;
+}
+
 function asModels(value: unknown): ModelBinding[] | null {
   if (!Array.isArray(value)) return null;
   const models: ModelBinding[] = [];
@@ -60,12 +69,9 @@ function asModels(value: unknown): ModelBinding[] | null {
     const record = asRecord(entry);
     const upstreamModelId = asText(record?.upstream_model_id);
     const modelId = asText(record?.model_id);
-    if (!upstreamModelId || !modelId) return null;
-    models.push({
-      upstreamModelId,
-      modelId,
-      ...(record?.enabled === false ? { enabled: false } : {}),
-    });
+    const tier = asTier(record);
+    if (!upstreamModelId || !modelId || tier === undefined) return null;
+    models.push({ upstreamModelId, modelId, tier });
   }
   return models.length > 0 ? models : null;
 }
