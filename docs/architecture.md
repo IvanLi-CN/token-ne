@@ -1740,6 +1740,7 @@ services:
       DATABASE_URL: postgres://token_ne:${POSTGRES_PASSWORD}@postgres:5432/token_ne?sslmode=disable
       PUBLIC_ORIGIN: ${PUBLIC_ORIGIN}
       PUBLIC_DOMAIN: ${PUBLIC_DOMAIN}
+      PUBLIC_METRICS_CORS_ORIGINS: ${PUBLIC_METRICS_CORS_ORIGINS:-https://ivanli.cc}
       CADDY_ADMIN_URL: unix:///run/caddy/admin.sock
       CADDY_TLS_MODE: ${CADDY_TLS_MODE:-off}
       CADDY_HTTP_PORT: ${CADDY_HTTP_PORT:-8080}
@@ -1869,6 +1870,7 @@ networks:
 | `POSTGRES_PASSWORD` | 数据库密码 | 是 |
 | `PUBLIC_ORIGIN` | 浏览器访问入口，用于同源校验 | 是 |
 | `PUBLIC_DOMAIN` | Caddy host matcher 使用的公开域名；默认 HTTP 模式也可用 | 否 |
+| `PUBLIC_METRICS_CORS_ORIGINS` | 逗号分隔的公开指标读取 origin；默认 `https://ivanli.cc`，非法条目回退为该单个 origin | 否 |
 | `CADDY_ADMIN_URL` | Caddy 管理 API 地址，默认 `unix:///run/caddy/admin.sock` | 否 |
 | `CADDY_TLS_MODE` | `off`（默认）或 `auto`；`auto` 时生成 443 与自动 HTTPS | 否 |
 | `CADDY_HTTP_PORT` | 宿主机 loopback 映射端口，默认 `8080` | 否 |

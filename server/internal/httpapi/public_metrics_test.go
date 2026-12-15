@@ -86,7 +86,7 @@ func TestPublicTokenMetricsContractAndCors(t *testing.T) {
 	instances := []store.LiveInstance{{ID: "instance", Address: "core:8080", State: "running", Weight: 100, LiveSupported: true, HeartbeatAt: metricsTimePtr(now)}}
 	peer := publicMetricsFakePeer{active: PublicCoreInflight{CapturedAt: now, Inflight: 7}}
 	repo := publicMetricsFakeRepository{usage: usage, instances: instances}
-	api := publicTokenMetricsAPI{repo: repo, peer: peer, now: func() time.Time { return now }}
+	api := publicTokenMetricsAPI{repo: repo, peer: peer, now: func() time.Time { return now }, origins: publicMetricsOrigins("")}
 	w := httptest.NewRecorder()
 	r := httptest.NewRequest(http.MethodGet, publicTokenMetricsPath, nil)
 	r.Header.Set("Origin", "https://ivanli.cc")
@@ -204,7 +204,7 @@ func TestPublicTokenMetricsRequiresCurrentTrendAndFreshGauge(t *testing.T) {
 	now := usage.TokensPerMinute[len(usage.TokensPerMinute)-1].At
 	usage.TokensPerMinute[11].Value = nil
 	repo := publicMetricsFakeRepository{usage: usage}
-	api := publicTokenMetricsAPI{repo: repo, peer: publicMetricsFakePeer{active: PublicCoreInflight{CapturedAt: now, Inflight: 1}}, now: func() time.Time { return now }}
+	api := publicTokenMetricsAPI{repo: repo, peer: publicMetricsFakePeer{active: PublicCoreInflight{CapturedAt: now, Inflight: 1}}, now: func() time.Time { return now }, origins: publicMetricsOrigins("")}
 	w := httptest.NewRecorder()
 	api.get(w, httptest.NewRequest(http.MethodGet, publicTokenMetricsPath, nil))
 	if w.Code != http.StatusServiceUnavailable || strings.Contains(w.Body.String(), "database") {
@@ -232,6 +232,36 @@ func TestPublicTokenMetricsRequiresCurrentTrendAndFreshGauge(t *testing.T) {
 }
 
 func metricsTimePtr(value time.Time) *time.Time { return &value }
+
+func TestPublicTokenMetricsAllowsConfiguredOrigins(t *testing.T) {
+	t.Setenv(publicMetricsOriginsEnv, "https://ivanli.cc, https://console.ivanli.cc")
+	usage := publicMetricsFixture()
+	now := usage.TokensPerMinute[len(usage.TokensPerMinute)-1].At
+	instances := []store.LiveInstance{{ID: "instance", Address: "core:8080", State: "running", Weight: 100, LiveSupported: true, HeartbeatAt: metricsTimePtr(now)}}
+	repo := publicMetricsFakeRepository{usage: usage, instances: instances}
+	peer := publicMetricsFakePeer{active: PublicCoreInflight{CapturedAt: now, Inflight: 7}}
+	mux := http.NewServeMux()
+	publicTokenMetricsRegistrar(repo, peer, func() time.Time { return now })(mux)
+	for _, origin := range []string{"https://ivanli.cc", "https://console.ivanli.cc"} {
+		recorder := httptest.NewRecorder()
+		request := httptest.NewRequest(http.MethodGet, publicTokenMetricsPath, nil)
+		request.Header.Set("Origin", origin)
+		mux.ServeHTTP(recorder, request)
+		if recorder.Code != http.StatusOK || recorder.Header().Get("Access-Control-Allow-Origin") != origin {
+			t.Fatalf("origin %s: status=%d headers=%v", origin, recorder.Code, recorder.Header())
+		}
+	}
+	blocked := httptest.NewRecorder()
+	blockedRequest := httptest.NewRequest(http.MethodGet, publicTokenMetricsPath, nil)
+	blockedRequest.Header.Set("Origin", "https://evil.example")
+	mux.ServeHTTP(blocked, blockedRequest)
+	if blocked.Code != http.StatusForbidden || blocked.Header().Get("Access-Control-Allow-Origin") != "" {
+		t.Fatalf("unlisted origin: status=%d headers=%v", blocked.Code, blocked.Header())
+	}
+	if fallback := publicMetricsOrigins("https://ivanli.cc, not-an-origin"); len(fallback) != 1 {
+		t.Fatalf("malformed entry should narrow to the blog origin, got %v", fallback)
+	}
+}
 
 func validatePublicOpenAPI(t *testing.T, value any) error {
 	t.Helper()
