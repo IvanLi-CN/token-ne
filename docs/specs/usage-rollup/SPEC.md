@@ -53,6 +53,7 @@
 - 读取面 MUST 用同一保留期分界处理所有来源：分界之前的每个来源读汇总，分界及之后的读原始表；同一事实 MUST NOT 同时从两处计数。
 - 分界以下的每个来源每小时 MUST 有汇总桶；缺桶 MUST 作为数据缺口在验收中失败，MUST NOT 静默丢小时。
 - `GET /api/overview`、`GET /api/usage/timeseries` 与 `GET /api/usage/breakdown` MUST 支持 `include_rollup=true` 并按上述分界取数。
+- 匿名公开端点 `GET /api/public/metrics/v1/token-ne` 的 90 天活动 MUST 按同一分界取数：分界以下的每个来源读小时汇总，分界及以上读原始事件；`tokensPerMinute`、`parallelCalls` 与今日序列 MUST 继续只读网关状态，不混入导入历史。
 - 1h/1d 趋势 MUST 使用汇总；5m 没有汇总表示，MUST 继续读原始事件。
 - 总览延迟 MUST 由原始样本与汇总直方图合并后计算；直方图桶 MUST 为固定对数桶，分位数按桶上界返回，MUST 在文档中说明这是估算值。
 - 平均尝试次数 MUST 在汇总区间仍然可用：汇总行保存该桶自身的 attempts，读取面按 `sum(attempts)/sum(requests)` 合并原始与汇总两侧，MUST NOT 因缺少原始行而退化为空值。

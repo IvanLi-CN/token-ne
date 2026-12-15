@@ -9268,7 +9268,7 @@ components:
                     minimum: 0
     PublicTokenActivity90d:
       type: object
-      description: Coverage of complete local calendar days inside configured usage retention.
+      description: Complete local calendar days. Days before the retention cutoff come from the hourly rollups, which carry every source; days at or after it come from raw events. A day is reported when either half holds an hour for it; incomplete days and days with no hour stay unknown.
       required: [status, points]
       additionalProperties: false
       properties:
