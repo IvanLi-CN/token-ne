@@ -421,9 +421,11 @@ func firstWholeHour(at time.Time) time.Time {
 	return at.Truncate(time.Hour).Add(time.Hour)
 }
 
-// usageFactsSQL unions raw events with hourly rollups. Gateway rows before the
-// rollup cutoff come from the rollup; imported rows stay raw because they are
-// permanent. Recent gateway rows stay raw to avoid double counting.
+// usageFactsSQL unions raw events with hourly rollups on one boundary: every
+// source before the rollup cutoff comes from the rollup and every source at or
+// after it stays raw. Imported sources follow the same boundary because their
+// hours are aggregated into the same tables; their raw rows remain for the
+// request-level pages, but no read sums both halves.
 //
 // The rollup branch lowers ONLY its own lower bound to the hour containing
 // r.From, because a bucket starts on the hour and a mid-hour From would
@@ -446,7 +448,7 @@ select occurred_at, source, requested_model, resolved_model, upstream_id, downst
  duration_ms, ttft_ms
 from usage_events
 where occurred_at >= $1 and occurred_at < $2
- and (occurred_at >= $3 or source <> 'gateway')
+ and occurred_at >= $3
  and ($4::text is null or source = $4)
 union all
 select bucket_start, source, requested_model, resolved_model, upstream_id, downstream_key_id, reasoning_effort,
@@ -460,8 +462,7 @@ select bucket_start, source, requested_model, resolved_model, upstream_id, downs
  null::int, null::int
 from usage_rollup_hourly
 where bucket_start >= date_trunc('hour', $1::timestamptz at time zone 'UTC') at time zone 'UTC' and bucket_start < $2 and bucket_start < $3
- and source = 'gateway'
- and ($4::text is null or $4 = 'gateway')
+ and ($4::text is null or $4 = source)
 ) facts`, args
 }
 
@@ -517,8 +518,7 @@ type usageQuerier interface {
 }
 
 // rollupLatency merges recent raw latency samples with the stored histograms
-// for old gateway hours. Imported rows stay in the raw side, matching the
-// totals union.
+// for old hours of every source, matching the totals union.
 //
 // All three results come from one statement on purpose: separate reads take
 // separate snapshots, so a concurrent ingest could make latency_samples exceed
@@ -532,7 +532,7 @@ func (s *Store) rollupLatency(ctx context.Context, q usageQuerier, r UsageRange)
  select 0 as kind, width_bucket(duration_ms, `+latencyThresholdsSQL+`)::int as bucket, count(*)::bigint as n
  from usage_events
  where occurred_at >= $1 and occurred_at < $2
-  and (occurred_at >= $3 or source <> 'gateway')
+  and occurred_at >= $3
   and ($4::text is null or source = $4) and duration_ms is not null
  group by 1,2
  union all
@@ -540,12 +540,12 @@ func (s *Store) rollupLatency(ctx context.Context, q usageQuerier, r UsageRange)
  from usage_rollup_latency_hourly l
  cross join lateral unnest(l.duration_hist) with ordinality as u(n, ordinality)
  where l.bucket_start >= date_trunc('hour', $1::timestamptz at time zone 'UTC') at time zone 'UTC' and l.bucket_start < $2 and l.bucket_start < $3
-  and l.source = 'gateway' and ($4::text is null or $4 = 'gateway')
+  and ($4::text is null or $4 = l.source)
  union all
  select 1, width_bucket(ttft_ms, `+latencyThresholdsSQL+`)::int, count(*)::bigint
  from usage_events
  where occurred_at >= $1 and occurred_at < $2
-  and (occurred_at >= $3 or source <> 'gateway')
+  and occurred_at >= $3
   and ($4::text is null or source = $4) and ttft_ms is not null
  group by 1,2
  union all
@@ -553,18 +553,18 @@ func (s *Store) rollupLatency(ctx context.Context, q usageQuerier, r UsageRange)
  from usage_rollup_latency_hourly l
  cross join lateral unnest(l.ttft_hist) with ordinality as u(n, ordinality)
  where l.bucket_start >= date_trunc('hour', $1::timestamptz at time zone 'UTC') at time zone 'UTC' and l.bucket_start < $2 and l.bucket_start < $3
-  and l.source = 'gateway' and ($4::text is null or $4 = 'gateway')
+  and ($4::text is null or $4 = l.source)
  union all
  select 2, 0, coalesce(sum(ttft_ms),0)::bigint
  from usage_events
  where occurred_at >= $1 and occurred_at < $2
-  and (occurred_at >= $3 or source <> 'gateway')
+  and occurred_at >= $3
   and ($4::text is null or source = $4) and ttft_ms is not null
  union all
  select 2, 0, coalesce(sum(ttft_sum_ms),0)::bigint
  from usage_rollup_latency_hourly
  where bucket_start >= date_trunc('hour', $1::timestamptz at time zone 'UTC') at time zone 'UTC' and bucket_start < $2 and bucket_start < $3
-  and source = 'gateway' and ($4::text is null or $4 = 'gateway')
+  and ($4::text is null or $4 = source)
 ) h group by 1,2`, args...)
 	if err != nil {
 		return nil, nil, 0, err
@@ -970,9 +970,10 @@ func (s *Store) UsageBreakdownRollup(ctx context.Context, r UsageRange, group st
 	})
 }
 
-// UsageRollupBreakdown reads the long-lived hourly aggregates. It is the
-// read surface for ranges whose raw gateway events have already been pruned.
-// Imported history stays in usage_events and is not part of these rows.
+// UsageRollupBreakdown reads the long-lived hourly aggregates. It is the read
+// surface for ranges whose raw events have already been pruned. Every source's
+// hours live here: gateway hours are rebuilt by the retention pass, imported
+// hours by ops/sql/usage-history-dedupe/05-build-import-rollups.sql.
 func (s *Store) UsageRollupBreakdown(ctx context.Context, r UsageRange, group string, limit int) ([]UsageGroup, error) {
 	var column string
 	switch group {
@@ -995,9 +996,9 @@ func (s *Store) UsageRollupBreakdown(ctx context.Context, r UsageRange, group st
 	if limit > 100 {
 		limit = 100
 	}
-	// The table only ever holds gateway rows, and filtering here keeps that
-	// assumption explicit instead of relying on the writer.
-	where := "bucket_start >= $1 and bucket_start < $2 and source = 'gateway'"
+	// Every source's hours live here, so the range alone selects them and
+	// r.Source narrows to one below.
+	where := "bucket_start >= $1 and bucket_start < $2"
 	args := []any{r.From.Truncate(time.Hour), r.To}
 	if r.Source != nil {
 		where += " and source = $3"
@@ -1056,18 +1057,17 @@ func (s *Store) OldestGatewayHour(ctx context.Context) (time.Time, error) {
 }
 
 // UsageSources lists every source that has reported usage, with its coverage.
-// The gateway coverage also spans the hourly rollups: its oldest raw rows are
-// pruned, and a picker that only read usage_events would claim gateway usage
-// starts at the retention cutoff.
+// Coverage spans the hourly rollups: gateway raw rows are pruned below the
+// cutoff and imported rows below it are aggregated, so a picker that only read
+// usage_events would claim either source starts at the retention cutoff.
 func (s *Store) UsageSources(ctx context.Context) ([]UsageSource, error) {
-	// The same boundary the read surfaces use: gateway rows below the cutoff
-	// live in the rollup, so counting both halves would double the hours that
-	// exist in both (recent ones on every refresh, the whole window after a
-	// first backfill). Imported rows are permanent and stay raw.
+	// The same boundary the read surfaces use: rows below the cutoff live in the
+	// rollup, so counting both halves would double the hours that exist in both
+	// (recent ones on every refresh, the whole window after a first backfill).
 	cutoff := s.rollupCutoff(time.Now())
 	rows, err := s.Pool.Query(ctx, `select source, sum(requests)::bigint, min(first), max(last) from (
  select source, coalesce(sum(request_count),0) as requests, min(occurred_at) as first, max(occurred_at) as last
- from usage_events where source <> 'gateway' or occurred_at >= $1 group by 1
+ from usage_events where occurred_at >= $1 group by 1
  union all
  -- A bucket only knows the hour it covers, so report its start: adding an hour
  -- would claim coverage past the newest event the bucket actually holds.
@@ -1315,6 +1315,10 @@ func (s *Store) PruneUsageRollups(ctx context.Context, now time.Time, limit int)
 	// picks the hours once and deletes both tables from that same set.
 	// The writer lock keeps the doomed set stable against a pass rebuilding one of
 	// those hours from rows this prune has not deleted yet.
+	//
+	// Only gateway hours age out. An imported hour is aggregated from raw rows
+	// that are never pruned, so the rollup is the only copy the read surfaces see
+	// below the cutoff: deleting it would blank that history until a rebuild runs.
 	tx, err := s.Pool.Begin(ctx)
 	if err != nil {
 		return 0, err
@@ -1327,14 +1331,14 @@ func (s *Store) PruneUsageRollups(ctx context.Context, now time.Time, limit int)
 	err = tx.QueryRow(ctx, `
 with doomed as (
  select bucket_start from (
-  select bucket_start from usage_rollup_hourly where bucket_start < $1
+  select bucket_start from usage_rollup_hourly where source = 'gateway' and bucket_start < $1
   union
-  select bucket_start from usage_rollup_latency_hourly where bucket_start < $1
+  select bucket_start from usage_rollup_latency_hourly where source = 'gateway' and bucket_start < $1
  ) u order by bucket_start limit $2
 ), totals as (
- delete from usage_rollup_hourly where bucket_start in (select bucket_start from doomed) returning 1
+ delete from usage_rollup_hourly where source = 'gateway' and bucket_start in (select bucket_start from doomed) returning 1
 ), hists as (
- delete from usage_rollup_latency_hourly where bucket_start in (select bucket_start from doomed) returning 1
+ delete from usage_rollup_latency_hourly where source = 'gateway' and bucket_start in (select bucket_start from doomed) returning 1
 )
 select (select count(*) from totals) + (select count(*) from hists)`, cutoff, limit).Scan(&total)
 	if err != nil {
