@@ -75,10 +75,14 @@ test("the handoff page shows its title header but no site navigation", async ({ 
   await expect(page.locator(".command-nav")).toHaveCount(0);
 });
 
-test("the site's own create route keeps its drawer", async ({ page }) => {
+test("the site's own create route opens a standalone page", async ({ page }) => {
   await page.setViewportSize(DESKTOP);
   await page.addInitScript(() => localStorage.setItem("token-ne.demo.panel", "bubble"));
   await page.goto("/upstreams/new?demo=upstreams-new");
-  // Untouched by this change: the list page still opens the form in a drawer.
-  await expect(page.locator("[role='dialog']")).toHaveCount(1);
+  await expect(page.getByRole("heading", { name: "创建上游" })).toBeVisible();
+  await expect(page.locator(".upstream-editor-page-frame form")).toBeVisible();
+  await expect(page.getByRole("button", { name: "保存上游" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "返回上游列表" })).toBeVisible();
+  await expect(page.locator("[role='dialog']")).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "上游连接" })).toHaveCount(0);
 });

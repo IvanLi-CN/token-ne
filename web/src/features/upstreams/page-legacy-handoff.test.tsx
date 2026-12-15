@@ -59,7 +59,7 @@ describe("legacy handoff URL", () => {
 
   it("leaves a plain create link on the console list", async () => {
     const { router } = renderLegacy("");
-    // Without a handoff there is nothing to forward, so the drawer stays.
+    // Without a handoff there is nothing to forward; the standard create page stays open.
     await waitFor(() => expect(router.state.location.pathname).toBe("/upstreams/new"));
     expect(screen.queryByText("handoff page")).toBeNull();
   });

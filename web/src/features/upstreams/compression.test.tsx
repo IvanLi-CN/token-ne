@@ -12,7 +12,7 @@ const timestamp = "2026-11-22T00:00:00Z";
 const model = {
   model_id: "example",
   enabled: true,
-  default_upstream_model: null,
+
   shutdown_date: null,
   billing: { input_usd_per_mtok: 1, cached_input_usd_per_mtok: 0, output_usd_per_mtok: 2 },
   created_at: timestamp,
@@ -102,15 +102,15 @@ function mount(entry: string) {
   return client;
 }
 
-async function editorDialog() {
+async function editorPage() {
   const algorithm = await screen.findByRole("group", { name: "请求压缩算法" });
-  const dialog = algorithm.closest('[role="dialog"]');
-  if (!(dialog instanceof HTMLElement)) throw new Error("compression editor dialog missing");
-  return dialog;
+  const page = algorithm.closest(".upstream-editor-page-frame");
+  if (!(page instanceof HTMLElement)) throw new Error("compression editor page missing");
+  return page;
 }
 
-async function expectPolicy(dialog: HTMLElement, expected: string) {
-  const status = (await within(dialog).findAllByRole("status")).find((node) =>
+async function expectPolicy(page: HTMLElement, expected: string) {
+  const status = (await within(page).findAllByRole("status")).find((node) =>
     node.textContent?.includes("当前有效策略"),
   );
   if (!status) throw new Error("effective policy row missing");
@@ -142,8 +142,9 @@ describe("upstream request compression", () => {
       return base()(url, init);
     });
     mount("/upstreams/new");
-    const dialog = await editorDialog();
-    await expectPolicy(dialog, "当前有效策略：deflate + best · 最优（算法继承全局，级别全局）。");
+    const page = await editorPage();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await expectPolicy(page, "当前有效策略：deflate + best · 最优（算法继承全局，级别全局）。");
     expect(screen.getByText(/继承全局默认：deflate/)).toBeTruthy();
     fireEvent.change(screen.getByLabelText("名称"), { target: { value: "Created" } });
     fireEvent.change(screen.getByLabelText("Base URL"), {
@@ -165,10 +166,10 @@ describe("upstream request compression", () => {
       return base()(url, init);
     });
     mount("/upstreams/upstream-1/edit");
-    const dialog = await editorDialog();
-    await expectPolicy(dialog, "当前有效策略：gzip + best · 最优（算法上游覆盖，级别全局）。");
+    const page = await editorPage();
+    await expectPolicy(page, "当前有效策略：gzip + best · 最优（算法上游覆盖，级别全局）。");
     choose("请求压缩算法", "deflate");
-    await expectPolicy(dialog, "当前有效策略：deflate + best · 最优（算法上游覆盖，级别全局）。");
+    await expectPolicy(page, "当前有效策略：deflate + best · 最优（算法上游覆盖，级别全局）。");
     fireEvent.click(screen.getByRole("button", { name: "保存上游" }));
     await waitFor(() => expect(body).toBeDefined());
     expect(body?.request_compression_algorithm).toBe("deflate");
@@ -184,10 +185,10 @@ describe("upstream request compression", () => {
       return base()(url, init);
     });
     mount("/upstreams/upstream-1/edit");
-    const dialog = await editorDialog();
-    await expectPolicy(dialog, "当前有效策略：gzip + best · 最优（算法上游覆盖，级别全局）。");
+    const page = await editorPage();
+    await expectPolicy(page, "当前有效策略：gzip + best · 最优（算法上游覆盖，级别全局）。");
     choose("请求压缩算法", "继承");
-    await expectPolicy(dialog, "当前有效策略：deflate + best · 最优（算法继承全局，级别全局）。");
+    await expectPolicy(page, "当前有效策略：deflate + best · 最优（算法继承全局，级别全局）。");
     fireEvent.click(screen.getByRole("button", { name: "保存上游" }));
     await waitFor(() => expect(body).toBeDefined());
     expect(body?.request_compression_algorithm).toBeNull();
