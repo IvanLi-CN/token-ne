@@ -20,8 +20,8 @@ export function incompleteRow(capabilities: Capability[]): string | undefined {
 }
 
 /**
- * The store reports binding failures as `models[i].field`; the drawer renders
- * them on row i so the rejection points at the row the owner can fix.
+ * The store reports binding failures as `models[i].field`; the editor page
+ * places them on the affected row so the owner can fix it.
  */
 export function rowErrorsFrom(failure: unknown): Map<number, { short: string; detail: string }> {
   const located = new Map<number, { short: string; detail: string }>();

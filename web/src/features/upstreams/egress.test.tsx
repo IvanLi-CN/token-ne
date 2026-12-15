@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { createMemoryRouter, RouterProvider } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createQueryClient } from "../../lib/query-client";
@@ -12,7 +12,7 @@ const timestamp = "2026-11-22T00:00:00Z";
 const model = {
   model_id: "example",
   enabled: true,
-  default_upstream_model: null,
+
   shutdown_date: null,
   billing: { input_usd_per_mtok: 1, cached_input_usd_per_mtok: 0, output_usd_per_mtok: 2 },
   created_at: timestamp,
@@ -171,9 +171,10 @@ describe("upstreams egress binding", () => {
     );
     const [edit] = await screen.findAllByRole("button", { name: "编辑" });
     fireEvent.click(edit);
-    const dialog = await screen.findByRole("dialog", { name: "编辑上游" });
-    expect(within(dialog).getByRole("combobox", { name: "出站方式" })).toBeTruthy();
-    const link = within(dialog).getByRole("link", { name: "系统 → 代理" });
+    await screen.findByRole("heading", { name: "编辑上游" });
+    const page = document.querySelector(".upstream-editor-page-frame") as HTMLElement;
+    expect(within(page).getByRole("combobox", { name: "出站方式" })).toBeTruthy();
+    const link = within(page).getByRole("link", { name: "系统 → 代理" });
     expect(link.getAttribute("href")).toBe("/system/proxy");
   });
 
@@ -188,16 +189,17 @@ describe("upstreams egress binding", () => {
     });
     mount();
     fireEvent.click((await screen.findAllByRole("button", { name: "编辑" }))[0]);
-    const dialog = await screen.findByRole("dialog", { name: "编辑上游" });
-    const select = within(dialog).getByRole("combobox", { name: "出站方式" });
+    await screen.findByRole("heading", { name: "编辑上游" });
+    const page = document.querySelector(".upstream-editor-page-frame") as HTMLElement;
+    const select = within(page).getByRole("combobox", { name: "出站方式" });
     expect(select.textContent).toContain("直连");
     fireEvent.click(select);
     fireEvent.click(screen.getByRole("option", { name: /Edge VLESS/ }));
     expect(
-      await within(dialog).findByText(/所选出站代理「Edge VLESS」当前不可用（运行异常）/),
+      await within(page).findByText(/所选出站代理「Edge VLESS」当前不可用（运行异常）/),
     ).toBeTruthy();
-    fireEvent.click(within(dialog).getByRole("button", { name: "保存上游" }));
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    fireEvent.click(within(page).getByRole("button", { name: "保存上游" }));
+    await screen.findByRole("table", { name: "上游列表" });
     expect(body).toMatchObject({ egress_proxy_id: "egress-2" });
   });
 
@@ -212,13 +214,14 @@ describe("upstreams egress binding", () => {
     });
     mount();
     fireEvent.click((await screen.findAllByRole("button", { name: "编辑" }))[0]);
-    const dialog = await screen.findByRole("dialog", { name: "编辑上游" });
-    const select = within(dialog).getByRole("combobox", { name: "上游线协议" });
+    await screen.findByRole("heading", { name: "编辑上游" });
+    const page = document.querySelector(".upstream-editor-page-frame") as HTMLElement;
+    const select = within(page).getByRole("combobox", { name: "上游线协议" });
     expect(select.textContent).toContain("沿用下游");
     fireEvent.click(select);
     fireEvent.click(screen.getByRole("option", { name: "OpenAI Chat Completions" }));
-    fireEvent.click(within(dialog).getByRole("button", { name: "保存上游" }));
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    fireEvent.click(within(page).getByRole("button", { name: "保存上游" }));
+    await screen.findByRole("table", { name: "上游列表" });
     expect(body).toMatchObject({ wire_protocol: "openai_chat_completions" });
   });
 });

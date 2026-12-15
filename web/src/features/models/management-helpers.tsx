@@ -139,8 +139,8 @@ export async function openUpstreamPicker(region: HTMLElement) {
 export function mountUpstreams(path = "/upstreams", state?: unknown) {
   const client = createQueryClient();
   client.setDefaultOptions({ queries: { retry: false }, mutations: { retry: false } });
-  // The list and the create/edit drawers are separate routes; the page derives
-  // its open editor from the matched path.
+  // The list and create/edit pages are separate routes; the matched path owns
+  // which editor state renders.
   const router = createMemoryRouter(
     [
       { path: "/upstreams", Component: UpstreamsPage },

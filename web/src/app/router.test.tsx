@@ -284,7 +284,7 @@ describe("application router", () => {
     fireEvent.click(screen.getByRole("button", { name: "浅色" }));
     expect(localStorage.getItem("token-ne.theme")).toBe("light");
   });
-  it("opens the create-upstream drawer from its route and names the section", async () => {
+  it("opens the create-upstream page from its route and names the section", async () => {
     vi.stubGlobal(
       "fetch",
       vi.fn((url: string) =>
@@ -296,7 +296,10 @@ describe("application router", () => {
       ),
     );
     const router = mount("/upstreams/new");
-    await screen.findByRole("dialog", { name: "创建上游" });
+    expect(await screen.findByRole("heading", { name: "创建上游" })).toBeTruthy();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.querySelector(".upstream-editor-layout")).toBeTruthy();
+    expect(screen.getByRole("link", { name: "返回上游列表" })).toBeTruthy();
     expect(router.state.location.pathname).toBe("/upstreams/new");
     expect(document.title).toBe("上游 · Token ne");
   });

@@ -46,7 +46,7 @@ export function mountDemo(rootElement: HTMLElement): DemoRuntime {
   // keeps the address bar, so refresh, Back/Forward and copied links work.
   const router = createBrowserRouter(routes, { basename: demoBasename });
   // Presets are review states, not just future mock responses: seed the
-  // editor's fetch view so switching a preset visibly changes the drawer.
+  // editor's fetch view so switching a preset visibly changes the page.
   const fetchPreview = (scene: SceneId, preset: string): ModelFetchState | undefined => {
     const definition = presetFor(scene, preset);
     if (definition.fetchPreviewModels) {
@@ -129,8 +129,8 @@ export function mountDemo(rootElement: HTMLElement): DemoRuntime {
   router.subscribe(({ location }) => {
     const pathScene = sceneForPath(demoRoutePath(location.pathname), location.hash);
     if (pathScene && pathScene !== runtime.state.scene) {
-      // Route-driven scene changes keep the in-memory mutations; resetting data
-      // here would erase the save a viewer just made in a drawer scene.
+      // Route-driven scene changes keep in-memory mutations; resetting here
+      // would erase a save the viewer just made on the editor page.
       runtime.syncScene(pathScene);
       // `syncScene` emits, which navigates to the new scene path; mirror only
       // after that navigation lands so a blocked navigation cannot drift the URL.

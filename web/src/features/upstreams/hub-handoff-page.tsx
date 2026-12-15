@@ -8,12 +8,8 @@ import { useHubHandoff } from "./hub-handoff";
 import { UpstreamEditor } from "./upstream-editor";
 
 /**
- * The upstream form as a page, for the window HUB Companion opens.
- *
- * Routes: `/upstreams/hub-handoff/new` and `/upstreams/hub-handoff/:upstream_id/edit`.
- * The site's own `/upstreams/new` and `/upstreams/:upstream_id/edit` keep their
- * drawer; this page exists so the handoff window can own its window and close
- * itself once the save is confirmed.
+ * The handoff route stays outside AppShell so the companion popup contains only
+ * the full-page editor and closes after a confirmed save.
  */
 export default function UpstreamHubHandoffPage() {
   const client = useQueryClient();
@@ -103,11 +99,10 @@ export default function UpstreamHubHandoffPage() {
       <PageHeader
         eyebrow="Upstreams"
         title={createMatch ? "创建上游" : "编辑上游"}
-        description="API Key 只写不读；保存时整体替换下面的列表。"
+        description="配置连接与模型绑定；API Key 只写不读。"
       />
       <UpstreamEditor
         key={location.key}
-        frame="page"
         upstream={createMatch ? null : (editing ?? null)}
         draft={createMatch ? draft : undefined}
         initialCapabilities={createMatch ? initialCapabilities : undefined}

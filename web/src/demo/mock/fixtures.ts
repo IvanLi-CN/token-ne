@@ -62,17 +62,16 @@ export function personaUsername(persona: PersonaId): string {
 
 function buildModels(now: number, variant: ShareState["data"]): Model[] {
   const timelineStart = Math.floor((now - 72 * HOUR) / HOUR) * HOUR;
-  const rows: Array<[string, string, boolean, Billing, string]> = [
-    ["demo-scene-atlas", "atlas-1", true, usd(3, 15), demoLedgerIds.shared],
-    ["demo-scene-atlas-mini", "atlas-mini-1", true, usd(3, 15), demoLedgerIds.shared],
-    ["demo-scene-orion", "orion-2", variant !== "sparse", usd(5, 20), demoLedgerIds.single],
+  const rows: Array<[string, boolean, Billing, string]> = [
+    ["demo-scene-atlas", true, usd(3, 15), demoLedgerIds.shared],
+    ["demo-scene-atlas-mini", true, usd(3, 15), demoLedgerIds.shared],
+    ["demo-scene-orion", variant !== "sparse", usd(5, 20), demoLedgerIds.single],
   ];
-  return rows.map(([modelId, upstreamModel, enabled, prices, ledgerId]) => ({
+  return rows.map(([modelId, enabled, prices, ledgerId]) => ({
     model_id: modelId,
     enabled,
     price_ledger_id: ledgerId,
     price_ledger_bound_at: iso(timelineStart),
-    default_upstream_model: upstreamModel === modelId ? null : upstreamModel,
     shutdown_date: null,
     billing: prices,
     billing_state: {

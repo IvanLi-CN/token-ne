@@ -60,7 +60,13 @@ describe("models management", () => {
       expect(edits).toHaveLength(1);
       // Upstreams 现在还有独立的出站代理区域，因此按 caption 限定在本次断言的主表。
       expect(screen.queryByRole("table", { name: caption })).toBeNull();
-      if (editRole === "button") {
+      if (Page === UpstreamsPage) {
+        fireEvent.click(edits[0]);
+        await screen.findByRole("heading", { name: "编辑上游" });
+        expect(screen.queryByRole("dialog")).toBeNull();
+        fireEvent.click(screen.getByRole("link", { name: "返回上游列表" }));
+        await screen.findByRole("region", { name: caption });
+      } else if (editRole === "button") {
         fireEvent.click(edits[0]);
         const dialog = await screen.findByRole("dialog");
         fireEvent.click(within(dialog).getAllByRole("button", { name: "关闭" })[0]);
