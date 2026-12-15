@@ -45,6 +45,7 @@ function Combo({
   const listId = `${id}-list`;
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
+  const [queryEdited, setQueryEdited] = useState(false);
   const [activeIndex, setActiveIndex] = useState(-1);
   // Score the model catalog only while the picker is open.
   const optionsByValue = open ? new Map(options.map((option) => [option.value, option])) : null;
@@ -62,6 +63,7 @@ function Combo({
   function select(next: string) {
     onChange(next);
     setOpen(false);
+    setQueryEdited(false);
     setActiveIndex(-1);
   }
   return (
@@ -75,6 +77,9 @@ function Combo({
         className="input rounded-xl"
         role="combobox"
         aria-autocomplete="list"
+        aria-activedescendant={
+          open && activeIndex >= 0 ? `${listId}-option-${activeIndex}` : undefined
+        }
         aria-expanded={open}
         aria-invalid={invalid || undefined}
         aria-controls={open && (matches.length > 0 || canCreate) ? listId : undefined}
@@ -82,16 +87,18 @@ function Combo({
         autoCapitalize="none"
         autoCorrect="off"
         spellCheck={false}
-        value={open ? query : value}
+        value={open && queryEdited ? query : value}
         placeholder={placeholder}
         onFocus={() => {
           setQuery(defaultQuery || value);
+          setQueryEdited(false);
           setOpen(true);
           setActiveIndex(-1);
         }}
         onClick={() => {
           if (!open) {
             setQuery(defaultQuery || value);
+            setQueryEdited(false);
             setOpen(true);
             setActiveIndex(-1);
           }
@@ -99,15 +106,27 @@ function Combo({
         onChange={(event) => {
           setOpen(true);
           setQuery(event.target.value);
+          setQueryEdited(true);
           setActiveIndex(-1);
-          onChange(event.target.value);
         }}
-        onBlur={() => setOpen(false)}
+        onBlur={(event) => {
+          const next = event.currentTarget.value.trim();
+          if (queryEdited && (next === "" || matches.length === 0)) {
+            onChange(next);
+          }
+          setQueryEdited(false);
+          setOpen(false);
+        }}
         onKeyDown={(event) => {
           if (event.nativeEvent.isComposing) return;
+          if (event.key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey) {
+            setQueryEdited(true);
+          }
+          if (event.key === "Backspace" || event.key === "Delete") setQueryEdited(true);
           if (event.key === "Escape") {
             event.preventDefault();
             setQuery(value);
+            setQueryEdited(false);
             setOpen(false);
             setActiveIndex(-1);
           }
@@ -116,7 +135,7 @@ function Combo({
             setActiveIndex((current) => (current + 1) % matches.length);
           } else if (event.key === "ArrowUp" && open && matches.length > 0) {
             event.preventDefault();
-            setActiveIndex((current) => (current - 1 + matches.length) % matches.length);
+            setActiveIndex((current) => (current <= 0 ? matches.length - 1 : current - 1));
           } else if (event.key === "Enter" && open && activeIndex >= 0 && matches[activeIndex]) {
             event.preventDefault();
             select(matches[activeIndex].value);
@@ -132,6 +151,7 @@ function Combo({
           {matches.map((option, index) => (
             <button
               key={option.value}
+              id={`${listId}-option-${index}`}
               type="button"
               role="option"
               aria-selected={option.value === value}

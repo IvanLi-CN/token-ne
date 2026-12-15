@@ -13,6 +13,15 @@ function canonicalModelId(value: string): string {
   return normalizeModelId(withoutDate);
 }
 
+function modelDate(value: string): string | undefined {
+  const withoutProvider = value
+    .trim()
+    .toLowerCase()
+    .replace(/^.*[/:]/, "");
+  const match = withoutProvider.match(/[-_.](?:19|20)\d{2}(?:[-_.]?\d{2}){0,2}$/);
+  return match?.[0].replace(/\D/g, "");
+}
+
 export function defaultSystemModelMatch(
   upstreamModelId: string,
   systemModelIds: readonly string[],
@@ -24,9 +33,12 @@ export function defaultSystemModelMatch(
 
   const canonical = canonicalModelId(upstreamModelId);
   if (!canonical) return undefined;
-  const canonicalMatches = systemModelIds.filter(
-    (candidate) => canonicalModelId(candidate) === canonical,
-  );
+  const upstreamDate = modelDate(upstreamModelId);
+  const canonicalMatches = systemModelIds.filter((candidate) => {
+    if (canonicalModelId(candidate) !== canonical) return false;
+    const candidateDate = modelDate(candidate);
+    return !upstreamDate || !candidateDate || upstreamDate === candidateDate;
+  });
   return canonicalMatches.length === 1 ? canonicalMatches[0] : undefined;
 }
 
@@ -90,11 +102,14 @@ export function rankModelMatches(
     .map((value, index) => ({
       value,
       index,
-      score: Math.max(
-        similarity(normalized, normalizeModelId(value)),
-        similarity(compactQuery, canonicalModelId(value)),
-        tokenSimilarity(query.toLowerCase(), value.toLowerCase()) * 0.86,
-      ),
+      score:
+        normalizeModelId(value) === normalized
+          ? 1
+          : Math.max(
+              similarity(normalized, normalizeModelId(value)),
+              similarity(compactQuery, canonicalModelId(value)),
+              tokenSimilarity(query.toLowerCase(), value.toLowerCase()) * 0.86,
+            ),
     }))
     .filter(({ score }) => score >= 0.5)
     .sort((left, right) => right.score - left.score || left.index - right.index)

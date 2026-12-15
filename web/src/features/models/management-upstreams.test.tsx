@@ -80,6 +80,7 @@ describe("upstreams management", () => {
     fireEvent.change(within(item).getByRole("combobox", { name: "系统模型 ID" }), {
       target: { value: "typed-model" },
     });
+    fireEvent.blur(within(item).getByRole("combobox", { name: "系统模型 ID" }));
     // Typing a system model does not create it yet.
     expect(created).toHaveLength(0);
     expect(
@@ -199,7 +200,13 @@ describe("upstreams management", () => {
     expect(bindingRows(region)).toHaveLength(2);
   });
   it("keeps chip removal on Enter instead of opening the picker", async () => {
-    modelFetch();
+    setFetch(
+      vi.fn(async (url: string) =>
+        response({
+          data: url === "/api/models" ? [model] : url === "/api/upstreams" ? [upstream] : [],
+        }),
+      ),
+    );
     mountUpstreams();
     fireEvent.click(await screen.findByRole("button", { name: "创建上游" }));
     const region = await screen.findByRole("region", { name: "上游模型绑定" });
@@ -445,7 +452,13 @@ describe("upstreams management", () => {
   });
 
   it("refuses to save while an upstream model has no system model", async () => {
-    modelFetch();
+    setFetch(
+      vi.fn(async (url: string) =>
+        response({
+          data: url === "/api/models" ? [model] : url === "/api/upstreams" ? [upstream] : [],
+        }),
+      ),
+    );
     mountUpstreams();
     fireEvent.click(await screen.findByRole("button", { name: "创建上游" }));
     fireEvent.change(screen.getByLabelText("名称"), { target: { value: "Half" } });
@@ -462,6 +475,7 @@ describe("upstreams management", () => {
     fireEvent.change(within(region).getByRole("combobox", { name: "系统模型 ID" }), {
       target: { value: "" },
     });
+    fireEvent.blur(within(region).getByRole("combobox", { name: "系统模型 ID" }));
     fireEvent.click(screen.getByRole("button", { name: "保存上游" }));
     expect((await screen.findByRole("alert")).textContent).toContain("还没有选系统模型");
   });
@@ -716,6 +730,7 @@ describe("upstreams management", () => {
     fireEvent.click(screen.getByRole("button", { name: "取消" }));
     expect(router.state.location.pathname).toBe("/upstreams/upstream-1/edit");
   });
+
   it("blocks a duplicate system model before saving and marks both rows", async () => {
     const { fetch } = stub();
     fetch.mockImplementation(async (url: string, init: RequestInit = {}) =>
@@ -789,6 +804,8 @@ describe("upstreams management", () => {
     fireEvent.change(within(rows[2]).getByRole("combobox", { name: "系统模型 ID" }), {
       target: { value: "gamma" },
     });
+    fireEvent.blur(within(rows[2]).getByRole("combobox", { name: "系统模型 ID" }));
+
     const after = bindingRows(region);
     expect(within(after[2]).getByText("系统模型重复")).toBeTruthy();
     expect(within(after[3]).getByText("系统模型重复")).toBeTruthy();

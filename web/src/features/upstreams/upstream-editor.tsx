@@ -94,11 +94,11 @@ function UpstreamPageFrame({
   const blocker = useBlocker(!allowLeave && dirty);
 
   useEffect(() => {
-    if (!protectBeforeUnload || allowLeave || !dirty) return;
+    if (!protectBeforeUnload || allowLeave || (!dirty && !pending)) return;
     const handler = (event: BeforeUnloadEvent) => event.preventDefault();
     window.addEventListener("beforeunload", handler);
     return () => window.removeEventListener("beforeunload", handler);
-  }, [allowLeave, dirty, protectBeforeUnload]);
+  }, [allowLeave, dirty, pending, protectBeforeUnload]);
 
   return (
     <>

@@ -5,6 +5,9 @@
 }
 
 .upstream-editor-route {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
   inline-size: min(100%, 1440px);
   margin-inline: auto;
 }
