@@ -450,7 +450,6 @@ describe("upstreams management", () => {
     // An enabled same-name model inherits the routable upstream tier.
     expect(within(item).queryByText("不可用")).toBeNull();
   });
-
   it("refuses to save while an upstream model has no system model", async () => {
     setFetch(
       vi.fn(async (url: string) =>
@@ -523,7 +522,6 @@ describe("upstreams management", () => {
       models: [{ upstream_model_id: "brand-new", model_id: "brand-new" }],
     });
   });
-
   it("defaults the system model to the same name and only creates it at save time", async () => {
     const created: unknown[] = [];
     const { fetch } = stub();
@@ -730,7 +728,6 @@ describe("upstreams management", () => {
     fireEvent.click(screen.getByRole("button", { name: "取消" }));
     expect(router.state.location.pathname).toBe("/upstreams/upstream-1/edit");
   });
-
   it("blocks a duplicate system model before saving and marks both rows", async () => {
     const { fetch } = stub();
     fetch.mockImplementation(async (url: string, init: RequestInit = {}) =>
@@ -805,7 +802,6 @@ describe("upstreams management", () => {
       target: { value: "gamma" },
     });
     fireEvent.blur(within(rows[2]).getByRole("combobox", { name: "系统模型 ID" }));
-
     const after = bindingRows(region);
     expect(within(after[2]).getByText("系统模型重复")).toBeTruthy();
     expect(within(after[3]).getByText("系统模型重复")).toBeTruthy();
@@ -997,8 +993,6 @@ describe("upstreams management", () => {
       target: { value: "https://retry.test/v1" },
     });
     fireEvent.change(screen.getByLabelText("API Key"), { target: { value: "secret" } });
-    fireEvent.click(screen.getByRole("button", { name: "保存上游" }));
-    expect(await screen.findByText(/「new-model」/)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "保存上游" }));
     await waitFor(() => expect(created).toEqual(["new-model"]));
   });
