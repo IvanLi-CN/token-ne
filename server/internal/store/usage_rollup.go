@@ -217,14 +217,19 @@ where d.bucket_start = v.bucket_start and d.marked_at = v.marked_at`, hours, mar
 	return err
 }
 
-// deleteHourBuckets drops every bucket of [from, to) so the following inserts
-// rebuild each hour from its current raw rows. Without it a dimension
+// deleteHourBuckets drops every gateway bucket of [from, to) so the following
+// inserts rebuild each hour from its current raw rows. Without it a dimension
 // combination that vanished from the hour (a corrected resolved_model, a
 // deleted attempt) has no row in the aggregate and survives as a phantom
 // bucket that every later read still sums.
+//
+// The delete stays inside gateway because this pass only rebuilds gateway
+// hours. An imported hour is aggregated once from raw rows that are permanent
+// and never re-aggregated here, so dropping it would leave the hour missing
+// from the read surfaces as soon as it crossed the retention cutoff.
 func deleteHourBuckets(ctx context.Context, tx pgx.Tx, from, to time.Time, skip []time.Time) error {
 	for _, table := range []string{"usage_rollup_hourly", "usage_rollup_latency_hourly"} {
-		if _, err := tx.Exec(ctx, `delete from `+table+` where bucket_start >= $1 and bucket_start < $2 and not (bucket_start = any($3::timestamptz[]))`, from, to, skip); err != nil {
+		if _, err := tx.Exec(ctx, `delete from `+table+` where bucket_start >= $1 and bucket_start < $2 and source = 'gateway' and not (bucket_start = any($3::timestamptz[]))`, from, to, skip); err != nil {
 			return err
 		}
 	}

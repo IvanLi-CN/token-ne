@@ -141,7 +141,37 @@ where bucket_start = $1 and requested_model = $2`, hour, model).Scan(&highReques
 	}
 	groups, err = s.UsageRollupBreakdown(ctx, UsageRange{From: hour, To: hour.Add(time.Hour), Source: &imported}, "reasoning_effort", 10)
 	if err != nil || len(groups) != 0 {
-		t.Fatalf("imported-filtered rollup groups=%d err=%v", len(groups), err)
+		t.Fatalf("imported rollup groups before the build=%d err=%v", len(groups), err)
+	}
+
+	// Below the cutoff an imported hour is served from the rollup, so until its
+	// own bucket exists the window holds the gateway hours alone. The build step
+	// closes that gap: ops/sql/usage-history-dedupe/05-build-import-rollups.sql
+	// aggregates every imported hour and 06-verify fails when one is missing.
+	unbuilt, err := s.UsageOverviewRollup(ctx, UsageRange{From: hour, To: hour.Add(time.Hour)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if unbuilt.Requests != 4 {
+		t.Fatalf("window without the imported bucket = %d requests, want the 4 gateway ones", unbuilt.Requests)
+	}
+	unbuiltImported, err := s.UsageOverviewRollup(ctx, UsageRange{From: hour, To: hour.Add(time.Hour), Source: &imported})
+	if err != nil || unbuiltImported.Requests != 0 {
+		t.Fatalf("imported source before its bucket = %d requests err=%v", unbuiltImported.Requests, err)
+	}
+	// The bucket and histogram the build writes for that hour, shape for shape.
+	if _, err := s.Pool.Exec(ctx, `
+insert into usage_rollup_hourly(bucket_start, source, requested_model, reasoning_effort, requests, success_requests, cost_known_requests, total_tokens, cost_usd)
+values($1,$2,$3,$4,5,5,5,1000,0.05)`, hour, imported, model, high); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Pool.Exec(ctx, `
+insert into usage_rollup_latency_hourly(bucket_start, source, duration_hist, ttft_hist, ttft_sum_ms)
+select $1, $2,
+ (select array_agg(case when b = width_bucket(500, `+latencyThresholdsSQL+`) then 1::bigint else 0::bigint end order by b) from generate_series(0,22) b),
+ (select array_agg(case when b = width_bucket(50, `+latencyThresholdsSQL+`) then 1::bigint else 0::bigint end order by b) from generate_series(0,22) b),
+ 50`, hour, imported); err != nil {
+		t.Fatal(err)
 	}
 
 	overview, err := s.UsageOverviewRollup(ctx, UsageRange{From: hour, To: hour.Add(time.Hour)})
@@ -209,12 +239,22 @@ where bucket_start = $1 and requested_model = $2`, hour, model).Scan(&highReques
 		t.Fatalf("pruned rollups = %d err=%v", pruned, err)
 	}
 	var survived int
-	if err := s.Pool.QueryRow(ctx, `select (select count(*) from usage_rollup_hourly where bucket_start = $1)
-  + (select count(*) from usage_rollup_latency_hourly where bucket_start = $1)`, hour).Scan(&survived); err != nil {
+	if err := s.Pool.QueryRow(ctx, `select (select count(*) from usage_rollup_hourly where bucket_start = $1 and source = 'gateway')
+  + (select count(*) from usage_rollup_latency_hourly where bucket_start = $1 and source = 'gateway')`, hour).Scan(&survived); err != nil {
 		t.Fatal(err)
 	}
 	if survived != 0 {
-		t.Fatalf("the pruned hour still has %d rollup rows", survived)
+		t.Fatalf("the pruned hour still has %d gateway rollup rows", survived)
+	}
+	// An imported hour is aggregated from raw rows that are never pruned, so its
+	// bucket is the only copy the reads see below the cutoff: it must outlive a
+	// prune that ages out the gateway side of the same hour.
+	var importedSurvived int
+	if err := s.Pool.QueryRow(ctx, `select count(*) from usage_rollup_hourly where bucket_start = $1 and source = $2`, hour, imported).Scan(&importedSurvived); err != nil {
+		t.Fatal(err)
+	}
+	if importedSurvived != 1 {
+		t.Fatalf("the prune dropped the imported bucket: %d rows left", importedSurvived)
 	}
 }
 

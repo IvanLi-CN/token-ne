@@ -8,11 +8,12 @@
 
 ## 兼容性
 
-- 汇总只覆盖 `source = 'gateway'`；导入历史永久保存在 `usage_events`，不进入汇总，读取面继续走原始表。
-- `overview`、`usage/timeseries` 与 `usage/breakdown` 默认不启用汇总，`include_rollup` 显式开启后才改变数据来源。`usage/sources` 与 `usage/rollups` 属于汇总读面：前者把网关覆盖范围延伸到汇总历史，后者的网关门禁读汇总，调用方看到的结果与升级前不同。
+- 汇总保存每个来源的小时。网关小时由服务内写入者在清理前重建；导入小时由一次性的离线构建生成，导入流程本身不写汇总。
+- `overview`、`usage/timeseries` 与 `usage/breakdown` 默认不启用汇总，`include_rollup` 显式开启后才改变数据来源。`usage/sources` 与 `usage/rollups` 属于汇总读面：前者把每个来源的覆盖范围延伸到汇总历史，后者按 `source` 读取任意来源的小时，调用方看到的结果与升级前不同。
 - 新增四张表（`usage_rollup_hourly`、`usage_rollup_latency_hourly`、`usage_rollup_progress`、`usage_rollup_dirty_hours`）与 `USAGE_ROLLUP_RETENTION_DAYS`（默认 `0` 表示永久保留），未设置时不删除任何汇总。
 
 ## 演进
 
 - 迁移版本随 `main` 上的迁移推进而重编号；汇总表结构变更一律新增迁移，不改已发布脚本。
 - 迟到事件通过 `usage_rollup_dirty_hours` 标记并在后续运行重算；重算按整小时整体替换旧桶，不依赖 upsert 覆盖旧维度组合。
+- 读取面从「网关小时读汇总、导入永远读原始行」改为单一保留期分界：分界之前的所有来源读汇总，分界及之后读原始行。这是行为变化——部署前必须先完成导入小时的构建，否则分界以下的导入历史会消失。

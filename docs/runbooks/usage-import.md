@@ -70,6 +70,8 @@ docker compose --env-file .env run --rm --no-deps -v /srv/import/cvm:/import:ro 
 
 同一个调用可能同时出现在主库、月分片和日分片里。这是正常现象，不需要手工去重：`event_id` 由来源名与 `invoke_id + occurred_at` 派生，三处取值相同，因此 `on conflict (event_id) do nothing` 会自动折叠。重跑只会把已有行计为 `duplicates`。
 
+这只对同一形状的行成立。小时桶与逐条行是两种形状：同一来源的同一小时若两处都导入，读取会把它算两遍。导入后必须按 [usage-history-dedupe.md](./usage-history-dedupe.md) 审计并收敛到一个形状。
+
 ## 坑一：占位前端
 
 `server/internal/web/dist/index.html` 入库的是一张占位页，只为让 `go:embed dist/*` 在新克隆上编译通过。直接用 `go build` 得到的二进制会在每个页面返回"管理界面正在准备中"，而健康检查仍通过。

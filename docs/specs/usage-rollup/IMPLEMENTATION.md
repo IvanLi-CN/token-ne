@@ -8,9 +8,9 @@
 |---|---|---|
 |REQ-ROLLUP-001|已实现|`00055_usage_rollup_hourly.sql`、`store.RollupUsage`、`retention.RollupBeforePrune` 的清理前汇总|
 |REQ-ROLLUP-002|已实现|`reasoning_effort` 维度列、`group_by=reasoning_effort` 与统计页思考等级区|
-|REQ-ROLLUP-003|已实现|整小时删除重建（被清理切过的小时按存活行数判定后跳过）、`usage_rollup_progress` 游标、`usage_rollup_dirty_hours` 迟到重算|
-|REQ-ROLLUP-004|已实现|`RollupBeforePrune` 先于任何 `PruneUsage`、`api retention prune` 走同一入口、失败即停止|
-|REQ-ROLLUP-005|已实现|`RollupCutoff` 统一分界（5m 守卫按 `RawCutoff` 取分钟级原始线）、`include_rollup` 读面、`/api/usage/rollups` 长期查询、`USAGE_ROLLUP_RETENTION_DAYS`|
+|REQ-ROLLUP-003|已实现|整小时删除重建（被清理切过的小时按存活行数判定后跳过）、`usage_rollup_progress` 游标、`usage_rollup_dirty_hours` 迟到重算、导入小时由 `ops/sql/usage-history-dedupe/05-build-import-rollups.sql` 离线构建|
+|REQ-ROLLUP-004|已实现|`RollupBeforePrune` 先于任何 `PruneUsage`、`api retention prune` 走同一入口、失败即停止、汇总保留清理只删网关小时|
+|REQ-ROLLUP-005|已实现|`RollupCutoff` 对所有来源统一分界（5m 守卫按 `RawCutoff` 取分钟级原始线）、`include_rollup` 读面、`/api/usage/rollups` 长期查询、`USAGE_ROLLUP_RETENTION_DAYS`|
 
 ## 已实现
 
@@ -23,7 +23,9 @@
 - `IngestUsage`：插入后标记事件小时，迟到事件由后续汇总重算。
 - `api rollup --from/--to`：手动回填，默认当前保留窗口。
 - `GET /api/usage/rollups`：按模型、上游、下游 Key、思考等级或来源读取长期汇总。
-- `GET /api/overview?include_rollup=true`、`GET /api/usage/timeseries?include_rollup=true` 与 `GET /api/usage/breakdown?include_rollup=true`：近期网关读原始事件，保留期之前读小时汇总，导入历史继续读原始事件；1h/1d 趋势使用汇总，5m 仍读原始事件。
+- `usageFactsSQL`、`rollupLatency`、`UsageRollupBreakdown` 与 `UsageSources` 用同一分界取数：保留期之前的所有来源读小时汇总，分界及之后读原始事件；原始支路不再对非网关来源放行。
+- `deleteHourBuckets` 与 `PruneUsageRollups` 只作用于 `source='gateway'`，在线重建与汇总保留清理都不会删除导入小时。
+- 一次性数据整理与构建在 `ops/sql/usage-history-dedupe/`：01 审计、02 导出、03 删除重叠小时的桶、04 校验去重、05 构建导入小时、06 验收入口一致性。
 - 总览 P50/P95 延迟由原始样本与汇总直方图合并后按桶上界估算；统计页区间摘要/模型排名与总览页摘要/趋势/模型与上游分布共用同一数据来源，5m 区间三者一致读原始事件。
 - 平均尝试次数：汇总行保存 `attempts`，读取面用 `sum(attempts)/sum(requests)` 合并原始与汇总，汇总区间不再退化为空值。
 - 保留期任务的汇总在每个分块与迟到小时重算前续租；租约丢失时立即停止，不再继续先于清理写入。
@@ -38,8 +40,8 @@
 - 延迟分位数是直方图估算值，按桶上界返回，精度受固定对数桶限制。
 - 被清理切过的小时只增不减：桶内请求数大于存活行数时永不重建。生产路径上唯一会减少某小时行数的是清理本身（重算与归属纠正只改列，不改 `occurred_at`），所以这个取舍不会隐藏真实变更。
 - 5m 趋势没有汇总表示；早于原始保留期的 5m + `include_rollup` 请求返回 `400`，短期区间仍读原始事件。来源对比与思考等级区保持各自现有读面。
-- `USAGE_ROLLUP_RETENTION_DAYS` 默认 `0`（永久保留）；显式设置后保留期任务按批删除旧小时汇总。
-- 导入历史不进入汇总，避免与永久保留的原始行重复计数。
+- `USAGE_ROLLUP_RETENTION_DAYS` 默认 `0`（永久保留）；显式设置后保留期任务按批删除旧小时汇总，且只删网关小时。
+- 导入小时只由 05 维护，不随导入自动生成。重新导入归档或补历史后必须重跑 05，否则分界以下的旧小时停在上一版聚合；部署统一分界的读面之前必须先跑完 05，否则分界以下的导入历史会从读数中消失。
 - 汇总桶按 UTC 整点切分，窗口两端各可能多覆盖至多一个小时；1d 序列的汇总侧按桶起点所在业务日期归日，业务时区偏移不是整小时（如 `Asia/Kolkata`）时日界附近最多偏移一个小时。两者都已在 `docs/api.md` 声明。
 
 ## 验证记录
