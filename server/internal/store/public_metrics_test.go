@@ -9,7 +9,8 @@ import (
 )
 
 // The public card reads one stable UTC+08:00 calendar and only claims the days
-// that are both complete and inside gateway retention.
+// that are complete, taking days inside gateway retention from raw rows and older
+// days from the hourly rollups that carry every source.
 func TestPublicTokenUsageFixedTrendsAndRetention(t *testing.T) {
 	ctx, repo := priceTestStore(t)
 	suffix := uuid.NewString()[:8]
@@ -67,6 +68,16 @@ func TestPublicTokenUsageFixedTrendsAndRetention(t *testing.T) {
 		defer cancel()
 		_, _ = repo.Pool.Exec(cleanup, `delete from usage_events where event_id=any($1::uuid[])`, ids)
 	})
+	rollupHour := oldDay.Truncate(time.Hour)
+	if _, err := repo.Pool.Exec(ctx, `insert into usage_rollup_hourly(bucket_start,source,requests,total_tokens)
+ values($1,'imported-old',1,7)`, rollupHour); err != nil {
+		t.Fatalf("insert rollup: %v", err)
+	}
+	t.Cleanup(func() {
+		cleanup, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		_, _ = repo.Pool.Exec(cleanup, `delete from usage_rollup_hourly where source='imported-old' and bucket_start=$1`, rollupHour)
+	})
 
 	repo.UsageRetentionDays = 30
 	usage, err := repo.PublicTokenUsage(ctx, now)
@@ -79,7 +90,7 @@ func TestPublicTokenUsageFixedTrendsAndRetention(t *testing.T) {
 	if len(usage.TodayTokens) != 25 || usage.TodayTokens[15].Value == nil || *usage.TodayTokens[15].Value != 0 || usage.TodayTokens[16].Value == nil || *usage.TodayTokens[16].Value != 25 || usage.TodayTokens[17].Value != nil || usage.TodayTokens[24].Value != nil {
 		t.Fatalf("today points = %+v", usage.TodayTokens)
 	}
-	if len(usage.TokenActivity) != 90 || usage.TokenActivity[0].Value != nil || usage.TokenActivity[59].Value != nil || usage.TokenActivity[60].Value == nil || *usage.TokenActivity[60].Value != 0 || usage.TokenActivity[88].Value == nil || *usage.TokenActivity[88].Value != 10 || usage.TokenActivity[89].Value != nil || usage.ActivityStatus != "partial" {
+	if len(usage.TokenActivity) != 90 || usage.TokenActivity[0].Value == nil || *usage.TokenActivity[0].Value != 7 || usage.TokenActivity[59].Value != nil || usage.TokenActivity[60].Value == nil || *usage.TokenActivity[60].Value != 7 || usage.TokenActivity[88].Value == nil || *usage.TokenActivity[88].Value != 10 || usage.TokenActivity[89].Value != nil || usage.ActivityStatus != "partial" {
 		t.Fatalf("daily status or points = %s %+v", usage.ActivityStatus, usage.TokenActivity)
 	}
 

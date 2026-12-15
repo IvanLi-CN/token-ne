@@ -25,6 +25,7 @@
 - `GET /api/usage/rollups`：按模型、上游、下游 Key、思考等级或来源读取长期汇总。
 - `usageFactsSQL`、`rollupLatency`、`UsageRollupBreakdown` 与 `UsageSources` 用同一分界取数：保留期之前的所有来源读小时汇总，分界及之后读原始事件；原始支路不再对非网关来源放行。
 - `deleteHourBuckets` 与 `PruneUsageRollups` 只作用于 `source='gateway'`，在线重建与汇总保留清理都不会删除导入小时。
+- `store.PublicTokenUsage` 的 90 天活动也走同一分界：分界以下读全部来源的小时汇总，分界及以上读全部来源的原始事件。一个完整日只在汇总或原始侧出现小时时返回值；留存范围内缺失小时仍按 `0` 计，留存范围外没有任何小时则为 `null`。今日序列与 12 个实时采样点保持只读网关原始事件。
 - 一次性数据整理与构建在 `ops/sql/usage-history-dedupe/`：01 审计、02 导出、03 删除重叠小时的桶、04 校验去重、05 构建导入小时、06 验收入口一致性。
 - 总览 P50/P95 延迟由原始样本与汇总直方图合并后按桶上界估算；统计页区间摘要/模型排名与总览页摘要/趋势/模型与上游分布共用同一数据来源，5m 区间三者一致读原始事件。
 - 平均尝试次数：汇总行保存 `attempts`，读取面用 `sum(attempts)/sum(requests)` 合并原始与汇总，汇总区间不再退化为空值。

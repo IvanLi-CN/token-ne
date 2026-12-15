@@ -34,7 +34,9 @@ type PublicTokenUsage struct {
 }
 
 // PublicTokenUsage reads persisted gateway usage events. Complete calendar days
-// within gateway retention are covered; days outside that window stay unknown.
+// inside gateway retention are covered. Older complete days are served by the
+// configured hourly rollups, which carry every source, so a day stays unknown
+// only when neither half holds an hour for it.
 func (s *Store) PublicTokenUsage(ctx context.Context, now time.Time) (PublicTokenUsage, error) {
 	if now.IsZero() {
 		return PublicTokenUsage{}, fmt.Errorf("sample time is required")
@@ -113,7 +115,7 @@ group by bucket order by bucket`, PublicTokenMetricsTimezone, dayStart, now)
 	if retentionDays < 1 || retentionDays > 3650 {
 		retentionDays = 30
 	}
-	cutoff := now.Add(-time.Duration(retentionDays) * 24 * time.Hour)
+	cutoff := RollupCutoff(now, retentionDays)
 	firstDate := time.Date(localNow.Year(), localNow.Month(), localNow.Day()-89, 0, 0, 0, 0, loc)
 	firstCovered := nextDay
 	for day := firstDate; day.Before(nextDay); day = time.Date(day.Year(), day.Month(), day.Day()+1, 0, 0, 0, 0, loc) {
@@ -124,41 +126,50 @@ group by bucket order by bucket`, PublicTokenMetricsTimezone, dayStart, now)
 		}
 	}
 	byDate := map[string]int64{}
-	if firstCovered.Before(now) {
-		dailyRows, queryErr := s.Pool.Query(ctx, `select to_char(date_trunc('day',occurred_at at time zone $1),'YYYY-MM-DD'),
- coalesce(sum(total_tokens),0)::text
-from usage_events where occurred_at >= $2 and occurred_at < $3 and source='gateway'
-group by 1 order by 1`, PublicTokenMetricsTimezone, firstCovered, nextDay)
-		if queryErr != nil {
-			return PublicTokenUsage{}, queryErr
+	// The window spans both halves of the read boundary: hours below it come from
+	// the hourly rollups that carry every source, hours at or after it stay raw.
+	// One statement keeps the day totals on the same boundary the usage reads use.
+	rawFrom := cutoff
+	if rawFrom.Before(firstDate) {
+		rawFrom = firstDate
+	}
+	dailyRows, queryErr := s.Pool.Query(ctx, `with hourly as (
+		select (bucket_start at time zone $1) as at, total_tokens
+		from usage_rollup_hourly where bucket_start >= $2 and bucket_start < $3
+		union all
+		select (occurred_at at time zone $1) as at, total_tokens
+		from usage_events where occurred_at >= $4 and occurred_at < $5
+		)
+		select to_char(date_trunc('day',at),'YYYY-MM-DD'), coalesce(sum(total_tokens),0)::bigint
+		from hourly group by 1 order by 1`,
+		PublicTokenMetricsTimezone, firstDate, cutoff, rawFrom, nextDay)
+	if queryErr != nil {
+		return PublicTokenUsage{}, queryErr
+	}
+	daily, collectErr := pgx.CollectRows(dailyRows, func(row pgx.CollectableRow) (PublicTokenDay, error) {
+		var point PublicTokenDay
+		var value int64
+		if scanErr := row.Scan(&point.Date, &value); scanErr != nil {
+			return PublicTokenDay{}, scanErr
 		}
-		daily, collectErr := pgx.CollectRows(dailyRows, func(row pgx.CollectableRow) (PublicTokenDay, error) {
-			var point PublicTokenDay
-			var raw string
-			if scanErr := row.Scan(&point.Date, &raw); scanErr != nil {
-				return PublicTokenDay{}, scanErr
-			}
-			value, parseErr := strconv.ParseInt(raw, 10, 64)
-			if parseErr != nil {
-				return PublicTokenDay{}, parseErr
-			}
-			point.Value = &value
-			return point, nil
-		})
-		if collectErr != nil {
-			return PublicTokenUsage{}, collectErr
-		}
-		for i := range daily {
-			byDate[daily[i].Date] = *daily[i].Value
-		}
+		point.Value = &value
+		return point, nil
+	})
+	if collectErr != nil {
+		return PublicTokenUsage{}, collectErr
+	}
+	for i := range daily {
+		byDate[daily[i].Date] = *daily[i].Value
 	}
 	out.TokenActivity = make([]PublicTokenDay, 0, 90)
 	knownDays := 0
 	for day := firstDate; day.Before(nextDay); day = time.Date(day.Year(), day.Month(), day.Day()+1, 0, 0, 0, 0, loc) {
 		point := PublicTokenDay{Date: day.Format("2006-01-02")}
 		dayEnd := time.Date(day.Year(), day.Month(), day.Day()+1, 0, 0, 0, 0, loc)
-		if !day.Before(firstCovered) && !dayEnd.After(now) {
-			value := byDate[point.Date]
+		// A complete day is known when an hour covers it. Inside gateway retention
+		// a missing hour is a measured zero; before it, no hour means no data.
+		value, covered := byDate[point.Date]
+		if !dayEnd.After(now) && (covered || !day.Before(firstCovered)) {
 			point.Value = &value
 			knownDays++
 		}
