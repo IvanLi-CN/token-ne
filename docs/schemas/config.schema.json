@@ -34,6 +34,45 @@
       "then": { "properties": { "features": { "required": ["egress_proxy"], "properties": { "egress_proxy": { "const": true } } } } }
     },
     {
+      "if": {
+        "required": ["upstreams"],
+        "properties": {
+          "upstreams": {
+            "contains": {
+              "required": ["egress_proxy_ids"],
+              "properties": { "egress_proxy_ids": { "minItems": 1 } }
+            }
+          }
+        }
+      },
+      "then": { "properties": { "features": { "required": ["egress_proxy", "egress_proxy_pool"], "properties": { "egress_proxy": { "const": true }, "egress_proxy_pool": { "const": true } } } } }
+    },
+    {
+      "if": {
+        "not": {
+          "required": ["features"],
+          "properties": {
+            "features": {
+              "required": ["egress_proxy_pool"],
+              "properties": { "egress_proxy_pool": { "const": true } }
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "upstreams": {
+            "items": {
+              "properties": {
+                "egress_proxy_ids": { "maxItems": 0 },
+                "egress_selection": false
+              }
+            }
+          }
+        }
+      }
+    },
+    {
       "if": { "required": ["upstream_egress"] },
       "then": {
         "properties": {
@@ -195,7 +234,7 @@
       }
     }
   ],
-  "$comment": "Publisher and core semantic validation rejects duplicate upstream_policies entries by upstream_id, duplicate egress_proxies ids, dangling upstream egress_proxy_id references, dangling model/upstream references, invalid full-string Glob patterns, and unknown modelRoute/upstreamPolicy/egressProxy fields. Only * and ? are wildcard operators; brackets, braces, backslash, and control characters are invalid. When model_name_routing, upstream_model_policy, or egress_proxy is absent or false, its corresponding fields must be absent or empty/null. Route, policy, and egress proxy object schemas reject unknown fields because silently ignoring a misspelled routing or egress-security field is unsafe. Third-party proxy protocol, server address and credentials never appear in the core snapshot.",
+  "$comment": "Publisher and core semantic validation rejects duplicate upstream_policies entries by upstream_id, duplicate egress_proxies ids, dangling upstream egress_proxy_id or egress_proxy_ids references, duplicate members within one egress proxy pool, an upstream carrying both a non-empty egress_proxy_id and a non-empty egress_proxy_ids, dangling model/upstream references, invalid full-string Glob patterns, and unknown modelRoute/upstreamPolicy/egressProxy fields. Only * and ? are wildcard operators; brackets, braces, backslash, and control characters are invalid. When model_name_routing, upstream_model_policy, or egress_proxy is absent or false, its corresponding fields must be absent or empty/null. When egress_proxy_pool is absent or false, upstreams must not carry a non-empty egress_proxy_ids and must not carry egress_selection at all; only a single-member pool may be published as the legacy egress_proxy_id shape. Route, policy, and egress proxy object schemas reject unknown fields because silently ignoring a misspelled routing or egress-security field is unsafe. Third-party proxy protocol, server address and credentials never appear in the core snapshot.",
   "properties": {
     "protocol_version": { "const": 1 },
     "config_schema_version": { "type": "integer", "minimum": 2, "maximum": 3 },
@@ -221,6 +260,7 @@
         "model_name_routing": { "type": "boolean" },
         "upstream_model_policy": { "type": "boolean" },
         "egress_proxy": { "type": "boolean" },
+        "egress_proxy_pool": { "type": "boolean" },
         "images": { "type": "boolean" },
         "conversation_affinity": { "type": "boolean" },
         "image_attempt_budget": { "type": "boolean" },
@@ -347,8 +387,20 @@
         "egress_proxy_id": {
           "type": ["string", "null"],
           "format": "uuid",
-          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "description": "Legacy single-member shape: only published to cores that do not declare egress_proxy_pool, and only for a single-member pool. Never combined with a non-empty egress_proxy_ids on the same upstream."
         },
+        "egress_proxy_ids": {
+          "type": "array",
+          "uniqueItems": true,
+          "description": "Unordered member set for one upstream's egress proxy pool; selection never reads array order, and duplicates are rejected by uniqueItems as well as semantic validation.",
+          "items": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+          }
+        },
+        "egress_selection": { "enum": ["sticky", "lru", "load_balance"] },
         "request_compression_algorithm": { "enum": ["follow", "identity", "gzip", "deflate", "zstd"] },
         "wire_protocol": { "enum": ["openai_chat_completions", "openai_responses"] },
         "enabled": { "type": "boolean" },

@@ -138,7 +138,7 @@
 - 「添加的代理」MUST 只列出手工创建或批量导入的 `manual` 代理，并提供创建手工出站代理、批量导入、测试、启用/停用、编辑和删除。
 - 「全部代理」MUST 汇总 `manual` 与 `subscription` 来源的全部代理，并支持关键字、来源（手工添加 + 每个订阅）、协议和状态筛选；列表显示来源、名称、协议、服务器、启用状态、有效启用、来源状态、运行态、交换阶段、端口、绑定上游和最近测试。订阅节点 MUST 显示 `subscription` 来源和只读连接字段，并保留别名、启停和测试操作。
 - 批量导入 MUST 使用独立页面 `/system/proxy/import` 的两阶段流程：粘贴/预览/提交；预览逐条显示有效性和安全摘要，提交显示新增、跳过、拒绝计数。MUST NOT 使用抽屉或对话框承载该多字段流程，MUST NOT 显示密码、UUID 或完整链接。
-- 上游编辑页 MUST 保留 `egress_proxy_id` 绑定选择器，列出所有出站代理；订阅节点不可用时 MUST 显示「不可用」和原因，MUST NOT 显示为直连。Upstreams 页 MUST NOT 再承载完整代理列表，只提供绑定和跳转到 `/system/proxy` 的链接。
+- 上游编辑页 MUST 保留出站代理绑定选择器，按 [`../egress-proxy-pool/SPEC.md`](../egress-proxy-pool/SPEC.md) 的池语义提供成员多选与 `egress_selection` 三选一，并列出所有出站代理；订阅节点不可用时 MUST 显示「不可用」和原因，MUST NOT 显示为直连。Upstreams 页 MUST NOT 再承载完整代理列表，只提供绑定和跳转到 `/system/proxy` 的链接。
 - `系统 -> 代理` 入口 MUST 始终存在，不受功能开关影响；功能开关 MUST NOT 隐藏导航、路由或页面。Xray overlay 未部署时页面仍可用，但启用出站代理 MUST 因网络门禁失败并返回结构化错误。
 - Web demo MUST 覆盖新页面、订阅列表、添加的代理/全部代理筛选、导入预览和只读订阅节点状态，使用合成数据；不得出现真实订阅 URL、token、节点凭据或代理地址。
 - Inputs: 订阅/出站代理 API、导入预览 API、上游绑定。

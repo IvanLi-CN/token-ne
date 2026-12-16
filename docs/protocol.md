@@ -28,7 +28,7 @@
 核心还声明：
 
 - `features`：固定能力列表：`chat_completions`、`responses`、`embeddings`、`stream_usage_injection`、`status_rewrite`。
-  第二期新增 `model_name_routing`、`upstream_model_policy`、`egress_proxy` 和 `protocol_conversion`；`http_compression`、生图 `images`、生图重试的 `image_attempt_budget`、会话亲和 `conversation_affinity`、路由轨迹 `route_trace` 与一个上游模型服务多个系统模型的 `upstream_multi_binding` 都是可选能力，未声明的旧核心继续以 identity + balanced 服务。未声明这些能力的核心不能接收依赖对应语义的配置。价格源、价格报价、价格修订和第三方代理凭据属于控制面。
+  第二期新增 `model_name_routing`、`upstream_model_policy`、`egress_proxy`、`egress_proxy_pool` 和 `protocol_conversion`；`http_compression`、生图 `images`、生图重试的 `image_attempt_budget`、会话亲和 `conversation_affinity`、路由轨迹 `route_trace` 与一个上游模型服务多个系统模型的 `upstream_multi_binding` 都是可选能力，未声明的旧核心继续以 identity + balanced 服务。未声明这些能力的核心不能接收依赖对应语义的配置。价格源、价格报价、价格修订和第三方代理凭据属于控制面。
   实时能力新增 `live_snapshot`；未声明的旧核心继续服务，但控制面不请求其活跃快照。
 - `build`：版本、commit、构建时间。
 - `config_schema_min` / `config_schema_max`：支持的配置 schema 范围。
@@ -110,7 +110,7 @@
   "protocol_version": 1,
   "config_schema_min": 2,
   "config_schema_max": 2,
-  "features": ["chat_completions", "responses", "embeddings", "stream_usage_injection", "status_rewrite", "http_compression", "egress_proxy", "live_snapshot", "images", "conversation_affinity", "route_trace", "upstream_multi_binding"],
+  "features": ["chat_completions", "responses", "embeddings", "stream_usage_injection", "status_rewrite", "http_compression", "egress_proxy", "egress_proxy_pool", "live_snapshot", "images", "conversation_affinity", "route_trace", "upstream_multi_binding"],
   "version": "0.2.0",
   "build": {
     "commit": "abc123",
@@ -314,7 +314,7 @@ Idempotency-Key: <batch_id>
     },
     "draining": false,
     "started_at": "2026-11-21T09:00:00Z",
-    "features": ["chat_completions", "responses", "embeddings", "stream_usage_injection", "status_rewrite", "http_compression", "egress_proxy", "live_snapshot", "images", "conversation_affinity", "route_trace", "upstream_multi_binding"]
+    "features": ["chat_completions", "responses", "embeddings", "stream_usage_injection", "status_rewrite", "http_compression", "egress_proxy", "egress_proxy_pool", "live_snapshot", "images", "conversation_affinity", "route_trace", "upstream_multi_binding"]
   }
 }
 ```
@@ -466,23 +466,24 @@ Idempotency-Key: <batch_id>
 
 ### 出站代理字段（第二期）
 
-启用出站代理时，配置快照只包含内部 SOCKS5 端点、出站代理 ID 和启用状态；core 只持有 `egress_proxies[].endpoint`，不持有第三方代理协议、服务器地址或凭据。控制面必须保证 `endpoint` 指向本项目 Xray 单例的 SOCKS5 入站。
+启用出站代理时，配置快照只包含内部 SOCKS5 端点、出站代理 ID、启用状态与上游侧的选择策略；core 只持有 `egress_proxies[].endpoint`，不持有第三方代理协议、服务器地址或凭据。控制面必须保证 `endpoint` 指向本项目 Xray 单例的 SOCKS5 入站。
 
 ```json
 {
-  "features": { "egress_proxy": true },
+  "features": { "egress_proxy": true, "egress_proxy_pool": true },
   "egress_proxies": [
-    { "id": "0193f0c2-7b1a-7c3e-9f00-000000000008", "endpoint": "socks5h://xray:15001", "enabled": true }
+    { "id": "0193f0c2-7b1a-7c3e-9f00-000000000008", "endpoint": "socks5h://xray:15001", "enabled": true },
+    { "id": "0193f0c2-7b1a-7c3e-9f00-000000000009", "endpoint": "socks5h://xray:15002", "enabled": true }
   ],
   "upstreams": [
-    { "id": "0193f0c2-7b1a-7c3e-9f00-000000000004", "wire_protocol": "openai_chat_completions", "egress_proxy_id": "0193f0c2-7b1a-7c3e-9f00-000000000008" }
+    { "id": "0193f0c2-7b1a-7c3e-9f00-000000000004", "wire_protocol": "openai_chat_completions", "egress_proxy_ids": ["0193f0c2-7b1a-7c3e-9f00-000000000008", "0193f0c2-7b1a-7c3e-9f00-000000000009"], "egress_selection": "load_balance" }
   ]
 }
 ```
 
 `upstreams[].wire_protocol` 为空或缺失表示沿用下游端点协议；非空时必须是 `openai_chat_completions` 或 `openai_responses`，并要求快照 `features.protocol_conversion` 为 `true`。控制面不得向未声明该能力的核心发送非空值。
 
-`upstreams[].egress_proxy_id` 为空或缺失表示直连；非空必须引用同一快照中的 `egress_proxies[]`。出站代理被禁用或运行态不可用时，绑定它的上游不进入候选；core 不得回退直连或改用其他出站代理。
+`upstreams[].egress_proxy_ids` 为空或缺失表示直连；非空时每一项必须引用同一快照中的 `egress_proxies[]`。`upstreams[].egress_selection` 取 `sticky`、`lru`、`load_balance`，缺省 `sticky`：`sticky` 以上游为作用域，选定后保持，直到该成员连续 2 次代理侧失败或该成员不再可用；`lru` 以上游为作用域，每条请求取最久未用的可用且不在冷却的成员；`load_balance` 以亲和键为作用域，该键尚无选择时取最久未用的可用且不在冷却的成员，之后保持，直到该成员连续 2 次代理侧失败或该成员不再可用；三者都按成员最近使用时间挑起点，并列按稳定 ID 兜底，不允许权重、手工顺序或评分；`egress_proxy_ids` 是无序集合，core 不得把数组顺序当作优先级。池内成员全部禁用、运行态不可用或全部在冷却时，上游不进入候选；core 不得回退直连或改用池外代理。未声明 `egress_proxy_pool` 的核心接收的是单值等价形状 `upstreams[].egress_proxy_id`，只在池大小为 1 时可用。
 
 配置中的未知字段必须忽略；但核心声明为安全或路由语义的字段不能被静默忽略。缺失的可选字段使用文档默认值。未知的必填枚举值、未知的认证方式、未知的路由匹配类型、引用不存在的上游、重复 ID、非法 URL、负数 token/超时都必须拒绝。
 
@@ -505,16 +506,15 @@ Idempotency-Key: <batch_id>
 - `instance_id` 必须与路径、`X-Token-Ne-Instance-Id` 和请求体中的值逐字节一致。
 - `revision` 必须大于已应用 revision；相同且请求体字节与已应用版本完全一致返回 `200`（幂等重放），相同但内容不同返回 `409 stale_revision`，更低返回 `409 stale_revision`。比较不依赖可选签名；核心保留已应用 revision 的原始字节或 SHA-256。
 - `config_schema_version` 必须在核心声明的范围内。
-- `features.status_rewrite` 必须与 `status_rewrite.enabled` 一致，冲突时返回 `422`。其余能力标记中只有 `model_name_routing`、`upstream_model_policy`、`egress_proxy`、`images`、`http_compression`、`image_attempt_budget`、`conversation_affinity` 和 `upstream_insecure_egress` 与配置字段或核心能力绑定对应关系，见下几条；`chat_completions`、`responses`、`embeddings`、`stream_usage_injection` 不与配置字段绑定对应关系。`http_compression` 为 false 时快照不得携带 `request_compression_level` 或任一 `upstreams[].request_compression_algorithm`。控制面不得向未声明能力的核心发送依赖该能力的配置。
+- `features.status_rewrite` 必须与 `status_rewrite.enabled` 一致，冲突时返回 `422`。其余能力标记中只有 `model_name_routing`、`upstream_model_policy`、`egress_proxy`、`egress_proxy_pool`、`images`、`http_compression`、`image_attempt_budget`、`conversation_affinity` 和 `upstream_insecure_egress` 与配置字段或核心能力绑定对应关系，见下几条；`chat_completions`、`responses`、`embeddings`、`stream_usage_injection` 不与配置字段绑定对应关系。`http_compression` 为 false 时快照不得携带 `request_compression_level` 或任一 `upstreams[].request_compression_algorithm`。控制面不得向未声明能力的核心发送依赖该能力的配置。
 - 第二期配置用 `features.model_name_routing` 标记 `model_routes`，用 `features.upstream_model_policy` 标记 `upstream_policies`。`upstream_models[]` 出现重复 `(upstream_id, upstream_model_id)` 时，快照只能发布给在 `/meta` 声明 `upstream_multi_binding` 的核心；控制面在发布前拒绝未声明该能力的核心。对应数组非空时 feature 必须为 `true`；feature 缺失或为 `false` 时数组必须缺失或为空。标记和配置不符返回 `422`。JSON Schema 之后的语义校验还必须检查 policy 的 `upstream_id` 唯一性、全部引用存在性，以及路由 `glob` 模式和 policy 两个列表的受限 Glob 语法；Glob 仅允许 `*` 与 `?` 作为通配符，区分大小写，拒绝方括号、花括号、反斜线和控制字符。路由与策略对象拒绝未知字段。
-- 第二期配置用 `features.egress_proxy` 标记 `egress_proxies` 和 `upstreams[].egress_proxy_id`。`egress_proxies` 非空或任一上游绑定非空代理时 feature 必须为 `true`；feature 缺失或为 `false` 时数组必须为空且绑定必须缺失或为 `null`。快照内部 feature 与字段不一致由核心返回 `422 validation_failed`，路径指向 `egress_proxies` 或 `upstreams[<index>].egress_proxy_id`。
+- 第二期配置用 `features.egress_proxy` 标记 `egress_proxies` 与上游绑定，用 `features.egress_proxy_pool` 标记池形状。`egress_proxies` 非空或任一上游绑定非空代理时 `egress_proxy` 必须为 `true`；`upstreams[].egress_proxy_ids` 非空时还必须把 `egress_proxy_pool` 置为 `true`。feature 缺失或为 `false` 时对应字段必须缺失、为空或为 `null`：没有 `egress_proxy_pool` 的实例，`egress_proxy_ids` 必须缺失或为空数组，且不得携带 `egress_selection`（必须缺失，不接受 `null`）。快照内部 feature 与字段不一致由核心返回 `422 validation_failed`，路径指向 `egress_proxies`、`upstreams[<index>].egress_proxy_id`、`upstreams[<index>].egress_proxy_ids` 或 `upstreams[<index>].egress_selection`。
 - `upstream_egress` 是增量可选对象，只允许 `allow_insecure` 布尔值并拒绝未知字段；存在时 `features.upstream_insecure_egress` 必须为 `true`。缺失时 core 使用部署环境变量；控制面不得向未声明该能力的核心发布该字段。
-- 控制面不得向未在 `/meta` 声明 `egress_proxy` 的核心发送含代理绑定的快照：绑定代理的上游必须连同其 `upstream_models` 关系从该实例的快照中省略，不能把 `egress_proxy_id` 置空后保留该上游。只要部署中存在绑定代理的上游，该核心就不能获得正权重并记录原因。控制面在发布前断言未声明 `egress_proxy` 的实例快照中 `egress_proxies` 为空且所有 `upstreams[].egress_proxy_id` 为空，违反时以 `409 unsupported_feature` 拒绝发布；旧核心不认识该字段，不能依赖它自行拒绝或回退直连。
-- `features.images=true` 表示该实例提供生图端点。实验性功能 `images.generate` 存在且关闭时，控制面只发布 `features.images=false`，不改变任何实例的权重；对未声明 `images` 的实例，控制面还必须从快照中省略已启用的图像模型及其 `upstream_models` 与 `model_routes` 引用，避免旧 core 通过 `/v1/models` 泄露或留下悬空引用。功能存在且开启时，只有实例在 `/meta` 声明 `images` 且配置 schema 兼容时才允许为 `true`；在部署存在至少一个已启用图像模型时，未声明 `images` 的实例必须发布 `false` 并保持权重 0。功能删除后，声明 `images` 且 schema 兼容的实例直接获得 `true`，不再读取功能状态；在部署存在至少一个已启用图像模型时，未声明 `images` 的实例仍必须保持权重 0；没有已启用图像模型的纯文本部署不因功能删除改变权重。功能状态是唯一权威，不存在环境变量覆盖。快照中的 `image_max_request_body_bytes`、`image_first_byte_timeout_ms`、`image_idle_timeout_ms`、`image_nonstream_inspect_bytes` 和 `image_sse_event_bytes` 是附加限额，旧核心会忽略未知字段。`IMAGE_GENERATION_ENABLED` 只用于在功能无数据库记录时初始化一次，之后只告警并忽略。
+- 控制面不得向未在 `/meta` 声明 `egress_proxy` 的核心发送含代理绑定的快照：绑定代理的上游必须连同其 `upstream_models` 关系从该实例的快照中省略，不能把绑定置空后保留该上游。未声明 `egress_proxy_pool` 的实例只接收池大小为 1 的等价单值形状 `upstreams[].egress_proxy_id`；池大小大于 1 的上游必须整条省略，不能降级为单代理或直连。只要部署中存在绑定代理的上游，该核心就不能获得正权重并记录原因。控制面在发布前断言未声明 `egress_proxy` 的实例快照中 `egress_proxies` 为空、所有 `upstreams[].egress_proxy_id` 与 `upstreams[].egress_proxy_ids` 为空且不携带 `egress_selection`，违反时以 `409 unsupported_feature` 拒绝发布；旧核心不认识该字段，不能依赖它自行拒绝或回退直连。
 - `features.conversation_affinity=true` 只允许用于在 `/meta` 声明 `conversation_affinity` 的实例；未声明能力的实例必须收到 `false`。`affinity_manual_epoch` 为非负整数，缺失按 `0`；它只在人工绑定、清除 fallback 与完整 reset 时推进，自动绑定不得改变它。`affinity_preferences` 是增量可选对象，包含 `last_resort_max_context_tokens` 与 `standard_max_context_tokens`，均为 10000–10000000 的整数，只在 `features.conversation_affinity=true` 时携带；缺失时核心保持功能引入前的行为（兜底总是让位、普通不升主力）。这些字段都是增量可选字段，不改变 `config_schema_version`；旧核心忽略它们。
 - `egress_proxies[].id` 必须唯一，且 schema 与语义校验都要求规范小写 UUID（`format` 在此仅作注解，因此必须带 pattern）；`endpoint` 只允许 `socks5h://<host>:<port>`，主机部分为 DNS 名或带方括号的 IP 字面量，不能包含用户名、密码、路径、查询或片段；对象拒绝未知字段。出站代理总数只由控制面分配的入站端口范围约束，schema 不设固定上限。核心必须以远端 DNS 语义连接该 SOCKS5 端点，不能预先解析上游域名。`enabled` 是控制面计算后的有效路由资格：管理员启用、`source_state=active`，且运行态为 `ready`，或处于 `swapping` 且路由指向已存在出站时为 `true`；`pending`、`degraded`、`missing` 或禁用时为 `false`。控制面应保留仍被上游引用的不可用出站代理项，避免悬空引用；运行态恢复后通过新 revision 将 `enabled` 置回 `true`。
-- `upstreams[].egress_proxy_id` 非空时必须引用同一快照中的 `egress_proxies[]`，否则返回 `422`。被禁用代理绑定的上游可以留在配置中，但不得进入候选；core 不得把缺失、禁用或不可用的代理降级为直连，也不得改用其他出站代理。`egress_proxies` 是快照的完整函数，省略某项表示当前没有上游绑定该代理，不能沿用上一份快照；仍被绑定的不可用出站代理必须保留并设置 `enabled=false`。
-- `upstreams[]` 继续允许未知字段以保持前向兼容，因此 `egressProxyId` 之类的拼写错误不会被 JSON Schema 拒绝，而会被当作直连语义。控制面在生成快照前必须按封闭字段集校验上游对象并拒绝这类键；core 只承认 `egress_proxy_id`。
+- `upstreams[].egress_proxy_ids` 非空时必须逐项引用同一快照中的 `egress_proxies[]`，否则返回 `422`；`upstreams[].egress_proxy_id` 非空时也必须引用同一快照中的 `egress_proxies[]`，否则返回 `422`；`egress_proxy_ids` 非空时不得同时携带非空 `egress_proxy_id`，两种形状互斥，违反时返回 `422` 并指向 `upstreams[<index>]`。池内成员全部禁用或不可用的上游可以留在配置中，但不得进入候选；core 不得把缺失、禁用或不可用的成员降级为直连，也不得改用池外代理。`egress_proxies` 是快照的完整函数，省略某项表示当前没有上游绑定该代理，不能沿用上一份快照；仍被绑定的不可用出站代理必须保留并设置 `enabled=false`。
+- `upstreams[]` 继续允许未知字段以保持前向兼容，因此 `egressProxyIds` 之类的拼写错误不会被 JSON Schema 拒绝，而会被当作直连语义。控制面在生成快照前必须按封闭字段集校验上游对象并拒绝这类键；core 只承认 `egress_proxy_id`（单值形状）、`egress_proxy_ids` 与 `egress_selection`（池形状）。
 - `upstreams[].tier` 在 schema 3 必填，只允许 `primary`、`standard`、`last_resort`、`blocked`、`disabled`；快照的 `upstreams[].enabled` 必须等于该档位是否可路由（`primary`/`standard`/`last_resort` 为 `true`，`blocked`/`disabled` 为 `false`）。schema 2 快照不得携带 `tier`；控制面只在全部上游为 `standard`/`disabled` 时向 schema 2 核心发布等价快照，否则该核心保持权重 0。
 - `upstreams[].wire_protocol` 只允许 `openai_chat_completions` 或 `openai_responses`；非空时 `features.protocol_conversion` 必须为 `true`。未声明该能力的核心不得收到非空值。
 - `upstreams[].image_max_attempts` 只影响图像端点：图像请求用它替代 `retry.max_attempts` 作为同一候选的尝试上限，并沿用同一快照的 `retry.retry_statuses` 作为可重试状态判定。只有声明 `image_attempt_budget` 的实例才能收到大于 `1` 的值（`features.image_attempt_budget=true`）；能力缺失或为 `false` 时快照必须把该值置为 `1` 或不携带，快照内 feature 与字段不一致由核心返回 `422 validation_failed`，路径指向 `upstreams[<index>].image_max_attempts`。存在未声明该能力的服务中实例时，控制面拒绝写入大于 `1` 的值（管理 API 返回 `409 core_feature_unavailable`）；管理 API 的更新不保留旧值，省略或为 `null` 返回 `422 validation_failed`，创建时省略按 `1`。该字段是不改变 `config_schema_version` 的增量可选字段。
@@ -569,7 +569,7 @@ Idempotency-Key: <batch_id>
 - 新增 `error_class` 值必须由控制面先接受、核心后发送：控制面对未知 `error_class` 返回 `422`，核心把可隔离的 `422` 视为永久丢弃，旧控制面配新核心会丢掉相关用量事件。
 - 新增字段必须有安全默认值，旧核心不配置时行为不变。
 - 路由、策略和出站代理字段没有安全的“忽略”默认，因此必须由能力协商保护。
-- 不支持 `egress_proxy` 的核心不得接收 `egress_proxies` 或非空 `upstreams[].egress_proxy_id`；当部署中存在绑定代理的上游时，该核心不能获得正权重。
+- 不支持 `egress_proxy` 的核心不得接收 `egress_proxies` 或非空绑定；不支持 `egress_proxy_pool` 的核心只接收池大小为 1 的单值等价形状，不得接收非空 `egress_proxy_ids` 或 `egress_selection`。当部署中存在绑定代理的上游时，该核心不能获得正权重。
 - 控制面可以给旧核心发送新配置，但必须去掉旧核心不支持的字段或保持默认；不能依赖旧核心理解新语义。
 - 核心不能假设控制面一定发送最新字段；缺失字段按默认值处理。
 
@@ -631,7 +631,7 @@ Idempotency-Key: <batch_id>
 
 - Golden fixtures：v1 配置、用量批次、心跳、错误响应。
 - 第二期 fixtures 增加包含模型路由、上游策略、出站代理和 `resolved_model` 的配置/用量样例，以及旧核心缺少能力时的 `unsupported_feature` 错误。价格修订归因由控制面摄入测试覆盖。
-- 出站代理负例：feature 与字段不一致、重复代理 ID、悬空 `egress_proxy_id`、带凭据/路径/非法端口的 endpoint、旧核心收到代理配置。已禁用代理绑定是合法配置，其断言是“绑定上游不进入候选且不回退直连”。
+- 出站代理负例：feature 与字段不一致、重复代理 ID、池内重复成员、悬空成员引用、同一上游同时携带非空 `egress_proxy_id` 与非空 `egress_proxy_ids`、未声明 `egress_proxy_pool` 的实例收到池字段或多成员上游、带凭据/路径/非法端口的 endpoint、旧核心收到代理配置。单个成员禁用是合法配置，其断言是“其余成员继续产生候选且不回退直连”；池内成员全部禁用或不可用时上游不进入候选且不回退直连。
 - 兼容测试：v1 控制面 × v1 核心；v1 控制面 × v2 核心；v2 控制面 × v1 核心。
 - 校验负例：未知安全枚举、重复 ID、非法 URL、负数 token、超时范围、schema 不匹配。
 - 模糊测试：未知字段、未知可选枚举、截断 JSON、超大字符串。
