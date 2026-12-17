@@ -12,6 +12,7 @@ import { modelsApi } from "../models/api";
 import { errorMessage } from "../models/management";
 import {
   type Capability,
+  type EgressSelection,
   egressApi,
   type Upstream,
   type UpstreamDraft,
@@ -161,8 +162,11 @@ export function UpstreamEditor({
     replaceWithPreset,
     preservedFields,
   } = useProviderPresetState({ upstream, draft });
-  // 直连是默认值；选中出站代理后保存提交 egress_proxy_id。
-  const [egressProxyId, setEgressProxyId] = useState(upstream?.egress_proxy_id ?? "");
+  // 直连是默认值；选中的成员与策略随保存提交。
+  const [egressProxyIds, setEgressProxyIds] = useState<string[]>(upstream?.egress_proxy_ids ?? []);
+  const [egressSelection, setEgressSelection] = useState<EgressSelection>(
+    upstream?.egress_selection ?? "sticky",
+  );
   const [compatibilityError, setCompatibilityError] = useState<string>();
   const egressProxies = useQuery({
     queryKey: queryKeys.egressProxies,
@@ -275,7 +279,8 @@ export function UpstreamEditor({
       capabilities,
       wireProtocol,
       tier,
-      egressProxyId,
+      egressProxyIds,
+      egressSelection,
       compressionAlgorithm: requestCompression.algorithm,
       revision,
       providerPreset,
@@ -432,9 +437,14 @@ export function UpstreamEditor({
               <UpstreamTimeoutsSection upstream={upstream} />
               <UpstreamEgressSection
                 proxies={egressProxies}
-                value={egressProxyId}
+                value={egressProxyIds}
+                selection={egressSelection}
                 onChange={(next) => {
-                  setEgressProxyId(next);
+                  setEgressProxyIds(next);
+                  setDirty(true);
+                }}
+                onSelectionChange={(next) => {
+                  setEgressSelection(next);
                   setDirty(true);
                 }}
               />

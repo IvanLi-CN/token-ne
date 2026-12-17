@@ -10,12 +10,12 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-const upstreamColumns = "id::text,name,kind,base_url,auth_style,api_key_hint,enabled,tier,connect_timeout_ms,first_byte_timeout_ms,idle_timeout_ms,image_max_attempts,created_at,updated_at,api_key_ciphertext,api_key_nonce,egress_proxy_id::text,request_compression_algorithm,wire_protocol,provider_preset,compatibility,source::text,archived_at,archived_by,archive_reason"
+const upstreamColumns = "id::text,name,kind,base_url,auth_style,api_key_hint,enabled,tier,connect_timeout_ms,first_byte_timeout_ms,idle_timeout_ms,image_max_attempts,created_at,updated_at,api_key_ciphertext,api_key_nonce,egress_selection,request_compression_algorithm,wire_protocol,provider_preset,compatibility,source::text,archived_at,archived_by,archive_reason"
 
 func scanUpstream(row pgx.Row) (Upstream, error) {
 	var u Upstream
 	var source string
-	e := row.Scan(&u.ID, &u.Name, &u.Kind, &u.BaseURL, &u.AuthStyle, &u.Hint, &u.Enabled, &u.Tier, &u.Connect, &u.FirstByte, &u.Idle, &u.ImageMaxAttempts, &u.Created, &u.Updated, &u.Ciphertext, &u.Nonce, &u.EgressProxyID, &u.RequestCompressionAlgorithm, &u.WireProtocol, &u.ProviderPreset, &u.Compatibility, &source, &u.ArchivedAt, &u.ArchivedBy, &u.ArchiveReason)
+	e := row.Scan(&u.ID, &u.Name, &u.Kind, &u.BaseURL, &u.AuthStyle, &u.Hint, &u.Enabled, &u.Tier, &u.Connect, &u.FirstByte, &u.Idle, &u.ImageMaxAttempts, &u.Created, &u.Updated, &u.Ciphertext, &u.Nonce, &u.EgressSelection, &u.RequestCompressionAlgorithm, &u.WireProtocol, &u.ProviderPreset, &u.Compatibility, &source, &u.ArchivedAt, &u.ArchivedBy, &u.ArchiveReason)
 	if e == nil {
 		if e = json.Unmarshal([]byte(source), &u.Source); e == nil && u.Source.Type == "" {
 			u.Source.Type = "manual"
@@ -25,11 +25,48 @@ func scanUpstream(row pgx.Row) (Upstream, error) {
 	u.Masked = auth.Mask(u.Hint)
 	u.Compatibility = NormalizeCompatibility(u.Compatibility)
 	u.Models = []Capability{}
+	u.EgressProxyIDs = []string{}
 	return u, normalize(e)
 }
 
 type rowQuerier interface {
 	Query(context.Context, string, ...any) (pgx.Rows, error)
+}
+
+// egressPoolsFor loads the pool of every requested upstream in one query, keyed
+// by upstream id. Members come back in stable id order, which is presentation
+// only: selection never reads the array order.
+func egressPoolsFor(ctx context.Context, q rowQuerier, ids []string) (map[string][]string, error) {
+	out := map[string][]string{}
+	if len(ids) == 0 {
+		return out, nil
+	}
+	rows, e := q.Query(ctx, "select upstream_id::text,proxy_id::text from upstream_egress_proxies where upstream_id = any($1::uuid[]) order by upstream_id,proxy_id", ids)
+	if e != nil {
+		return nil, e
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var upstream, proxy string
+		if e = rows.Scan(&upstream, &proxy); e != nil {
+			return nil, e
+		}
+		out[upstream] = append(out[upstream], proxy)
+	}
+	return out, rows.Err()
+}
+
+// replaceEgressPool makes the join table match want. Rows that stay are left
+// untouched so a re-save never reallocates an existing member's port.
+func replaceEgressPool(ctx context.Context, tx pgx.Tx, upstreamID string, want []string) error {
+	if _, e := tx.Exec(ctx, "delete from upstream_egress_proxies where upstream_id=$1 and not (proxy_id = any($2::uuid[]))", upstreamID, want); e != nil {
+		return e
+	}
+	if len(want) == 0 {
+		return nil
+	}
+	_, e := tx.Exec(ctx, "insert into upstream_egress_proxies (upstream_id,proxy_id) select $1,unnest($2::uuid[]) on conflict do nothing", upstreamID, want)
+	return normalize(e)
 }
 
 func capabilitiesFor(ctx context.Context, q rowQuerier, id string) ([]Capability, error) {
@@ -66,6 +103,14 @@ func (s *Store) upstream(ctx context.Context, id string, includeArchived bool) (
 	u, e := scanUpstream(s.Pool.QueryRow(ctx, q, id))
 	if e == nil {
 		u.Models, e = capabilitiesFor(ctx, s.Pool, id)
+	}
+	if e == nil {
+		var pools map[string][]string
+		if pools, e = egressPoolsFor(ctx, s.Pool, []string{id}); e == nil {
+			if pool := pools[id]; pool != nil {
+				u.EgressProxyIDs = pool
+			}
+		}
 	}
 	return u, e
 }
@@ -109,6 +154,19 @@ func (s *Store) UpstreamsByState(ctx context.Context, state string) ([]Upstream,
 		out[i].Models, e = capabilitiesFor(ctx, s.Pool, out[i].ID)
 		if e != nil {
 			return nil, e
+		}
+	}
+	ids := make([]string, len(out))
+	for i := range out {
+		ids[i] = out[i].ID
+	}
+	var pools map[string][]string
+	if pools, e = egressPoolsFor(ctx, s.Pool, ids); e != nil {
+		return nil, e
+	}
+	for i := range out {
+		if pool := pools[out[i].ID]; pool != nil {
+			out[i].EgressProxyIDs = pool
 		}
 	}
 	return out, nil
@@ -166,6 +224,11 @@ func (s *Store) saveUpstream(ctx context.Context, u Upstream, create bool, ports
 		u.Compatibility = json.RawMessage("{}")
 	}
 	u.Tier, u.Enabled = NormalizeTier(u.Tier, u.Enabled)
+	// The management API defaults an omitted policy to sticky, matching the
+	// contract default; an empty pool ignores it.
+	if u.EgressSelection == "" {
+		u.EgressSelection = "sticky"
+	}
 	models := u.Models
 	e := s.mutate(ctx, a, func(tx pgx.Tx) error {
 		// The settings write checks active upstreams under this lock, so an
@@ -179,22 +242,23 @@ func (s *Store) saveUpstream(ctx context.Context, u Upstream, create bool, ports
 		if u.RejectRepeatedUpstreamModel && HasRepeatedUpstreamModel(models) {
 			return ErrUpstreamMultiBindingUnavailable
 		}
-		q := "update upstreams set name=$2,kind=$3,base_url=$4,auth_style=$5,api_key_hint=$6,enabled=$7,connect_timeout_ms=$8,first_byte_timeout_ms=$9,idle_timeout_ms=$10,image_max_attempts=$11,api_key_ciphertext=$12,api_key_nonce=$13,egress_proxy_id=$14,request_compression_algorithm=$15,wire_protocol=$16,tier=$17,provider_preset=$18,compatibility=$19,updated_at=now() where id=$1 returning "
+		q := "update upstreams set name=$2,kind=$3,base_url=$4,auth_style=$5,api_key_hint=$6,enabled=$7,connect_timeout_ms=$8,first_byte_timeout_ms=$9,idle_timeout_ms=$10,image_max_attempts=$11,api_key_ciphertext=$12,api_key_nonce=$13,egress_selection=$14,request_compression_algorithm=$15,wire_protocol=$16,tier=$17,provider_preset=$18,compatibility=$19,updated_at=now() where id=$1 returning "
 		if create {
-			q = "insert into upstreams(id,name,kind,base_url,auth_style,api_key_hint,enabled,connect_timeout_ms,first_byte_timeout_ms,idle_timeout_ms,image_max_attempts,api_key_ciphertext,api_key_nonce,egress_proxy_id,request_compression_algorithm,wire_protocol,tier,provider_preset,compatibility,source) values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20) returning "
+			q = "insert into upstreams(id,name,kind,base_url,auth_style,api_key_hint,enabled,connect_timeout_ms,first_byte_timeout_ms,idle_timeout_ms,image_max_attempts,api_key_ciphertext,api_key_nonce,egress_selection,request_compression_algorithm,wire_protocol,tier,provider_preset,compatibility,source) values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20) returning "
 		}
-		// A dangling binding is a field error so the API can answer 422 with
-		// details[].path instead of a bare reference failure.
-		if u.EgressProxyID != nil {
+		// A dangling member is a field error so the API can answer 422 with
+		// details[].path instead of a bare reference failure. Every member's port
+		// is reserved in this transaction: a partial failure changes nothing.
+		for _, id := range u.EgressProxyIDs {
 			var bound bool
-			if err := tx.QueryRow(ctx, "select exists(select 1 from egress_proxies where id=$1 and retired_at is null)", *u.EgressProxyID).Scan(&bound); err != nil {
+			if err := tx.QueryRow(ctx, "select exists(select 1 from egress_proxies where id=$1 and retired_at is null)", id).Scan(&bound); err != nil {
 				return err
 			}
 			if !bound {
-				return &FieldError{Path: "egress_proxy_id", Reason: "referenced egress proxy does not exist or is retired", Kind: ErrReference}
+				return &FieldError{Path: "egress_proxy_ids", Reason: "referenced egress proxy does not exist or is retired", Kind: ErrReference}
 			}
 			if ports != nil {
-				if err := ensureEgressPortTx(ctx, tx, *u.EgressProxyID, *ports); err != nil {
+				if err := ensureEgressPortTx(ctx, tx, id, *ports); err != nil {
 					return err
 				}
 			}
@@ -214,13 +278,16 @@ func (s *Store) saveUpstream(ctx context.Context, u Upstream, create bool, ports
 			}
 		}
 		source, _ := json.Marshal(u.Source)
-		args := []any{u.ID, u.Name, u.Kind, u.BaseURL, u.AuthStyle, u.Hint, u.Enabled, u.Connect, u.FirstByte, u.Idle, u.ImageMaxAttempts, u.Ciphertext, u.Nonce, u.EgressProxyID, u.RequestCompressionAlgorithm, u.WireProtocol, u.Tier, u.ProviderPreset, u.Compatibility}
+		args := []any{u.ID, u.Name, u.Kind, u.BaseURL, u.AuthStyle, u.Hint, u.Enabled, u.Connect, u.FirstByte, u.Idle, u.ImageMaxAttempts, u.Ciphertext, u.Nonce, u.EgressSelection, u.RequestCompressionAlgorithm, u.WireProtocol, u.Tier, u.ProviderPreset, u.Compatibility}
 		if create {
 			args = append(args, source)
 		}
 		var err error
 		u, err = scanUpstream(tx.QueryRow(ctx, q+upstreamColumns, args...))
 		if err != nil {
+			return err
+		}
+		if err = replaceEgressPool(ctx, tx, u.ID, u.EgressProxyIDs); err != nil {
 			return err
 		}
 		return replaceUpstreamBindings(ctx, tx, u.ID, models, a.Actor)

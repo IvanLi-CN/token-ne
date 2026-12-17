@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"os"
 	"reflect"
+	"sort"
 	"strings"
 	"time"
 	"unicode"
@@ -710,26 +711,33 @@ func (a *API) upstreamTransport(ctx context.Context, u store.Upstream, allowInse
 		}, TLSHandshakeTimeout: time.Duration(u.Connect) * time.Millisecond,
 			ResponseHeaderTimeout: time.Duration(u.FirstByte) * time.Millisecond}
 	}
-	if u.EgressProxyID == nil {
+	if len(u.EgressProxyIDs) == 0 {
 		return direct(), nil
 	}
-	p, e := a.repo.EgressProxy(ctx, *u.EgressProxyID)
-	if e != nil {
-		return nil, errEgressUnavailable
-	}
+	// The control plane keeps its own egress deterministic: the first available
+	// member by stable id, never the data plane's selection or cooldown state.
 	// Effective enablement is the routing qualification: an admin-enabled
-	// profile whose runtime still has a live outbound. Anything else means the
-	// bound upstream has no candidate, so the probe fails rather than going
-	// direct.
-	if !p.Effective || p.InboundPort < 1 {
-		return nil, errEgressUnavailable
+	// profile whose runtime still has a live outbound.
+	ids := append([]string(nil), u.EgressProxyIDs...)
+	sort.Strings(ids)
+	for _, id := range ids {
+		p, e := a.repo.EgressProxy(ctx, id)
+		if e != nil {
+			continue
+		}
+		if !p.Effective || p.InboundPort < 1 {
+			continue
+		}
+		proxyURL := &url.URL{Scheme: "socks5h", Host: net.JoinHostPort(a.egressProxyHost(), fmt.Sprint(p.InboundPort))}
+		// The proxy host is our own deployment endpoint, so it dials directly
+		// while the upstream hostname travels inside the SOCKS5 tunnel and is
+		// resolved by the third-party proxy, never here.
+		return &http.Transport{Proxy: http.ProxyURL(proxyURL), TLSHandshakeTimeout: time.Duration(u.Connect) * time.Millisecond,
+			ResponseHeaderTimeout: time.Duration(u.FirstByte) * time.Millisecond}, nil
 	}
-	proxyURL := &url.URL{Scheme: "socks5h", Host: net.JoinHostPort(a.egressProxyHost(), fmt.Sprint(p.InboundPort))}
-	// The proxy host is our own deployment endpoint, so it dials directly while
-	// the upstream hostname travels inside the SOCKS5 tunnel and is resolved by
-	// the third-party proxy, never here.
-	return &http.Transport{Proxy: http.ProxyURL(proxyURL), TLSHandshakeTimeout: time.Duration(u.Connect) * time.Millisecond,
-		ResponseHeaderTimeout: time.Duration(u.FirstByte) * time.Millisecond}, nil
+	// No usable member: the upstream has no candidate, so the probe fails rather
+	// than going direct.
+	return nil, errEgressUnavailable
 }
 
 // errEgressUnavailable reports that a bound upstream cannot reach its profile.
@@ -890,7 +898,7 @@ func (a *API) egressError(w http.ResponseWriter, r *http.Request, e error) {
 	case errors.Is(e, store.ErrConflict):
 		fail(w, r, 409, "conflict", "egress proxy conflicts with existing state", nil)
 	case errors.Is(e, store.ErrReference):
-		fail(w, r, 422, "validation_failed", "invalid egress proxy reference", detail("egress_proxy_id", "referenced egress proxy does not exist or is retired"))
+		fail(w, r, 422, "validation_failed", "invalid egress proxy reference", detail("egress_proxy_ids", "referenced egress proxy does not exist or is retired"))
 	default:
 		fail(w, r, 503, "storage_unavailable", "storage operation unavailable", nil)
 	}

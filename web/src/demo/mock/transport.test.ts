@@ -562,7 +562,7 @@ describe("demo mock transport", () => {
     expect(tested).toMatchObject({ ok: false, error_class: "proxy_handshake" });
     expect(removed.status).toBe(409);
     expect(conflict.error.code).toBe("conflict");
-    expect(conflict.error.details[0].path).toBe("egress_proxy_id");
+    expect(conflict.error.details[0].path).toBe("egress_proxy_ids");
   });
 
   it("keeps a degraded profile degraded across a demo edit", async () => {

@@ -155,7 +155,7 @@ func upstreamEgressConflicts(ctx context.Context, rows []store.Upstream, lookup 
 		}
 		// A bound upstream resolves at the third-party proxy, so a local answer
 		// cannot decide whether the strict policy would block it.
-		if host != "" && u.EgressProxyID == nil {
+		if host != "" && len(u.EgressProxyIDs) == 0 {
 			pending = append(pending, pendingLookup{index: i, host: host})
 		}
 	}

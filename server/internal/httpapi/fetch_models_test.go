@@ -299,7 +299,7 @@ func TestFetchUpstreamModelsBorrowsTheEgressBinding(t *testing.T) {
 	}
 	up := store.Upstream{ID: uuid.NewString(), Name: "bound", Kind: "api_key", BaseURL: provider.URL,
 		AuthStyle: "api_key", Enabled: true, Connect: 5000, FirstByte: 5000, Idle: 5000,
-		Ciphertext: key, Nonce: nonce, EgressProxyID: &profileID}
+		Ciphertext: key, Nonce: nonce, EgressProxyIDs: []string{profileID}}
 	repo.upstreams[up.ID] = up
 
 	cfg := config.Config{PublicOrigin: "https://admin.example", SessionSecret: strings.Repeat("s", 32),

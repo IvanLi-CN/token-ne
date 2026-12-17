@@ -45,8 +45,8 @@ func newEgressFixture(t *testing.T) *egressFixture {
 		cleanup, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		for _, id := range f.ids {
-			_, _ = s.Pool.Exec(cleanup, "update upstreams set egress_proxy_id=null where egress_proxy_id=$1", id)
-			_, _ = s.Pool.Exec(cleanup, "delete from upstreams where egress_proxy_id=$1", id)
+			_, _ = s.Pool.Exec(cleanup, "delete from upstreams where id in (select upstream_id from upstream_egress_proxies where proxy_id=$1)", id)
+			_, _ = s.Pool.Exec(cleanup, "delete from upstream_egress_proxies where proxy_id=$1", id)
 			_, _ = s.Pool.Exec(cleanup, "delete from egress_proxies where id=$1", id)
 		}
 	})
@@ -73,7 +73,7 @@ func (f *egressFixture) resetPorts(t *testing.T) {
 	}
 	rows.Close()
 	for _, id := range ids {
-		if _, e = f.store.Pool.Exec(f.ctx, "update upstreams set egress_proxy_id=null where egress_proxy_id=$1", id); e != nil {
+		if _, e = f.store.Pool.Exec(f.ctx, "delete from upstream_egress_proxies where proxy_id=$1", id); e != nil {
 			t.Fatal(e)
 		}
 		if _, e = f.store.Pool.Exec(f.ctx, "delete from egress_proxies where id=$1", id); e != nil {
@@ -416,8 +416,11 @@ func TestEgressProxyRetireReferencedIntegration(t *testing.T) {
 		t.Fatal(e)
 	}
 	upstreamID := uuid.NewString()
-	if _, e = f.store.Pool.Exec(f.ctx, `insert into upstreams(id,name,base_url,api_key_ciphertext,api_key_nonce,api_key_hint,egress_proxy_id)
-values($1,$2,'https://example.test',$3,$4,'hint',$5)`, upstreamID, "egress-bound-up-"+upstreamID[:8], []byte("cipher"), make([]byte, 12), created.ID); e != nil {
+	if _, e = f.store.Pool.Exec(f.ctx, `insert into upstreams(id,name,base_url,api_key_ciphertext,api_key_nonce,api_key_hint)
+values($1,$2,'https://example.test',$3,$4,'hint')`, upstreamID, "egress-bound-up-"+upstreamID[:8], []byte("cipher"), make([]byte, 12)); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = f.store.Pool.Exec(f.ctx, "insert into upstream_egress_proxies(upstream_id,proxy_id) values($1,$2)", upstreamID, created.ID); e != nil {
 		t.Fatal(e)
 	}
 	t.Cleanup(func() {
@@ -434,7 +437,7 @@ values($1,$2,'https://example.test',$3,$4,'hint',$5)`, upstreamID, "egress-bound
 		t.Fatal(e)
 	}
 	upstream, e := f.store.Upstream(f.ctx, upstreamID)
-	if e != nil || upstream.EgressProxyID == nil || *upstream.EgressProxyID != created.ID {
+	if e != nil || len(upstream.EgressProxyIDs) != 1 || upstream.EgressProxyIDs[0] != created.ID {
 		t.Fatalf("binding after disable: %+v %v", upstream, e)
 	}
 
@@ -448,7 +451,7 @@ values($1,$2,'https://example.test',$3,$4,'hint',$5)`, upstreamID, "egress-bound
 		t.Fatalf("purge referenced = %v, want one upstream blocker", e)
 	}
 
-	if _, e = f.store.Pool.Exec(f.ctx, "update upstreams set egress_proxy_id=null where id=$1", upstreamID); e != nil {
+	if _, e = f.store.Pool.Exec(f.ctx, "delete from upstream_egress_proxies where upstream_id=$1", upstreamID); e != nil {
 		t.Fatal(e)
 	}
 	if e = f.store.PurgeEgressProxy(f.ctx, created.ID, nil, f.audit); e != nil {
@@ -465,7 +468,7 @@ func TestUpstreamEgressBindingIntegration(t *testing.T) {
 	name := "egress-upstream-" + uuid.NewString()[:8]
 	upstream := Upstream{ID: uuid.NewString(), Name: name, Kind: "api_key", BaseURL: "https://example.test", AuthStyle: "bearer",
 		Hint: "hint", Enabled: true, Connect: 10000, FirstByte: 90000, Idle: 300000,
-		Ciphertext: []byte("cipher"), Nonce: make([]byte, 12), EgressProxyID: &created.ID}
+		Ciphertext: []byte("cipher"), Nonce: make([]byte, 12), EgressProxyIDs: []string{created.ID}}
 	saved, e := f.store.SaveUpstreamWithPort(f.ctx, upstream, true, f.ports, f.audit, true)
 	if e != nil {
 		t.Fatal(e)
@@ -475,7 +478,7 @@ func TestUpstreamEgressBindingIntegration(t *testing.T) {
 		defer cancel()
 		_, _ = f.store.Pool.Exec(cleanup, "delete from upstreams where id=$1", saved.ID)
 	})
-	if saved.EgressProxyID == nil || *saved.EgressProxyID != created.ID {
+	if len(saved.EgressProxyIDs) != 1 || saved.EgressProxyIDs[0] != created.ID {
 		t.Fatalf("saved binding: %+v", saved)
 	}
 	boundProfile, e := f.store.EgressProxy(f.ctx, created.ID)
@@ -483,25 +486,25 @@ func TestUpstreamEgressBindingIntegration(t *testing.T) {
 		t.Fatalf("binding did not reserve a port: %+v %v", boundProfile, e)
 	}
 
-	if read, e := f.store.Upstream(f.ctx, saved.ID); e != nil || read.EgressProxyID == nil || *read.EgressProxyID != created.ID {
+	if read, e := f.store.Upstream(f.ctx, saved.ID); e != nil || len(read.EgressProxyIDs) != 1 || read.EgressProxyIDs[0] != created.ID {
 		t.Fatalf("read binding: %+v %v", read, e)
 	}
 
-	// Unbinding to direct egress clears the column.
-	saved.EgressProxyID = nil
-	if saved, e = f.store.SaveUpstream(f.ctx, saved, false, f.audit, true); e != nil || saved.EgressProxyID != nil {
+	// Unbinding to direct egress clears the pool.
+	saved.EgressProxyIDs = []string{}
+	if saved, e = f.store.SaveUpstream(f.ctx, saved, false, f.audit, true); e != nil || len(saved.EgressProxyIDs) != 0 {
 		t.Fatalf("unbind: %+v %v", saved, e)
 	}
 
 	// A dangling reference is a field error, so the API answers 422 with a path
 	// instead of a bare constraint failure.
 	dangling := uuid.NewString()
-	saved.EgressProxyID = &dangling
+	saved.EgressProxyIDs = []string{dangling}
 	var field *FieldError
-	if _, e = f.store.SaveUpstream(f.ctx, saved, false, f.audit, true); !errors.As(e, &field) || !errors.Is(e, ErrReference) || field.Path != "egress_proxy_id" {
-		t.Fatalf("dangling reference = %v, want egress_proxy_id reference error", e)
+	if _, e = f.store.SaveUpstream(f.ctx, saved, false, f.audit, true); !errors.As(e, &field) || !errors.Is(e, ErrReference) || field.Path != "egress_proxy_ids" {
+		t.Fatalf("dangling reference = %v, want egress_proxy_ids reference error", e)
 	}
-	if read, e := f.store.Upstream(f.ctx, saved.ID); e != nil || read.EgressProxyID != nil {
+	if read, e := f.store.Upstream(f.ctx, saved.ID); e != nil || len(read.EgressProxyIDs) != 0 {
 		t.Fatalf("failed write changed the binding: %+v %v", read, e)
 	}
 }
@@ -659,7 +662,7 @@ func TestProxySubscriptionRetirePurgeIntegration(t *testing.T) {
 	t.Cleanup(func() {
 		cleanup, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
-		_, _ = f.store.Pool.Exec(cleanup, "update upstreams set egress_proxy_id=null where id=$1", upstreamID)
+		_, _ = f.store.Pool.Exec(cleanup, "delete from upstream_egress_proxies where upstream_id=$1", upstreamID)
 		_, _ = f.store.Pool.Exec(cleanup, "delete from upstreams where id=$1", upstreamID)
 		_, _ = f.store.Pool.Exec(cleanup, "delete from egress_proxies where subscription_id=$1", sub.ID)
 		_, _ = f.store.Pool.Exec(cleanup, "delete from proxy_subscriptions where id=$1", sub.ID)
@@ -690,8 +693,11 @@ func TestProxySubscriptionRetirePurgeIntegration(t *testing.T) {
 	if first, e = f.store.SaveEgressProxy(f.ctx, first, false, f.ports, f.audit); e != nil || !first.HasInboundPort {
 		t.Fatalf("enable node: %+v %v", first, e)
 	}
-	if _, e = f.store.Pool.Exec(f.ctx, `insert into upstreams(id,name,base_url,api_key_ciphertext,api_key_nonce,api_key_hint,egress_proxy_id)
-values($1,$2,'https://example.test',$3,$4,'hint',$5)`, upstreamID, "retire-up-"+upstreamID[:8], []byte("cipher"), make([]byte, 12), first.ID); e != nil {
+	if _, e = f.store.Pool.Exec(f.ctx, `insert into upstreams(id,name,base_url,api_key_ciphertext,api_key_nonce,api_key_hint)
+values($1,$2,'https://example.test',$3,$4,'hint')`, upstreamID, "retire-up-"+upstreamID[:8], []byte("cipher"), make([]byte, 12)); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = f.store.Pool.Exec(f.ctx, "insert into upstream_egress_proxies(upstream_id,proxy_id) values($1,$2)", upstreamID, first.ID); e != nil {
 		t.Fatal(e)
 	}
 	taskBefore := 0
@@ -735,7 +741,7 @@ from egress_proxies where subscription_id=$1 and retired_at is not null`, sub.ID
 	if e = f.store.PurgeProxySubscription(f.ctx, sub.ID, nil, f.audit); !errors.As(e, &conflict) || len(conflict.Refs) != 1 || conflict.Refs[0].ID != upstreamID {
 		t.Fatalf("purge bound subscription = %v, want one upstream blocker", e)
 	}
-	if _, e = f.store.Pool.Exec(f.ctx, "update upstreams set egress_proxy_id=null where id=$1", upstreamID); e != nil {
+	if _, e = f.store.Pool.Exec(f.ctx, "delete from upstream_egress_proxies where upstream_id=$1", upstreamID); e != nil {
 		t.Fatal(e)
 	}
 	if e = f.store.PurgeProxySubscription(f.ctx, sub.ID, nil, f.audit); e != nil {

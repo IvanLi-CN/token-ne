@@ -62,6 +62,8 @@ var upstreamFieldSet = map[string]bool{
 	"id": true, "name": true, "base_url": true, "auth_style": true, "api_key": true, "enabled": true,
 	"tier":               true,
 	"connect_timeout_ms": true, "first_byte_timeout_ms": true, "idle_timeout_ms": true, "egress_proxy_id": true,
+	"egress_proxy_ids":              true,
+	"egress_selection":              true,
 	"request_compression_algorithm": true,
 	"wire_protocol":                 true,
 	"image_max_attempts":            true,
@@ -717,6 +719,57 @@ func validateEgress(envelope snapshotEnvelope) error {
 		}
 		if !defined[id] {
 			return snapshotReject(path, "referenced egress proxy does not exist in this snapshot")
+		}
+	}
+	// Pool shape: the array and the legacy single value are mutually exclusive,
+	// every member must reference this snapshot's egress_proxies, and the
+	// capability must be declared. A pool without egress_proxy_pool would make
+	// the core ignore a routing-security field, so it is rejected instead.
+	pooled, _ := featureTrue(envelope.Features, FeatureEgressProxyPool)
+	for i, item := range envelope.Upstreams {
+		ids := []string{}
+		if raw, ok := item["egress_proxy_ids"]; ok && nonNullJSON(raw) {
+			if err := json.Unmarshal(raw, &ids); err != nil {
+				return snapshotReject(fmt.Sprintf("upstreams[%d].egress_proxy_ids", i), "must be an array of UUIDs")
+			}
+		}
+		poolPath := fmt.Sprintf("upstreams[%d].egress_proxy_ids", i)
+		if len(ids) > 0 {
+			if !active {
+				return snapshotReject(poolPath, "feature must be true when an upstream binds a proxy pool")
+			}
+			if !pooled {
+				return snapshotReject(poolPath, "feature egress_proxy_pool must be true when an upstream binds a proxy pool")
+			}
+			if raw, ok := item["egress_proxy_id"]; ok && nonNullJSON(raw) {
+				return snapshotReject(fmt.Sprintf("upstreams[%d]", i), "egress_proxy_id and egress_proxy_ids are mutually exclusive")
+			}
+			seen := make(map[string]bool, len(ids))
+			for _, member := range ids {
+				if !UUID(member, false) {
+					return snapshotReject(poolPath, "must contain canonical lowercase UUIDs")
+				}
+				if seen[member] {
+					return snapshotReject(poolPath, "must not repeat a member")
+				}
+				seen[member] = true
+				if !defined[member] {
+					return snapshotReject(poolPath, "referenced egress proxy does not exist in this snapshot")
+				}
+			}
+		}
+		if selection, ok := item["egress_selection"]; ok && nonNullJSON(selection) {
+			selectionPath := fmt.Sprintf("upstreams[%d].egress_selection", i)
+			if !pooled {
+				return snapshotReject(selectionPath, "feature egress_proxy_pool must be true when an upstream carries a selection")
+			}
+			var value string
+			if err := json.Unmarshal(selection, &value); err != nil {
+				return snapshotReject(selectionPath, "must be sticky, lru or load_balance")
+			}
+			if value != "sticky" && value != "lru" && value != "load_balance" {
+				return snapshotReject(selectionPath, "must be sticky, lru or load_balance")
+			}
 		}
 	}
 	return nil

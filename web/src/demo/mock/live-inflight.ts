@@ -34,8 +34,8 @@ function demoActiveRecord(state: DemoState, at: number, seq: number): ActiveReco
     attempt_count: seq % 9 === 4 ? 2 : 1,
     request_bytes: 2_048,
     response_bytes: 0,
-    egress_mode: upstream?.egress_proxy_id ? "proxy" : "direct",
-    egress_proxy_id: upstream?.egress_proxy_id ?? null,
+    egress_mode: (upstream?.egress_proxy_ids.length ?? 0) > 0 ? "proxy" : "direct",
+    egress_proxy_id: upstream?.egress_proxy_ids[0] ?? null,
     error_class: null,
   };
 }

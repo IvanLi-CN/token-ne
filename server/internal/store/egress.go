@@ -325,7 +325,7 @@ func (s *Store) PurgeEgressProxy(ctx context.Context, id string, reason *string,
 		if before.RetiredAt == nil {
 			return ErrConflict
 		}
-		rows, e := tx.Query(ctx, "select id::text from upstreams where egress_proxy_id=$1 order by id", id)
+		rows, e := tx.Query(ctx, "select upstream_id::text from upstream_egress_proxies where proxy_id=$1 order by upstream_id", id)
 		if e != nil {
 			return e
 		}
@@ -445,7 +445,7 @@ func (s *Store) ReleaseEgressPort(ctx context.Context, id string, a Audit) error
 			return nil
 		}
 		var bound bool
-		if err := tx.QueryRow(ctx, "select exists(select 1 from upstreams where egress_proxy_id=$1)", id).Scan(&bound); err != nil {
+		if err := tx.QueryRow(ctx, "select exists(select 1 from upstream_egress_proxies where proxy_id=$1)", id).Scan(&bound); err != nil {
 			return normalize(err)
 		}
 		if bound {

@@ -102,7 +102,7 @@ describe("HUB handoff window lifecycle", () => {
         enabled: true,
         models: [{ upstream_model_id: "gpt-4o", model_id: "gpt-4o", tier: "standard" }],
         wire_protocol: null,
-        egress_proxy_id: null,
+        egress_proxy_ids: [],
       });
       send("hub-companion:error", { message: "上游创建失败" });
       return pending.then(
@@ -130,7 +130,7 @@ describe("HUB handoff window lifecycle", () => {
         tier: "blocked",
         models: [{ upstream_model_id: "gpt-4o", model_id: "gpt-4o", tier: null }],
         wire_protocol: null,
-        egress_proxy_id: null,
+        egress_proxy_ids: [],
       });
       send("hub-companion:created", { id: "u1", name: "HUB upstream" });
       await pending;
@@ -157,7 +157,7 @@ describe("HUB handoff window lifecycle", () => {
         enabled: false,
         models: [{ upstream_model_id: "gpt-4o", model_id: "gpt-4o", tier: null }],
         wire_protocol: null,
-        egress_proxy_id: null,
+        egress_proxy_ids: [],
       });
       send("hub-companion:created", { id: "u1", name: "HUB upstream" });
       await pending;

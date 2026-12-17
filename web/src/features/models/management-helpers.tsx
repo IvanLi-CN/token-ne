@@ -30,6 +30,8 @@ export const upstream = {
   api_key_hint: "****1234",
   enabled: true,
   tier: "standard",
+  egress_proxy_ids: [],
+  egress_selection: "sticky",
   capabilities_revision: 1,
   models: [{ upstream_model_id: model.model_id, model_id: model.model_id, tier: null }],
   created_at: model.created_at,

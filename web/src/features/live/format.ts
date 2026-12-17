@@ -1,3 +1,4 @@
+import type { LiveUpstreamEgressMember } from "./contract";
 import type { LiveStatus } from "./engine";
 
 export const liveStatusMeta: Record<
@@ -124,6 +125,25 @@ export const egressStateMeta: Record<
   degraded: { label: "退化", tone: "error" },
   disabled: { label: "停用", tone: "neutral" },
 };
+
+/** 成员的最差状态决定徽章：全部就绪才成功，全部不可用才报错。 */
+export function egressPoolTone(
+  members: LiveUpstreamEgressMember[],
+): "success" | "warning" | "error" | "neutral" {
+  if (members.length === 0) return "neutral";
+  const ready = members.filter((member) => member.effective && member.runtime_state === "ready");
+  if (ready.length === members.length) return "success";
+  return ready.length === 0 ? "error" : "warning";
+}
+
+/** 单成员沿用运行态名称；多成员只报可用比例，避免把名字挤进卡片。 */
+export function egressPoolLabel(members: LiveUpstreamEgressMember[]): string {
+  if (members.length === 1) return egressStateMeta[members[0].runtime_state]?.label ?? "未知";
+  const ready = members.filter(
+    (member) => member.effective && member.runtime_state === "ready",
+  ).length;
+  return `${ready}/${members.length} 可用`;
+}
 
 export function metricLabel(metric: string): string {
   return (

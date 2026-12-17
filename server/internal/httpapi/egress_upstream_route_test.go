@@ -46,7 +46,7 @@ func TestBoundUpstreamsRouteThroughTheirProfile(t *testing.T) {
 	}
 	up := store.Upstream{ID: uuid.NewString(), Name: "bound-upstream", Kind: "api_key", BaseURL: "http://" + target.Host,
 		AuthStyle: "bearer", Enabled: true, Connect: 5000, FirstByte: 5000, Idle: 5000, ImageMaxAttempts: 1,
-		Ciphertext: key, Nonce: nonce, EgressProxyID: &profileID}
+		Ciphertext: key, Nonce: nonce, EgressProxyIDs: []string{profileID}}
 	repo.upstreams[up.ID] = up
 
 	cfg := config.Config{PublicOrigin: "https://admin.example", SessionSecret: strings.Repeat("s", 32),
@@ -84,7 +84,7 @@ func TestBoundUpstreamsRouteThroughTheirProfile(t *testing.T) {
 	// An unbound upstream keeps the direct path and never touches the proxy.
 	direct := up
 	direct.ID = uuid.NewString()
-	direct.EgressProxyID = nil
+	direct.EgressProxyIDs = nil
 	if _, err = api.fetchUpstreamModels(context.Background(), direct, true); err != nil {
 		t.Fatalf("direct sync failed: %v", err)
 	}
@@ -110,7 +110,7 @@ func TestUpstreamTestUsesTheBoundProfile(t *testing.T) {
 	key, nonce, _ := auth.Encrypt(make([]byte, 32), "upstream-key")
 	up := store.Upstream{ID: uuid.NewString(), Name: "bound", Kind: "api_key", BaseURL: "http://" + target.Host,
 		AuthStyle: "bearer", Enabled: true, Connect: 5000, FirstByte: 5000, Idle: 5000, ImageMaxAttempts: 1,
-		Ciphertext: key, Nonce: nonce, EgressProxyID: &profileID}
+		Ciphertext: key, Nonce: nonce, EgressProxyIDs: []string{profileID}}
 	repo.upstreams[up.ID] = up
 
 	cfg := config.Config{PublicOrigin: "https://admin.example", SessionSecret: strings.Repeat("s", 32),

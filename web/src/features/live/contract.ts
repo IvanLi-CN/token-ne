@@ -324,8 +324,8 @@ export interface LiveUpstreamCard {
   id: string;
   name: string;
   enabled: boolean;
-  egress_proxy_id?: string | null;
-  runtime_state?: EgressRuntimeState | null;
+  /** 池内每个成员在控制面视角下的状态；选择与冷却在 core 本地，不出现在这里。 */
+  egress_proxies: LiveUpstreamEgressMember[];
   bound_models: number;
   windows: { m5: LiveUpstreamWindow; h1: LiveUpstreamWindow };
   last_error?: string | null;
@@ -338,6 +338,14 @@ export interface LiveUpstreamCard {
   /** One row per (model, effective target) among those conversations. `null`
    * means the snapshot was unavailable and MUST render as unknown, never 0. */
   affinity_targets?: LiveUpstreamAffinityTarget[] | null;
+}
+
+/** 上游池成员：`effective` 是控制面计算的有效路由资格。 */
+export interface LiveUpstreamEgressMember {
+  id: string;
+  name: string;
+  runtime_state: EgressRuntimeState;
+  effective: boolean;
 }
 
 export interface LiveUpstreamAffinityTarget {

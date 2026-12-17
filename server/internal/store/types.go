@@ -202,10 +202,14 @@ type Upstream struct {
 	Updated          time.Time      `json:"updated_at"`
 	Ciphertext       []byte         `json:"-"`
 	Nonce            []byte         `json:"-"`
-	// EgressProxyID binds the upstream to one egress profile; nil is direct
-	// egress. Disabling the profile keeps the binding: the upstream simply has
-	// no candidate.
-	EgressProxyID *string `json:"egress_proxy_id"`
+	// EgressProxyIDs is the upstream's egress proxy pool. An empty pool is
+	// direct egress; a non-empty pool never falls back to direct, and one
+	// unavailable member only leaves the selection window. The slice is always
+	// non-nil so the management payload carries [] rather than null.
+	EgressProxyIDs []string `json:"egress_proxy_ids"`
+	// EgressSelection picks a pool member: sticky (default), lru or
+	// load_balance. It is meaningless for an empty pool.
+	EgressSelection string `json:"egress_selection"`
 	// RequestCompressionAlgorithm overrides the global default for this
 	// upstream. nil means inherit; the compression level is always global.
 	RequestCompressionAlgorithm *string `json:"request_compression_algorithm"`
@@ -233,11 +237,11 @@ type Upstream struct {
 // restore keeps and a purge must either remove or refuse to cross.
 type UpstreamTrash struct {
 	Upstream
-	BindingCount           int     `json:"binding_count"`
-	RouteCount             int     `json:"route_count"`
-	PriceOverrideCount     int     `json:"price_override_count"`
-	EgressProxyName        *string `json:"egress_proxy_name"`
-	ExternalReferenceCount int     `json:"external_reference_count"`
+	BindingCount           int      `json:"binding_count"`
+	RouteCount             int      `json:"route_count"`
+	PriceOverrideCount     int      `json:"price_override_count"`
+	EgressProxyNames       []string `json:"egress_proxy_names"`
+	ExternalReferenceCount int      `json:"external_reference_count"`
 }
 type Key struct {
 	ID          string     `json:"id"`

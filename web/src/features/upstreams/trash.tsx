@@ -160,8 +160,8 @@ function trashColumns({
       key: "egress",
       header: "出站代理",
       cell: (upstream) =>
-        upstream.egress_proxy_name ? (
-          <StatusBadge tone="neutral">{upstream.egress_proxy_name}</StatusBadge>
+        upstream.egress_proxy_names.length > 0 ? (
+          <StatusBadge tone="neutral">{upstream.egress_proxy_names.join(" / ")}</StatusBadge>
         ) : (
           <span className="muted">直连</span>
         ),

@@ -62,6 +62,7 @@ const (
 	FeatureModelNameRouting       = "model_name_routing"
 	FeatureUpstreamModelPolicy    = "upstream_model_policy"
 	FeatureEgressProxy            = "egress_proxy"
+	FeatureEgressProxyPool        = "egress_proxy_pool"
 	FeatureImages                 = "images"
 	FeatureHTTPCompression        = "http_compression"
 	FeatureProtocolConversion     = store.FeatureProtocolConversion
@@ -155,7 +156,9 @@ func SnapshotFeatures(body []byte) ([]string, error) {
 		} `json:"upstream_models"`
 		RequestCompressionLevel json.RawMessage `json:"request_compression_level"`
 		Upstreams               []struct {
-			EgressProxyID json.RawMessage `json:"egress_proxy_id"`
+			EgressProxyID   json.RawMessage `json:"egress_proxy_id"`
+			EgressProxyIDs  json.RawMessage `json:"egress_proxy_ids"`
+			EgressSelection json.RawMessage `json:"egress_selection"`
 			// Compression fields are gated the same way: a core that ignores
 			// them would keep identity behaviour while the admin believes the
 			// override applies, so any emitted field requires the capability.
@@ -202,9 +205,20 @@ func SnapshotFeatures(body []byte) ([]string, error) {
 	// a core that ignored the binding would route direct.
 	bound := len(probe.EgressProxies) > 0
 	converted := false
+	pooled := false
 	for _, u := range probe.Upstreams {
 		if nonNullJSON(u.EgressProxyID) {
 			bound = true
+		}
+		// A non-empty pool is the multi-member shape: a core that ignored it
+		// would route one member or direct. An empty array is still direct
+		// egress and requires nothing.
+		if nonEmptyJSONArray(u.EgressProxyIDs) {
+			bound = true
+			pooled = true
+		}
+		if nonNullJSON(u.EgressSelection) {
+			pooled = true
 		}
 		if nonNullJSON(u.WireProtocol) {
 			converted = true
@@ -215,6 +229,9 @@ func SnapshotFeatures(body []byte) ([]string, error) {
 	}
 	if bound {
 		required = append(required, FeatureEgressProxy)
+	}
+	if pooled {
+		required = append(required, FeatureEgressProxyPool)
 	}
 	if enabled, ok := featureTrue(probe.Features, FeatureHTTPCompression); ok && enabled {
 		required = append(required, FeatureHTTPCompression)
@@ -253,6 +270,20 @@ func SnapshotFeatures(body []byte) ([]string, error) {
 func nonNullJSON(raw json.RawMessage) bool {
 	trimmed := strings.TrimSpace(string(raw))
 	return trimmed != "" && trimmed != "null"
+}
+
+// nonEmptyJSONArray reports whether a raw field is a present array with at
+// least one element. A missing field, null and [] all read as "no pool".
+func nonEmptyJSONArray(raw json.RawMessage) bool {
+	trimmed := strings.TrimSpace(string(raw))
+	if len(trimmed) < 2 || trimmed[0] != '[' {
+		return false
+	}
+	var items []json.RawMessage
+	if json.Unmarshal(raw, &items) != nil {
+		return false
+	}
+	return len(items) > 0
 }
 
 // RequireSnapshotFeatures verifies that a target instance's declared

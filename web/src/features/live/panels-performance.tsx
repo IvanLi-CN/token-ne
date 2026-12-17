@@ -17,7 +17,7 @@ import type { LiveConversation, LiveModelMetric, LiveUpstreamCard } from "./cont
 import { ConversationAffinitySummary, targetLabel } from "./conversation-affinity-summary";
 import { ConversationList } from "./conversation-list";
 import { conversationDetailPath, upstreamDetailPath } from "./detail-paths";
-import { egressStateMeta } from "./format";
+import { egressPoolLabel, egressPoolTone } from "./format";
 import { CachedSnapshotNote, LiveSection, TopicGate } from "./ui";
 
 export type SortKey = "last_invocation" | "cost" | "tokens" | "created_at";
@@ -645,9 +645,6 @@ function UpstreamGrid({
               (virtualRow.index + 1) * upstreamGrid.columns,
             )
             .map((upstream) => {
-              const runtime = upstream.runtime_state
-                ? egressStateMeta[upstream.runtime_state]
-                : undefined;
               return (
                 <article
                   key={upstream.id}
@@ -676,12 +673,12 @@ function UpstreamGrid({
                     <div>
                       <dt>出站</dt>
                       <dd>
-                        {upstream.egress_proxy_id ? (
-                          <StatusBadge tone={runtime?.tone ?? "neutral"}>
-                            {runtime?.label ?? "未知"}
-                          </StatusBadge>
-                        ) : (
+                        {upstream.egress_proxies.length === 0 ? (
                           "直连"
+                        ) : (
+                          <StatusBadge tone={egressPoolTone(upstream.egress_proxies)}>
+                            {egressPoolLabel(upstream.egress_proxies)}
+                          </StatusBadge>
                         )}
                       </dd>
                     </div>

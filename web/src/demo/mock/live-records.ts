@@ -131,8 +131,9 @@ export function demoLiveRecords(
       downstream_key_id: request?.downstream_key_id ?? key?.id ?? null,
       prompt_cache_key: prompt,
       source: request?.source ?? instance?.id ?? fixtureId("core", 0),
-      egress_mode: request?.egress_mode ?? (upstream?.egress_proxy_id ? "proxy" : "direct"),
-      egress_proxy_id: request?.egress_proxy_id ?? upstream?.egress_proxy_id ?? null,
+      egress_mode:
+        request?.egress_mode ?? ((upstream?.egress_proxy_ids.length ?? 0) > 0 ? "proxy" : "direct"),
+      egress_proxy_id: request?.egress_proxy_id ?? upstream?.egress_proxy_ids[0] ?? null,
       affinity_source: affinitySource,
       affinity_epoch: affinitySource === null ? null : 3 + (recordId % 5),
       // The demo claims no observed bucket generation, so the field stays null

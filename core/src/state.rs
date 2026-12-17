@@ -1,5 +1,6 @@
 use crate::config::{Config, ConfigCache, ConfigError, ValidationOptions};
 use crate::live::{LiveRegistry, LiveSnapshot};
+use crate::proxy::egress::EgressSelector;
 use crate::ratelimit::RateLimiter;
 use crate::spool::{Spool, SpoolStats};
 use chrono::{DateTime, Utc};
@@ -115,6 +116,8 @@ pub struct CoreState {
     /// Automatic per-(upstream, model) 429 cooldowns. Core-local and not part
     /// of the configuration snapshot.
     pub ratelimit: RateLimiter,
+    /// 出站代理池的成员选择与冷却；core 本地，不进快照、不落库。
+    pub egress: EgressSelector,
     current: RwLock<Option<Arc<AppliedConfig>>>,
     pub draining: AtomicBool,
     pub inflight: AtomicU64,
@@ -147,6 +150,7 @@ impl CoreState {
             options,
             live,
             ratelimit: RateLimiter::new(),
+            egress: EgressSelector::new(),
             current: RwLock::new(None),
             draining: AtomicBool::new(false),
             inflight: AtomicU64::new(0),

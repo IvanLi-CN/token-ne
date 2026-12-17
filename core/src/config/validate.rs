@@ -662,12 +662,29 @@ impl Config {
             socks5h_endpoint(&proxy.endpoint, &format!("egress_proxies[{i}].endpoint"))?;
         }
         for (i, upstream) in self.upstreams.iter().enumerate() {
-            let Some(id) = &upstream.egress_proxy_id else {
+            // 两种形状互斥：控制面按核心能力只发布其中一种。
+            require(
+                upstream.egress_proxy_id.is_none() || upstream.egress_proxy_ids.is_empty(),
+                &format!("upstreams[{i}]"),
+            )?;
+            if let Some(id) = &upstream.egress_proxy_id {
+                let path = format!("upstreams[{i}].egress_proxy_id");
+                require(self.features.egress_proxy, &path)?;
+                require(self.egress_proxies.iter().any(|p| p.id == *id), &path)?;
+            }
+            if upstream.egress_proxy_ids.is_empty() {
                 continue;
-            };
-            let path = format!("upstreams[{i}].egress_proxy_id");
+            }
+            // 池形状只有声明出站与池两个能力的核心才收到；收到即逐成员校验。
+            let path = format!("upstreams[{i}].egress_proxy_ids");
             require(self.features.egress_proxy, &path)?;
-            require(self.egress_proxies.iter().any(|p| p.id == *id), &path)?;
+            require(self.features.egress_proxy_pool, &path)?;
+            unique(upstream.egress_proxy_ids.iter().map(String::as_str), &path)?;
+            for (j, id) in upstream.egress_proxy_ids.iter().enumerate() {
+                let member = format!("{path}[{j}]");
+                canonical_uuid(id, &member)?;
+                require(self.egress_proxies.iter().any(|p| p.id == *id), &member)?;
+            }
         }
         Ok(())
     }

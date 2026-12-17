@@ -97,6 +97,8 @@ export interface UpstreamSource {
   hub_model_ids?: string[];
   imported?: boolean;
 }
+/** 从出站代理池挑成员的策略；服务端缺省按 `sticky`。 */
+export type EgressSelection = "sticky" | "lru" | "load_balance";
 export interface UpstreamInput {
   name: string;
   kind: "api_key";
@@ -112,8 +114,10 @@ export interface UpstreamInput {
   idle_timeout_ms?: number;
   /** 生图端点对同一上游的尝试上限，含首次；1 表示不重试。更新时必须显式给出。 */
   image_max_attempts?: number;
-  /** 绑定的出站代理；null 或省略表示直连。 */
-  egress_proxy_id?: string | null;
+  /** 出站代理池；空数组或省略表示直连。池非空时永不回退直连。 */
+  egress_proxy_ids?: string[];
+  /** 从池中挑成员的策略；对空池无意义。 */
+  egress_selection?: EgressSelection;
   /** 请求压缩策略覆盖；null 表示继承全局默认。 */
   request_compression_algorithm?: RequestCompressionAlgorithm | null;
   /** 保存时的预设模板 id；只是管理面元数据，core 忽略。 */
@@ -125,6 +129,9 @@ export interface UpstreamInput {
 }
 export interface Upstream extends UpstreamInput {
   id: string;
+  /** 服务端总是返回这两个字段；空数组表示直连。 */
+  egress_proxy_ids: string[];
+  egress_selection: EgressSelection;
   api_key_hint?: string | null;
   /** 第二期响应返回；一期响应省略。 */
   capabilities_revision?: number;
@@ -139,7 +146,7 @@ export interface UpstreamTrash extends Upstream {
   binding_count: number;
   route_count: number;
   price_override_count: number;
-  egress_proxy_name: string | null;
+  egress_proxy_names: string[];
   external_reference_count: number;
 }
 export interface UpstreamArchiveActionInput {

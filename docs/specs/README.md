@@ -34,7 +34,7 @@
 |oidc-admin-login|active|已实现，待实机 Authelia 验证；视觉证据已落盘|`oidc-admin-login/SPEC.md`|-|Authelia 管理面 OIDC、本地登录 break-glass、30 天会话|
 |model-upstream-management|active|已实现；一个上游模型可服务多个系统模型，分组绑定编辑器和 `upstream_multi_binding` 能力已落地|`model-upstream-management/SPEC.md`|-|上游模型发现、显式绑定、Glob 路由、白名单/黑名单和价格同步；其中按模型持有价格档案（含上游覆盖）的条款由 price-ledger-binding 取代（价格台账共享与绑定亦见该主题）|
 |web-demo|active|已实现 mock 运行时、独立站点构建与 Inspector；静态托管与 Playwright 配置仍缺|`web-demo/SPEC.md`|-|正式 App/路由的 mock-only 运行时、独立站点构建与 Inspector|
-|egress-proxy|active|已实现控制面、core、Xray 对账、用量归属与订阅扩展；真实 XP/Xray/Compose 端到端验证待部署环境；代理池绑定与 `egress_proxy_pool` 门禁未实现，见 egress-proxy-pool|`egress-proxy/SPEC.md`|-|Xray 单例出站转换、出站代理对账、核心能力门禁；订阅扩展见 proxy-subscription；池语义见 egress-proxy-pool|
+|egress-proxy|active|已实现控制面、core、Xray 对账、用量归属、订阅扩展与代理池绑定；真实 XP/Xray/Compose 端到端验证待部署环境|`egress-proxy/SPEC.md`|-|Xray 单例出站转换、出站代理对账、核心能力门禁；订阅扩展见 proxy-subscription；池语义见 egress-proxy-pool|
 |feature-switches|active|已实现类型化控件、实验性生命周期与生图门禁迁移；真实 PostgreSQL 迁移验证与实验性分区截图待补|`feature-switches/SPEC.md`|-|功能配置中心、功能生命周期、类型化控件、生图门禁与开发阶段开关删除|
 |usage-analytics|active|已实现迁移、成本去减法、历史导入与分析页（现 `/stats`；目标 `/live/analytics` 历史范围待 navigation-ia）；真实数据库回填待验证|`usage-analytics/SPEC.md`|-|token 维度独立存储、成本去减法、参考项目历史迁移与分析页历史范围|
 |proxy-subscription|active|已实现控制面、三种格式导入、订阅刷新、全局计划任务与 UI；真实 XP/Xray/Compose 端到端验证待部署环境|`proxy-subscription/SPEC.md`|-|XP 三种格式导入、订阅计划刷新、延迟端口分配、XHTTP/XMUX 与系统 → 代理|
@@ -58,4 +58,4 @@
 |navigation-ia|active|Web 已实现；本地测试与构建通过，视觉证据待补|`navigation-ia/SPEC.md`|-|一级导航收敛为 7 项、实时视图提升、总览/记录/分析合并、上游实时/列表/模型展示形式、系统 → 访问密钥|
 |upstream-tier-board|active|已实现；CI 通过，视觉证据已确认|`upstream-tier-board/SPEC.md`|-|档位下移到绑定（上游 × 系统模型），上游档位为缺省；上游界面新增“模型”档位看板与窄写入接口|
 |usage-rollup|active|后端小时汇总、延迟直方图、断点续跑、迟到小时重算、可配置汇总保留、汇总读面与思考等级统计区已实现；长区间保留期外自动切汇总已验证，PostgreSQL 19 全量通过|`usage-rollup/SPEC.md`|-|网关小时汇总、思考等级维度、幂等重算、清理前保护与长期查询|
-|egress-proxy-pool|active|未开始；需求契约已落|`egress-proxy-pool/SPEC.md`|-|上游绑定出站代理池、`sticky`/`lru`/`load_balance` 成员选择、代理侧失败计数与冷却|
+|egress-proxy-pool|active|已实现迁移、控制面、快照门禁、core 选路与冷却、Web 表单与 demo；真实 XP/Xray/Compose 端到端验证待部署环境|`egress-proxy-pool/SPEC.md`|-|上游绑定出站代理池、`sticky`/`lru`/`load_balance` 成员选择、代理侧失败计数与冷却|

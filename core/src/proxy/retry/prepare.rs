@@ -2,7 +2,7 @@
 
 use super::setup::Session;
 use crate::{
-    config::{EgressProxy, ErrorClass},
+    config::{EgressProxy, EgressSelection, ErrorClass, Upstream},
     proxy::{
         attempt::{self, Failure, Route, UpstreamResponse},
         body::{BodyError, PreparedBody},
@@ -32,6 +32,42 @@ pub(super) struct Attempt<'a> {
 }
 
 impl<'a> Session<'a> {
+    /// 选路与记账共用的作用域：load_balance 用亲和键，其余与缺键时用上游 id。
+    fn egress_scope<'b>(&'b self, upstream: &'b Upstream) -> Option<&'b str> {
+        match upstream.egress_selection {
+            EgressSelection::LoadBalance => self.egress_scope.as_deref(),
+            _ => Some(upstream.id.as_str()),
+        }
+    }
+
+    /// 本次尝试的出口：空池是直连；池非空却没有可用成员时本地拒绝，绝不回退
+    /// 直连，也不借用其他候选的出口。
+    fn egress_probe(
+        &self,
+        candidate: &Candidate<'_>,
+        observation: &mut Observation,
+    ) -> Result<Option<&'a EgressProxy>, Box<Response>> {
+        let upstream = candidate.upstream;
+        let members = egress::members(self.config, upstream);
+        if members.is_empty() {
+            return Ok(None);
+        }
+        match self.egress.pick(
+            upstream.egress_selection,
+            self.egress_scope(upstream),
+            &members,
+        ) {
+            Some(proxy) => Ok(Some(proxy)),
+            None => {
+                observation.fail(ErrorClass::LocalValidationError);
+                Err(Box::new(api_error(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "no_upstream_available",
+                )))
+            }
+        }
+    }
+
     pub(super) async fn prepare(
         &mut self,
         candidate: Candidate<'a>,
@@ -145,7 +181,7 @@ impl<'a> Session<'a> {
         });
         observation.facts.upstream_id = Some(candidate.upstream.id.clone());
         // 出口归因在尝试开始时确定：终态只记录产生它的那次尝试的出口。
-        let probe = egress::binding(self.config, candidate.upstream);
+        let probe = self.egress_probe(&candidate, observation)?;
         observation.facts.egress_proxy_id = probe.map(|binding| binding.id.clone());
         observation.facts.upstream_model = Some(mapped.to_owned());
         if self.config.features.route_trace {
@@ -250,6 +286,10 @@ impl<'a> Session<'a> {
         attempt: Attempt<'a>,
         observation: &mut Observation,
     ) -> (Option<UpstreamResponse>, Option<Failure>) {
+        // 代理侧失败按 (作用域, 成员) 记账；出口在这次尝试开始时已确定。
+        let proxy = attempt.probe;
+        let upstream = attempt.candidate.upstream;
+        let scope = self.egress_scope(upstream).unwrap_or(upstream.id.as_str());
         let request_id = self
             .parts
             .headers
@@ -275,6 +315,10 @@ impl<'a> Session<'a> {
         .await
         {
             Ok(received) => {
+                if let Some(proxy) = proxy {
+                    // 一次完整往返抵消之前的连续失败。
+                    self.egress.record_success(scope, &proxy.id);
+                }
                 observation.facts.attempt_ttfb = Some(attempt.started.elapsed());
                 if let Some(last) = observation.facts.attempt_log.last_mut() {
                     last.http_status = Some(received.status.as_u16());
@@ -290,6 +334,16 @@ impl<'a> Session<'a> {
                 (Some(received), classification)
             }
             Err(failure) => {
+                if let Some(proxy) = proxy
+                    && failure.upstream.is_none()
+                    && matches!(
+                        failure.class,
+                        ErrorClass::ConnectError | ErrorClass::DnsError
+                    )
+                {
+                    // 只有发出上游字节之前的失败才算代理侧：连续两次才换成员。
+                    self.egress.record_failure(scope, &proxy.id);
+                }
                 if let Some(last) = observation.facts.attempt_log.last_mut() {
                     last.http_status = failure.upstream;
                     last.error_class = Some(failure.class.as_str().to_owned());

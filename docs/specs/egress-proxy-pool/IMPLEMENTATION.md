@@ -2,38 +2,29 @@
 
 ## 状态
 
-未开始。需求契约已落，代码与迁移均未改动。
+已实现。迁移、控制面、快照能力门禁、core 选路与冷却、Web 表单、OpenAPI 与文档均已落地；真实 XP/Xray/Compose 端到端验证待部署环境。
 
-## 需要改动的代码路径
+## 落地位置
 
-| 位置 | 现状 | 目标 |
-|---|---|---|
-| `server/migrations/` 新迁移 | `upstreams.egress_proxy_id` 单个可空外键 | 新建 `upstream_egress_proxies(upstream_id, proxy_id, used_at)`，backfill 后删列 |
-| `server/internal/store/types.go` | `Upstream.EgressProxyID *string` | 池成员切片与 `EgressSelection` |
-| `server/internal/store/resources.go` | 单列读写与单个 `ensureEgressPortTx` | 连接表读写与 N 成员端口预留 |
-| `server/internal/store/egress.go` | `PurgeEgressProxy`、`ReleaseEgressPort` 按单列检查 | 改为按连接表检查 |
-| `server/internal/store/live.go` | 单个 `left join` | 按候选聚合池成员 |
-| `server/internal/httpapi/upstreams.go` | `needsUpstreamPort` 比较单个 ID | 集合差 |
-| `server/internal/httpapi/egress.go` | `upstreamTransport` 绑定单个 profile | 取池内第一个可用成员 |
-| `server/internal/cores/snapshot.go` | 单值 `egress_proxy_id` | 双形状与 `egress_proxy_pool` 能力门禁 |
-| `server/internal/cores/snapshot_validation.go` | 单值引用校验 | 数组引用校验与互斥 |
-| `core/src/config/types.rs` | `Upstream.egress_proxy_id` | `egress_proxy_ids` 与 `egress_selection` |
-| `core/src/proxy/egress.rs` | `binding()` 纯函数无策略 | 按策略与作用域选成员 |
-| `core/src/proxy/retry/prepare.rs` | 每尝试取绑定 | 每尝试取选中成员 |
-| `core/src/proxy/attempt.rs` | 每次新建 client | 沿用，代理侧失败可换成员 |
+| 位置 | 结果 |
+|---|---|
+| `server/migrations/00058_egress_proxy_pool.sql` | 新建 `upstream_egress_proxies(upstream_id, proxy_id)`，backfill 后删除 `upstreams.egress_proxy_id`，并新增 `upstreams.egress_selection`（`sticky`/`lru`/`load_balance`，默认 `sticky`） |
+| `server/internal/store/{types,resources,catalog,egress,live}.go` | 池成员按连接表读写；端口预留按成员集合；删除与归档按成员检查引用 |
+| `server/internal/httpapi/{upstreams,catalog,egress}.go` | 写入校验成员 UUID、去重与策略枚举；响应恒带非空数组与显式策略；控制面自身出站取池内第一个可用成员 |
+| `server/internal/cores/{snapshot,snapshot_build,snapshot_validation,protocol}.go` | 双形状与 `egress_proxy_pool` 能力门禁；多成员池整条省略，单成员池降级为单值形状 |
+| `core/src/config/{types,validate}.rs` | `egress_proxy_ids`、`egress_selection`、`egress_proxy_pool` 能力；双形状互斥、成员去重与悬空引用校验 |
+| `core/src/proxy/egress.rs`、`core/src/proxy/egress/pool.rs` | 池成员解析、`sticky`/`lru`/`load_balance` 选路、代理侧失败计数与 60 秒起、300 秒封顶的冷却 |
+| `core/src/proxy/retry/{prepare,setup}.rs`、`core/src/server.rs` | 每次尝试重新选成员；池整体不可用时 503 且不回退直连，路由快照记录 `proxy_cooling` |
+| `web/src/features/upstreams/*`、`web/src/features/live/*`、`web/src/demo/mock/*` | 池成员多选、策略选择器、列与实时卡片展示、demo 运行时数据 |
 
-## 文档同步缺口
+## 文档同步
 
-本次只同步了 `docs/prd.md`、`docs/protocol.md`、`docs/schemas/config.schema.json`、`openapi.yaml` 与 `docs/specs/egress-proxy/SPEC.md`。以下文件仍描述单代理绑定，需在实现阶段一并修订：
-
-- `docs/architecture.md`（候选选路章节、出站代理 DDL、数据面出口描述、revision 触发条件）
-- `docs/api.md`（`egress_proxy_id` 写入字段与回退直连的表述）
-- `DESIGN.md`（上游编辑器的绑定选择器）
-- `docs/upstream-http.md`（core 出站行为的 `egress_proxy_id` 单值描述与「未绑定则直连」表述）
-- `web/src/demo/mock/fixtures.ts`（mock 上游与回收站字段仍为 `egress_proxy_id`/`egress_proxy_name`）
+`docs/prd.md`、`docs/protocol.md`、`docs/schemas/config.schema.json`、`openapi.yaml`、`docs/architecture.md`、`docs/api.md`、`docs/upstream-http.md`、`DESIGN.md`、`GLOSSARY.md` 与 `docs/specs/egress-proxy/SPEC.md` 已改为池语义。
 
 ## 验证命令
 
 - `docs/schemas/config.schema.json`：`jq -e . docs/schemas/config.schema.json`
-- `openapi.yaml`：仓库既有 OpenAPI 校验工作流
-- 实现阶段：`cd server && go test ./internal/cores/...`、`cd core && cargo test --test egress`
+- `openapi.yaml`：`bunx --bun @redocly/cli@latest lint openapi.yaml`
+- `cd core && cargo fmt --check && cargo clippy -- -D warnings -D clippy::too_many_lines -D clippy::cognitive_complexity -D clippy::too_many_arguments && cargo test`
+- `cd server && test -z "$(gofmt -l .)" && go vet ./... && golangci-lint run ./... && go test ./...`
+- `cd web && bun run typecheck && bun run lint && bun run test && bun run build && bun run build:demo`

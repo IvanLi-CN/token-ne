@@ -38,10 +38,14 @@ pub(crate) struct ForwardRequest<'a> {
     pub model: &'a Model,
     pub key_id: &'a str,
     pub ratelimit: &'a RateLimiter,
+    /// 出站代理池的本地选择状态；与 429 冷却分属两层。
+    pub egress: &'a crate::proxy::egress::EgressSelector,
     pub candidates: Vec<Candidate<'a>>,
     /// Candidates removed by the per-upstream cooling gate before the first
     /// send. Recorded as exclusions so the snapshot explains the skip.
     pub cooled: Vec<Candidate<'a>>,
+    /// 池内没有可用成员而被移出的候选；排除原因记为 `proxy_cooling`。
+    pub proxy_cooled: Vec<Candidate<'a>>,
     /// Upstream scope from name resolution; `None` means a global rule.
     pub scope: Option<&'a str>,
     /// The name-resolution rule, recorded in the decision snapshot.

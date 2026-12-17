@@ -119,6 +119,14 @@ func (a *API) decorateUpstreams(ctx context.Context, list []store.Upstream) ([]u
 	views := make([]upstreamView, len(list))
 	for i := range list {
 		list[i].Tier, list[i].Enabled = store.NormalizeTier(list[i].Tier, list[i].Enabled)
+		// 响应契约总是携带池与策略：空池序列化为 []，省略的策略按默认
+		// `sticky` 回填，因此读取端不必各自记住这两个默认值。
+		if list[i].EgressProxyIDs == nil {
+			list[i].EgressProxyIDs = []string{}
+		}
+		if list[i].EgressSelection == "" {
+			list[i].EgressSelection = "sticky"
+		}
 		views[i].Upstream = list[i]
 	}
 	repo, ok := a.repo.(capabilitiesRevisionRepository)
@@ -483,7 +491,7 @@ func (a *API) fetchModelsFromInput(w http.ResponseWriter, r *http.Request) {
 		// The address stays the form's: it is the one the admin is asking about.
 		// Timeouts, egress binding and credential are the saved row's.
 		u.Connect, u.FirstByte, u.Idle = saved.Connect, saved.FirstByte, saved.Idle
-		u.EgressProxyID = saved.EgressProxyID
+		u.EgressProxyIDs, u.EgressSelection = saved.EgressProxyIDs, saved.EgressSelection
 		u.Ciphertext, u.Nonce = saved.Ciphertext, saved.Nonce
 	}
 	if key != "" || saved == nil {

@@ -185,8 +185,10 @@ func (r *egressRepo) PurgeEgressProxy(_ context.Context, id string, _ *string, a
 		return store.ErrConflict
 	}
 	for _, u := range r.upstreams {
-		if u.EgressProxyID != nil && *u.EgressProxyID == id {
-			return &store.ReferenceConflict{Refs: []store.Reference{{Kind: "upstream_binding", ID: u.ID}}}
+		for _, member := range u.EgressProxyIDs {
+			if member == id {
+				return &store.ReferenceConflict{Refs: []store.Reference{{Kind: "upstream_binding", ID: u.ID}}}
+			}
 		}
 	}
 	delete(r.proxies, id)
@@ -233,18 +235,22 @@ func (r *egressRepo) EgressProxyCredential(context.Context, string, []byte) (jso
 }
 
 func (r *egressRepo) SaveUpstreamWithPort(ctx context.Context, u store.Upstream, create bool, ports store.PortRange, a store.Audit, defaultAllowInsecure bool) (store.Upstream, error) {
-	if u.EgressProxyID != nil && r.hasProxy(*u.EgressProxyID) {
-		if err := r.EnsureEgressPort(ctx, *u.EgressProxyID, ports, a); err != nil {
-			return store.Upstream{}, err
+	for _, id := range u.EgressProxyIDs {
+		if r.hasProxy(id) {
+			if err := r.EnsureEgressPort(ctx, id, ports, a); err != nil {
+				return store.Upstream{}, err
+			}
 		}
 	}
 	return r.SaveUpstream(ctx, u, create, a, defaultAllowInsecure)
 }
 
 func (r *egressRepo) SaveUpstreamPhaseTwoWithPort(ctx context.Context, u store.Upstream, _ int64, ports store.PortRange, a store.Audit, defaultAllowInsecure bool) (store.Upstream, int64, error) {
-	if u.EgressProxyID != nil && r.hasProxy(*u.EgressProxyID) {
-		if err := r.EnsureEgressPort(ctx, *u.EgressProxyID, ports, a); err != nil {
-			return store.Upstream{}, 0, err
+	for _, id := range u.EgressProxyIDs {
+		if r.hasProxy(id) {
+			if err := r.EnsureEgressPort(ctx, id, ports, a); err != nil {
+				return store.Upstream{}, 0, err
+			}
 		}
 	}
 	v, err := r.SaveUpstream(ctx, u, false, a, defaultAllowInsecure)
@@ -259,15 +265,20 @@ func (r *egressRepo) hasProxy(id string) bool {
 }
 
 func (r *egressRepo) SaveUpstream(ctx context.Context, u store.Upstream, create bool, a store.Audit, defaultAllowInsecure bool) (store.Upstream, error) {
-	if u.EgressProxyID != nil {
-		if _, err := uuid.Parse(*u.EgressProxyID); err != nil {
-			return store.Upstream{}, &store.FieldError{Path: "egress_proxy_id", Kind: store.ErrReference, Reason: "must be a UUID"}
+	seen := make(map[string]bool, len(u.EgressProxyIDs))
+	for _, id := range u.EgressProxyIDs {
+		if _, err := uuid.Parse(id); err != nil {
+			return store.Upstream{}, &store.FieldError{Path: "egress_proxy_ids", Kind: store.ErrReference, Reason: "must be UUIDs"}
 		}
+		if seen[id] {
+			return store.Upstream{}, &store.FieldError{Path: "egress_proxy_ids", Kind: store.ErrReference, Reason: "must not repeat a member"}
+		}
+		seen[id] = true
 		r.mu.Lock()
-		p, ok := r.proxies[*u.EgressProxyID]
+		p, ok := r.proxies[id]
 		r.mu.Unlock()
 		if !ok || p.RetiredAt != nil {
-			return store.Upstream{}, &store.FieldError{Path: "egress_proxy_id", Kind: store.ErrReference, Reason: "referenced egress proxy does not exist"}
+			return store.Upstream{}, &store.FieldError{Path: "egress_proxy_ids", Kind: store.ErrReference, Reason: "referenced egress proxy does not exist"}
 		}
 	}
 	return r.fakeRepo.SaveUpstream(ctx, u, create, a, defaultAllowInsecure)
@@ -533,7 +544,7 @@ func TestEgressProxyConflicts(t *testing.T) {
 
 	id := e.repo.order[0]
 	upstreamID := uuid.NewString()
-	e.repo.upstreams[upstreamID] = store.Upstream{ID: upstreamID, Name: "bound", EgressProxyID: &id}
+	e.repo.upstreams[upstreamID] = store.Upstream{ID: upstreamID, Name: "bound", EgressProxyIDs: []string{id}}
 	w = request(e.h, e.cfg, e.cookie, "DELETE", "/api/egress-proxies/"+id, "")
 	if w.Code != 204 {
 		t.Fatalf("retire referenced: %d %s", w.Code, w.Body.String())
@@ -705,16 +716,17 @@ func TestUpstreamEgressBinding(t *testing.T) {
 	e := newEgressHarness(t, EgressOptions{})
 	base := `,"kind":"api_key","base_url":"https://api.example/v1","auth_style":"bearer","api_key":"secret-value-1234","enabled":true,"models":[]`
 
-	// Dangling reference is a field error with the request path.
+	// 悬空成员是字段错误，路径指向池字段。
 	dangling := uuid.NewString()
-	w := request(e.h, e.cfg, e.cookie, "POST", "/api/upstreams", `{"name":"u"`+base+`,"egress_proxy_id":"`+dangling+`"}`)
-	if w.Code != 422 || !strings.Contains(w.Body.String(), `"path":"egress_proxy_id"`) {
-		t.Fatalf("dangling binding: %d %s", w.Code, w.Body.String())
+	w := request(e.h, e.cfg, e.cookie, "POST", "/api/upstreams", `{"name":"u"`+base+`,"egress_proxy_ids":["`+dangling+`"]}`)
+	if w.Code != 422 || !strings.Contains(w.Body.String(), `"path":"egress_proxy_ids"`) {
+		t.Fatalf("dangling member: %d %s", w.Code, w.Body.String())
 	}
 
-	// Direct binding is the default and is echoed as null.
+	// 空池表示直连，响应带空数组与默认策略。
 	w = request(e.h, e.cfg, e.cookie, "POST", "/api/upstreams", `{"name":"u"`+base+`}`)
-	if w.Code != 201 || !strings.Contains(w.Body.String(), `"egress_proxy_id":null`) {
+	if w.Code != 201 || !strings.Contains(w.Body.String(), `"egress_proxy_ids":[]`) ||
+		!strings.Contains(w.Body.String(), `"egress_selection":"sticky"`) {
 		t.Fatalf("direct create: %d %s", w.Code, w.Body.String())
 	}
 	directID := w.Body.String()
@@ -725,28 +737,35 @@ func TestUpstreamEgressBinding(t *testing.T) {
 		t.Fatalf("profile create: %d %s", w.Code, w.Body.String())
 	}
 	proxyID := e.repo.order[0]
-	w = request(e.h, e.cfg, e.cookie, "PUT", "/api/upstreams/"+upstreamID, `{"name":"u"`+base+`,"egress_proxy_id":"`+proxyID+`","capabilities_revision":1,"image_max_attempts":1}`)
-	if w.Code != 200 || !strings.Contains(w.Body.String(), `"egress_proxy_id":"`+proxyID+`"`) {
+	w = request(e.h, e.cfg, e.cookie, "PUT", "/api/upstreams/"+upstreamID, `{"name":"u"`+base+`,"egress_proxy_ids":["`+proxyID+`"],"egress_selection":"lru","capabilities_revision":1,"image_max_attempts":1}`)
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `"egress_proxy_ids":["`+proxyID+`"]`) ||
+		!strings.Contains(w.Body.String(), `"egress_selection":"lru"`) {
 		t.Fatalf("bind profile: %d %s", w.Code, w.Body.String())
 	}
 	contract(t, "/api/upstreams/{upstream_id}", "PUT", w)
 
 	w = request(e.h, e.cfg, e.cookie, "GET", "/api/upstreams/"+upstreamID, "")
-	if w.Code != 200 || !strings.Contains(w.Body.String(), `"egress_proxy_id":"`+proxyID+`"`) {
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `"egress_proxy_ids":["`+proxyID+`"]`) {
 		t.Fatalf("echo binding: %d %s", w.Code, w.Body.String())
 	}
 	contract(t, "/api/upstreams/{upstream_id}", "GET", w)
 
-	// null unbinds.
-	w = request(e.h, e.cfg, e.cookie, "PUT", "/api/upstreams/"+upstreamID, `{"name":"u"`+base+`,"egress_proxy_id":null,"capabilities_revision":1,"image_max_attempts":1}`)
-	if w.Code != 200 || !strings.Contains(w.Body.String(), `"egress_proxy_id":null`) {
+	// 空数组解绑，回到直连，不残留成员。
+	w = request(e.h, e.cfg, e.cookie, "PUT", "/api/upstreams/"+upstreamID, `{"name":"u"`+base+`,"egress_proxy_ids":[],"capabilities_revision":1,"image_max_attempts":1}`)
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `"egress_proxy_ids":[]`) {
 		t.Fatalf("unbind: %d %s", w.Code, w.Body.String())
 	}
 
-	// A non-UUID value is a validation failure, not a storage error.
-	w = request(e.h, e.cfg, e.cookie, "PUT", "/api/upstreams/"+upstreamID, `{"name":"u"`+base+`,"egress_proxy_id":"not-a-uuid","capabilities_revision":1,"image_max_attempts":1}`)
-	if w.Code != 422 || !strings.Contains(w.Body.String(), `"path":"egress_proxy_id"`) {
+	// 非 UUID 成员是校验失败，不是存储错误。
+	w = request(e.h, e.cfg, e.cookie, "PUT", "/api/upstreams/"+upstreamID, `{"name":"u"`+base+`,"egress_proxy_ids":["not-a-uuid"],"capabilities_revision":1,"image_max_attempts":1}`)
+	if w.Code != 422 || !strings.Contains(w.Body.String(), `"path":"egress_proxy_ids"`) {
 		t.Fatalf("invalid uuid: %d %s", w.Code, w.Body.String())
+	}
+
+	// 未知策略带上自己的路径，不被静默改写成默认值。
+	w = request(e.h, e.cfg, e.cookie, "PUT", "/api/upstreams/"+upstreamID, `{"name":"u"`+base+`,"egress_proxy_ids":["`+proxyID+`"],"egress_selection":"round_robin","capabilities_revision":1,"image_max_attempts":1}`)
+	if w.Code != 422 || !strings.Contains(w.Body.String(), `"path":"egress_selection"`) {
+		t.Fatalf("invalid selection: %d %s", w.Code, w.Body.String())
 	}
 }
 
@@ -985,7 +1004,7 @@ func TestUpstreamTransportFailsClosedForRetiredProfile(t *testing.T) {
 		t.Fatalf("retire: %d %s", w.Code, w.Body.String())
 	}
 	a := newAPI(e.cfg, e.repo)
-	if _, err := a.upstreamTransport(context.Background(), store.Upstream{ID: uuid.NewString(), EgressProxyID: &id}, false); !errors.Is(err, errEgressUnavailable) {
+	if _, err := a.upstreamTransport(context.Background(), store.Upstream{ID: uuid.NewString(), EgressProxyIDs: []string{id}}, false); !errors.Is(err, errEgressUnavailable) {
 		t.Fatalf("retired binding transport = %v, want errEgressUnavailable", err)
 	}
 }

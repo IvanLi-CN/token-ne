@@ -96,7 +96,7 @@ func (f *fakeTx) Rollback(context.Context) error               { f.rollback = tr
 type upstreamRow struct{}
 
 func (upstreamRow) Scan(dst ...any) error {
-	values := []any{"id", "upstream", "api_key", "https://example.com/v1", "bearer", "1234", true, "standard", 10000, 90000, 300000, 1, time.Now(), time.Now(), []byte{1}, []byte{2}, nil, nil, nil, nil, nil, `{"type":"manual"}`}
+	values := []any{"id", "upstream", "api_key", "https://example.com/v1", "bearer", "1234", true, "standard", 10000, 90000, 300000, 1, time.Now(), time.Now(), []byte{1}, []byte{2}, "sticky", nil, nil, nil, nil, `{"type":"manual"}`}
 	for i, v := range values {
 		switch p := dst[i].(type) {
 		case *string:
@@ -117,7 +117,7 @@ func (upstreamRow) Scan(dst ...any) error {
 type archivedUpstreamRow struct{}
 
 func (archivedUpstreamRow) Scan(dst ...any) error {
-	values := []any{"id", "upstream", "api_key", "http://192.168.1.20", "bearer", "1234", true, "standard", 10000, 90000, 300000, 1, time.Now(), time.Now(), []byte{1}, []byte{2}, nil, nil, nil, nil, nil, `{"type":"manual"}`, time.Now(), "tester", "repair"}
+	values := []any{"id", "upstream", "api_key", "http://192.168.1.20", "bearer", "1234", true, "standard", 10000, 90000, 300000, 1, time.Now(), time.Now(), []byte{1}, []byte{2}, "sticky", nil, nil, nil, nil, `{"type":"manual"}`, time.Now(), "tester", "repair"}
 	for i, v := range values {
 		switch p := dst[i].(type) {
 		case *string:
@@ -203,12 +203,24 @@ func TestUpstreamReplacementRollback(t *testing.T) {
 	if !errors.Is(e, ErrReference) || tx.commit || !tx.rollback {
 		t.Fatal("invalid replacement must roll back")
 	}
-	if len(tx.queries) != 7 || !strings.Contains(tx.queries[0], "pg_advisory_xact_lock") ||
-		!strings.Contains(tx.queries[1], "from system_state where key=") ||
-		!strings.Contains(tx.queries[3], "select exists(select 1 from upstreams") ||
-		!strings.Contains(tx.queries[4], "from unnest(") || !strings.Contains(tx.queries[5], "update upstream_models") ||
-		!strings.HasPrefix(tx.queries[6], "insert into upstream_models") {
-		t.Fatalf("capabilities must be replaced within the parent transaction: %v", tx.queries)
+	// 池替换是这一段事务的附加语句，所以只断言这些语句都在同一事务内且顺序不变。
+	joined := strings.Join(tx.queries, "\n")
+	ordered := []string{
+		"pg_advisory_xact_lock",
+		"from system_state where key=",
+		"update upstreams set",
+		"select exists(select 1 from upstreams",
+		"from unnest(",
+		"update upstream_models",
+		"insert into upstream_models",
+	}
+	at := 0
+	for _, want := range ordered {
+		next := strings.Index(joined[at:], want)
+		if next < 0 {
+			t.Fatalf("capabilities must be replaced within the parent transaction: %v", tx.queries)
+		}
+		at += next + len(want)
 	}
 	for _, query := range tx.queries {
 		if strings.Contains(query, "delete from upstream_models") {
@@ -505,7 +517,8 @@ func TestRestoreUpstreamRejectsStrictPolicy(t *testing.T) {
 		case strings.Contains(q, "from upstreams where id="):
 			return archivedUpstreamRow{}
 		default:
-			return nil
+			// 其余读取（例如池成员）没有行可返回时必须是 ErrNoRows，而不是空 Row。
+			return fakeRowErr{pgx.ErrNoRows}
 		}
 	}
 	s := &Store{Pool: fakeDB{tx: tx}}

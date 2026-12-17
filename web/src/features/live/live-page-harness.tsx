@@ -216,8 +216,9 @@ export function basePayloads(): Partial<Record<LiveTopicName, unknown>> {
           id: "demo-upstream-1",
           name: "演示上游",
           enabled: true,
-          egress_proxy_id: "demo-proxy-1",
-          runtime_state: "ready",
+          egress_proxies: [
+            { id: "demo-proxy-1", name: "演示出站", runtime_state: "ready", effective: true },
+          ],
           bound_models: 2,
           windows: {
             m5: { requests: 12, success: 11, failure: 1 },
@@ -338,6 +339,8 @@ export function demoUpstream(id: string, name: string): Upstream {
     base_url: "https://upstream.invalid/v1",
     auth_style: "bearer",
     enabled: true,
+    egress_proxy_ids: [],
+    egress_selection: "sticky",
     models: [],
     created_at: new Date().toISOString(),
     updated_at: new Date().toISOString(),

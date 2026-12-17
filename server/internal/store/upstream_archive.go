@@ -53,15 +53,15 @@ func (s *Store) ArchivedUpstreams(ctx context.Context) ([]UpstreamTrash, error) 
 	}
 	type counts struct {
 		binding, route, price, manual int
-		egressName                    *string
 	}
 	byID := make(map[string]counts, len(archived))
+	names := make(map[string][]string, len(archived))
 	rows, e := s.Pool.Query(ctx, `
 select u.id::text,
  (select count(*) from upstream_models m where m.upstream_id=u.id),
  (select count(*) from model_route_rules r where r.upstream_id=u.id),
  (select count(*) from model_prices p where p.upstream_id=u.id),
- (select ep.name from egress_proxies ep where ep.id=u.egress_proxy_id),
+ (select coalesce(array_agg(ep.name order by ep.name), '{}'::text[]) from upstream_egress_proxies b join egress_proxies ep on ep.id=b.proxy_id where b.upstream_id=u.id),
  (select count(*) from (
    select f.downstream_key_id,f.prompt_cache_key from conversation_affinity_fallbacks f where f.upstream_id=u.id
    union
@@ -74,11 +74,13 @@ from upstreams u where u.id=any($1::uuid[])`, ids)
 	for rows.Next() {
 		var id string
 		var c counts
-		if e = rows.Scan(&id, &c.binding, &c.route, &c.price, &c.egressName, &c.manual); e != nil {
+		var egressNames []string
+		if e = rows.Scan(&id, &c.binding, &c.route, &c.price, &egressNames, &c.manual); e != nil {
 			rows.Close()
 			return nil, e
 		}
 		byID[id] = c
+		names[id] = egressNames
 	}
 	e = rows.Err()
 	rows.Close()
@@ -93,8 +95,11 @@ from upstreams u where u.id=any($1::uuid[])`, ids)
 			BindingCount:           c.binding,
 			RouteCount:             c.route,
 			PriceOverrideCount:     c.price,
-			EgressProxyName:        c.egressName,
+			EgressProxyNames:       names[u.ID],
 			ExternalReferenceCount: c.route + c.price + c.manual,
+		}
+		if out[i].EgressProxyNames == nil {
+			out[i].EgressProxyNames = []string{}
 		}
 	}
 	return out, nil

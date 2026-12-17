@@ -101,7 +101,7 @@ values($1,$2,now(),now(),true,$3)`, upstreamID, modelID, runID)
 	mustExec(`insert into egress_proxies(id,name,protocol,server,port,inbound_port,enabled,runtime_state)
 values($1,$2,'http','127.0.0.1',8080,(select coalesce(max(inbound_port),1023)+1 from egress_proxies),false,'disabled')`,
 		egressID, "arc-egress-"+suffix)
-	mustExec(`update upstreams set egress_proxy_id=$2 where id=$1`, upstreamID, egressID)
+	mustExec(`insert into upstream_egress_proxies(upstream_id,proxy_id) values($1,$2)`, upstreamID, egressID)
 	keyHash := sha256.Sum256([]byte(keyID))
 	mustExec(`insert into downstream_api_keys(id,name,key_prefix,enabled,allowed_models,max_inflight,key_sha256)
 values($1,$2,'arc',true,'{}'::text[],1,$3)`, keyID, "arc-key-"+suffix, keyHash[:])
@@ -164,7 +164,7 @@ insert into model_prices(id,model_id,upstream_id,price_revision_id) select gen_r
 	}
 	trash := archivedItem()
 	if trash.BindingCount != 1 || trash.RouteCount != 1 || trash.PriceOverrideCount != 1 ||
-		trash.ExternalReferenceCount != 2 || trash.EgressProxyName == nil || *trash.EgressProxyName != "arc-egress-"+suffix {
+		trash.ExternalReferenceCount != 2 || len(trash.EgressProxyNames) != 1 || trash.EgressProxyNames[0] != "arc-egress-"+suffix {
 		t.Fatalf("recycle-bin counts = %+v", trash)
 	}
 

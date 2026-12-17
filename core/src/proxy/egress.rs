@@ -1,28 +1,41 @@
-//! 出站代理绑定：候选资格、每档案 SOCKS5h 客户端与连接失败分类。
+//! 出站代理池：成员解析、选择状态与每档案 SOCKS5h 客户端。
 //!
 //! 冻结合同要求远端 DNS：core 只把上游主机名交给 Xray，绝不本地预解析；
-//! 代理缺失或禁用时不产生候选，也不回退直连。
+//! 池非空时永不回退直连，单个成员不可用只让它退出选择窗口。
+mod pool;
+pub use pool::EgressSelector;
+
 use crate::config::{Config, EgressProxy, Upstream};
 use std::time::Duration;
 
-/// 快照内该上游绑定的可用出站代理；`None` 表示无候选资格。
+/// 该上游绑定的池成员，按快照顺序，包含被禁用的成员：资格由
+/// [`routable`] 与 [`EgressSelector`] 判断，解析只负责把 id 换成档案。
 ///
 /// `egress_proxies` 是快照的完整函数：未列出的档案等于没有上游绑定它。
-pub fn binding<'a>(config: &'a Config, upstream: &Upstream) -> Option<&'a EgressProxy> {
-    let id = upstream.egress_proxy_id.as_deref()?;
-    // 手工构造的配置可能绕过语义校验；这里仍显式短路，避免按直连路由。
+/// 未声明出站能力的快照不产生成员，避免把绑定按直连路由。
+pub fn members<'a>(config: &'a Config, upstream: &Upstream) -> Vec<&'a EgressProxy> {
     if !config.features.egress_proxy {
-        return None;
+        return Vec::new();
     }
-    config
-        .egress_proxies
-        .iter()
-        .find(|proxy| proxy.id == id && proxy.enabled)
+    let ids = upstream.egress_pool();
+    let mut members = Vec::with_capacity(ids.len());
+    for id in ids {
+        if let Some(proxy) = config.egress_proxies.iter().find(|proxy| proxy.id == id) {
+            members.push(proxy);
+        }
+    }
+    members
 }
 
-/// 上游是否具备候选资格：未绑定代理时直连，绑定时要求档案启用。
+/// 上游是否具备候选资格：池空时直连；池非空时至少一个成员启用。
+///
+/// 冷却不是资格问题：全部成员都在冷却的候选仍然参与路由，随后由选路门控以
+/// `proxy_cooling` 说明跳过原因。
 pub fn routable(config: &Config, upstream: &Upstream) -> bool {
-    upstream.egress_proxy_id.is_none() || binding(config, upstream).is_some()
+    if upstream.egress_proxy_ids.is_empty() && upstream.egress_proxy_id.is_none() {
+        return true;
+    }
+    members(config, upstream).iter().any(|proxy| proxy.enabled)
 }
 
 /// 构造 SOCKS5h 客户端：不注册 `resolve_to_addrs`，主机名在隧道内交给 Xray。

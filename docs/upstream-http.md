@@ -102,7 +102,7 @@
 
 - 默认不跟随上游 3xx；3xx 一律映射为 `502 upstream_protocol_error`，不重试，不透传 `Location`。
 - TLS 证书校验默认开启；第一期不支持自定义 CA 或跳过校验。
-- 不使用系统代理环境变量。上游可通过 `egress_proxy_id` 显式绑定出站代理；core 使用该档案的 `socks5h` 端点经 Xray 连接，未绑定则直连。代理不可用时不得回退直连。
+- 不使用系统代理环境变量。上游可通过 `egress_proxy_ids` 显式绑定出站代理池；core 每次尝试按 `egress_selection` 选中一个成员，使用该成员的 `socks5h` 端点经 Xray 连接，空池则直连。成员不可用或全部在冷却时不得回退直连或使用池外代理。
 - HTTP/2 可由客户端库自动协商；不承诺上游必须支持 HTTP/2。
 
 ## 超时

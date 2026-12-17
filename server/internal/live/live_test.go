@@ -911,7 +911,7 @@ func TestEgressProbeAndAffectedUpstreams(t *testing.T) {
 	upstream := "0193f0c2-7b1a-7c3e-9f00-000000000022"
 	f := &fakeQueries{
 		proxies:   []store.EgressProxy{{ID: profile, Name: "proxy-a", RuntimeState: "degraded", Effective: false}},
-		upstreams: []store.Upstream{{ID: upstream, Name: "up-a", EgressProxyID: &profile, Models: []store.Capability{{Tier: new("standard")}}}},
+		upstreams: []store.Upstream{{ID: upstream, Name: "up-a", EgressProxyIDs: []string{profile}, Models: []store.Capability{{Tier: new("standard")}}}},
 	}
 	h := NewHub(Options{Queries: f, Now: func() time.Time { return now }})
 	class := "connect_error"

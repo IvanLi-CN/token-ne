@@ -16,7 +16,7 @@ use std::sync::{
     atomic::{AtomicUsize, Ordering},
 };
 use token_ne_core::{
-    config::{Config, ConfigError, ValidationOptions},
+    config::{Config, ConfigError, EgressSelection, ValidationOptions},
     proxy::{egress, routing, upstream, usage},
     server::{ServerState, router as core_router},
     state::{ConfigSource, CoreState, StateOptions},
@@ -279,6 +279,41 @@ fn rejects_egress_configuration_with_contract_paths() {
     f["features"]["egress_proxy"] = false.into();
     f["upstreams"][0]["egress_proxy_id"] = Value::Null;
     assert!(parse(&f).is_ok());
+
+    // 两种形状互斥：不能既写单值又写池。
+    let mut f = base();
+    f["features"]["egress_proxy_pool"] = true.into();
+    f["egress_proxies"] = json!([proxy(PROXY, "socks5h://xray:15001", true)]);
+    f["upstreams"][0]["egress_proxy_id"] = json!(PROXY);
+    f["upstreams"][0]["egress_proxy_ids"] = json!([PROXY]);
+    rejected(&f, "upstreams[0]");
+
+    // 池形状受池能力守护：没有该能力的核心只收单值形状。
+    let mut f = base();
+    f["egress_proxies"] = json!([proxy(PROXY, "socks5h://xray:15001", true)]);
+    f["upstreams"][0]["egress_proxy_ids"] = json!([PROXY]);
+    rejected(&f, "upstreams[0].egress_proxy_ids");
+
+    // 成员必须是规范小写 UUID。
+    let mut f = base();
+    f["features"]["egress_proxy_pool"] = true.into();
+    f["egress_proxies"] = json!([proxy(PROXY, "socks5h://xray:15001", true)]);
+    f["upstreams"][0]["egress_proxy_ids"] = json!([PROXY.to_uppercase()]);
+    rejected(&f, "upstreams[0].egress_proxy_ids[0]");
+
+    // 同一成员不能在池里出现两次。
+    let mut f = base();
+    f["features"]["egress_proxy_pool"] = true.into();
+    f["egress_proxies"] = json!([proxy(PROXY, "socks5h://xray:15001", true)]);
+    f["upstreams"][0]["egress_proxy_ids"] = json!([PROXY, PROXY]);
+    rejected(&f, "upstreams[0].egress_proxy_ids");
+
+    // 成员不能悬空。
+    let mut f = base();
+    f["features"]["egress_proxy_pool"] = true.into();
+    f["egress_proxies"] = json!([proxy(PROXY, "socks5h://xray:15001", true)]);
+    f["upstreams"][0]["egress_proxy_ids"] = json!(["0193f0c2-7b1a-7c3e-9f00-0000000000ff"]);
+    rejected(&f, "upstreams[0].egress_proxy_ids[0]");
 }
 
 #[test]
@@ -292,6 +327,35 @@ fn parses_schema_shaped_egress_snapshot() {
     assert_eq!(config.egress_proxies[0].endpoint, "socks5h://xray:15001");
     assert_eq!(config.upstreams[0].egress_proxy_id.as_deref(), Some(PROXY));
     assert!(egress::routable(&config, &config.upstreams[0]));
+}
+
+#[test]
+fn parses_pool_shape_and_gates_it_on_member_availability() {
+    let mut f = base();
+    f["features"]["egress_proxy_pool"] = true.into();
+    f["egress_proxies"] = json!([
+        proxy(PROXY, "socks5h://xray:15001", true),
+        proxy(SECOND_PROXY, "socks5h://xray:15002", true)
+    ]);
+    f["upstreams"][0]["egress_proxy_ids"] = json!([PROXY, SECOND_PROXY]);
+    f["upstreams"][0]["egress_selection"] = json!("load_balance");
+    let config = parse(&f).expect("pool shape parses");
+    assert_eq!(config.upstreams[0].egress_pool(), vec![PROXY, SECOND_PROXY]);
+    assert_eq!(
+        config.upstreams[0].egress_selection,
+        EgressSelection::LoadBalance
+    );
+    assert_eq!(egress::members(&config, &config.upstreams[0]).len(), 2);
+    assert!(egress::routable(&config, &config.upstreams[0]));
+
+    // 全部成员禁用：绑定仍然合法，但不再是候选，也不会回退直连。
+    let mut f = f.clone();
+    f["egress_proxies"] = json!([
+        proxy(PROXY, "socks5h://xray:15001", false),
+        proxy(SECOND_PROXY, "socks5h://xray:15002", false)
+    ]);
+    let config = parse(&f).expect("disabled members stay a legal binding");
+    assert!(!egress::routable(&config, &config.upstreams[0]));
 }
 
 #[tokio::test]
@@ -390,7 +454,8 @@ async fn direct_attempt_pins_addresses_and_records_direct_egress() {
     let config = parse(&proxied).unwrap();
     let mut bound = config.upstreams[0].clone();
     bound.base_url = "http://upstream.invalid".into();
-    let binding = egress::binding(&config, &bound).expect("enabled profile binds");
+    let members = egress::members(&config, &bound);
+    let binding = *members.first().expect("enabled profile binds");
     upstream::client_for(&bound, Some(binding), &options)
         .await
         .expect("proxied client must not resolve the upstream host");
@@ -532,6 +597,60 @@ async fn proxy_connect_failure_is_retryable_connect_error() {
     assert_eq!(event.error_class.as_deref(), Some("connect_error"));
     assert_eq!(event.egress_mode.as_deref(), Some("proxy"));
     assert_eq!(event.egress_proxy_id.as_deref(), Some(PROXY));
+}
+
+#[tokio::test]
+async fn sticky_member_cools_after_two_proxy_failures_and_the_pool_takes_over() {
+    // 首个成员不可连接：sticky 作用域连续两次失败后它退出选择窗口，
+    // 第三条请求必须落到第二个成员上，而不是回退直连或永久 503。
+    let (endpoint, observed) = fake_socks5().await;
+    let mut f = base();
+    f["features"]["egress_proxy_pool"] = true.into();
+    f["upstreams"][0]["base_url"] = json!("http://upstream.invalid");
+    f["egress_proxies"] = json!([
+        proxy(PROXY, "socks5h://127.0.0.1:15009", true),
+        proxy(SECOND_PROXY, &endpoint, true)
+    ]);
+    f["upstreams"][0]["egress_proxy_ids"] = json!([PROXY, SECOND_PROXY]);
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let recorded = events.clone();
+    let app = core_router(
+        ServerState::new(state(&f), "control".into()).with_forwarding_observer(Arc::new(
+            move |facts| {
+                recorded
+                    .lock()
+                    .unwrap()
+                    .push(usage::assemble(facts, INSTANCE));
+            },
+        )),
+    );
+    for _ in 0..2 {
+        let response = app.clone().oneshot(downstream()).await.unwrap();
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+        let _ = to_bytes(response.into_body(), 4096).await.unwrap();
+    }
+    let response = app.clone().oneshot(downstream()).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let _ = to_bytes(response.into_body(), 65_536).await.unwrap();
+    assert_eq!(*observed.lock().unwrap(), vec!["upstream.invalid"]);
+    let events = events.lock().unwrap();
+    let used: Vec<_> = events
+        .iter()
+        .map(|event| event.egress_proxy_id.clone())
+        .collect();
+    assert_eq!(
+        used,
+        vec![
+            Some(PROXY.to_owned()),
+            Some(PROXY.to_owned()),
+            Some(SECOND_PROXY.to_owned())
+        ]
+    );
+    assert!(
+        events
+            .iter()
+            .all(|event| event.egress_mode.as_deref() == Some("proxy"))
+    );
 }
 
 #[test]
