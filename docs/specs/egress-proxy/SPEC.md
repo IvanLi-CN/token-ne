@@ -70,7 +70,7 @@
 ### REQ-EGR-005
 
 - core 快照 MUST 只携带 `egress_proxies[].id`、`endpoint`（`socks5h://<xray-host>:<inbound_port>`）与计算后的 `enabled`；MUST NOT 携带第三方协议、服务器地址或凭据。被上游绑定的出站代理 MUST 在绑定时已经取得端口，因此快照中的已绑定出站代理端点 MUST 非空。
-- `egress_proxies` MUST 是快照的完整函数：仅包含至少被一个上游绑定的出站代理，仍被绑定的不可用出站代理 MUST 保留但 `enabled=false`；MUST NOT 沿用上一份快照中的条目。
+- `egress_proxies` MUST 是快照的完整函数：仅包含至少被一个上游绑定的出站代理，仍被绑定的未退役不可用出站代理 MUST 保留但 `enabled=false`；MUST NOT 沿用上一份快照中的条目。
 - `upstreams[].egress_proxy_ids` 非空时 MUST 逐项引用同一快照中的出站代理；池内仍被绑定但未退役的不可用成员 MUST 保留并置 `enabled=false`；已退役成员 MUST 在发布前从池中摘除，摘除后池为空的上游 MUST 被整条省略。发给未声明 `egress_proxy_pool` 的核心的单值形状 `upstreams[].egress_proxy_id` 非空时 MUST 引用同一快照中的出站代理，且该出站代理 MUST 出现在 `egress_proxies[]`。
 - 快照的 `features.egress_proxy` 与上述字段 MUST 一致；不一致时 core 返回 `422` 并指向 `egress_proxies`、`upstreams[<index>].egress_proxy_ids`（数组形状）、`upstreams[<index>].egress_proxy_id`（单值形状）或 `upstreams[<index>].egress_selection`。
 - 控制面 MUST NOT 向未在 `/meta` 声明 `egress_proxy` 的核心发送含代理绑定的快照：绑定代理的上游 MUST 连同其 `upstream_models` 关系被省略，而不是把绑定置空后保留。发布前违反该断言 MUST 以 `409 unsupported_feature` 拒绝。

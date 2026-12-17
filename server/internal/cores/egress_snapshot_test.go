@@ -382,9 +382,8 @@ func TestSnapshotEgressPoolShapeForPoolCore(t *testing.T) {
 	}
 }
 
-// A core without the pool capability must lose a multi-member pool entirely:
-// publishing one member, or direct egress, would change the administrator's
-// routing.
+// A core that declares the pool capability receives the whole multi-member
+// pool; the single-value downgrade only applies to cores without it.
 func TestSnapshotBuildPublishesMultiMemberPoolForPoolCore(t *testing.T) {
 	first, second := egressProfileID, egressOtherID
 	declared := append(append([]string{}, coreFeaturesOnly...), FeatureEgressProxy, FeatureEgressProxyPool)

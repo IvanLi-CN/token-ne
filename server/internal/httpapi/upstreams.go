@@ -243,6 +243,25 @@ func (a *API) applyUpstreamAPIKey(w http.ResponseWriter, r *http.Request, apiKey
 	return true
 }
 
+// validPoolWireFields 拒绝旧单值绑定与显式 null：旧字段被静默忽略会清空已有池
+// 并把上游变成直连；策略的 null 会解码成零值，悄悄回退成 sticky。
+func validPoolWireFields(w http.ResponseWriter, r *http.Request, obj map[string]json.RawMessage) bool {
+	if _, present := obj["egress_proxy_id"]; present {
+		fail(w, r, 422, "validation_failed", "egress_proxy_id is no longer accepted", detail("egress_proxy_ids", "send egress_proxy_ids instead"))
+		return false
+	}
+	for _, field := range []struct{ name, reason string }{
+		{"egress_proxy_ids", "cannot be null; send an empty array for direct egress"},
+		{"egress_selection", "cannot be null; omit it or send sticky/lru/load_balance"},
+	} {
+		if value, present := obj[field.name]; present && string(value) == "null" {
+			fail(w, r, 422, "validation_failed", "field cannot be null", detail(field.name, field.reason))
+			return false
+		}
+	}
+	return true
+}
+
 func needsUpstreamPort(create bool, u store.Upstream, old store.Upstream) bool {
 	if create {
 		return len(u.EgressProxyIDs) > 0
@@ -333,15 +352,7 @@ func (a *API) saveUpstream(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	// The single-value binding is gone. Accepting it would look like a valid
-	// write and silently clear an existing pool, which turns a proxied upstream
-	// into a direct one, so a stale client must fail loudly instead.
-	if _, present := obj["egress_proxy_id"]; present {
-		fail(w, r, 422, "validation_failed", "egress_proxy_id is no longer accepted", detail("egress_proxy_ids", "send egress_proxy_ids instead"))
-		return
-	}
-	if value, present := obj["egress_proxy_ids"]; present && string(value) == "null" {
-		fail(w, r, 422, "validation_failed", "field cannot be null", detail("egress_proxy_ids", "cannot be null; send an empty array for direct egress"))
+	if !validPoolWireFields(w, r, obj) {
 		return
 	}
 	// JSON null decodes into an int as a no-op, which would leave the pre-seeded

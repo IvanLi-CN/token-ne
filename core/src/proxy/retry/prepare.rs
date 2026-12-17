@@ -80,9 +80,6 @@ impl<'a> Session<'a> {
         candidate: Candidate<'a>,
         observation: &mut Observation,
     ) -> Result<Attempt<'a>, PrepareFailure> {
-        // 出口探测先于任何记账：跳过该候选时，attempt 计数、上游归因与
-        // attempt_log 都必须保持上一次尝试的状态。
-        let probe = self.egress_probe(&candidate)?;
         // Upstream error detail belongs to the terminal attempt. Clear it
         // before any early return so a local conversion error cannot inherit
         // the previous attempt's upstream detail.
@@ -146,6 +143,11 @@ impl<'a> Session<'a> {
             }
         };
         let target_path = prepared.path.clone();
+        // 出口探测必须晚于本地校验：body 转换失败等本地错误从未发出字节，
+        // 让它改变成员的使用时序或粘住绑定会白白挪动 LRU 与亲和出口。
+        // 探测放在记账之前：跳过该候选时 attempt 计数与上游归因保持上一次
+        // 尝试的状态（REQ-EGP-002）。
+        let probe = self.egress_probe(&candidate)?;
         observation.facts.conversion = conversion.map(|conversion| conversion.id().to_owned());
         observation.facts.attempts += 1;
         observation.facts.usage_expected = upstream_chat && !self.image && prepared.usage_expected;

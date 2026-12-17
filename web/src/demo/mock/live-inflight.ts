@@ -16,16 +16,27 @@ export function demoPhase(elapsed: number): DemoPhase {
 export function upstreamEgressMember(
   state: DemoState,
   upstream: DemoState["upstreams"][number] | undefined,
+  preset?: string,
 ): DemoState["egressProxies"][number] | undefined {
   if (!upstream) return undefined;
-  return state.egressProxies.find(
-    (proxy) =>
-      upstream.egress_proxy_ids.includes(proxy.id) && proxy.enabled && proxy.effective_enabled,
+  const ordered = upstream.egress_proxy_ids.flatMap((id) =>
+    state.egressProxies.filter((proxy) => proxy.id === id),
   );
+  const available = ordered.filter((proxy) => proxy.enabled && proxy.effective_enabled);
+  // The degraded preset breaks the first member of the first upstream in the
+  // live cards only; records must agree and skip it instead of naming a member
+  // that the view already paints as failing.
+  const failingFirst = preset === "egress-degraded" && state.upstreams[0]?.id === upstream.id;
+  return (failingFirst ? available.slice(1) : available)[0];
 }
 
 /** One newly started request; `started_at` never moves after this call. */
-function demoActiveRecord(state: DemoState, at: number, seq: number): ActiveRecord {
+function demoActiveRecord(
+  state: DemoState,
+  at: number,
+  seq: number,
+  preset?: string,
+): ActiveRecord {
   const models = state.models;
   const upstreams = state.upstreams;
   const keys = state.keys;
@@ -33,6 +44,7 @@ function demoActiveRecord(state: DemoState, at: number, seq: number): ActiveReco
   const model = models[seq % Math.max(1, models.length)]?.model_id ?? "demo-scene-model-1";
   const upstream = upstreams[seq % Math.max(1, upstreams.length)];
   const key = keys[seq % Math.max(1, keys.length)];
+  const member = upstreamEgressMember(state, upstream, preset);
   return {
     request_id: fixtureId("live-active", seq),
     instance_id: instance?.id ?? fixtureId("core", 0),
@@ -48,8 +60,8 @@ function demoActiveRecord(state: DemoState, at: number, seq: number): ActiveReco
     attempt_count: seq % 9 === 4 ? 2 : 1,
     request_bytes: 2_048,
     response_bytes: 0,
-    egress_mode: (upstream?.egress_proxy_ids.length ?? 0) > 0 ? "proxy" : "direct",
-    egress_proxy_id: upstreamEgressMember(state, upstream)?.id ?? null,
+    egress_mode: member ? "proxy" : "direct",
+    egress_proxy_id: member?.id ?? null,
     error_class: null,
   };
 }
@@ -114,6 +126,7 @@ export function createDemoInflightTracker({
   spawn,
   spawnMs,
   nextEventSeq,
+  preset,
 }: {
   state: DemoState;
   active: LiveActivePayload;
@@ -121,6 +134,7 @@ export function createDemoInflightTracker({
   spawn: boolean;
   spawnMs: number;
   nextEventSeq: () => number;
+  preset?: string;
 }): DemoInflightTracker {
   const inflight = new Map<string, ActiveRecord>();
   const endsAt = new Map<string, number>();
@@ -157,7 +171,7 @@ export function createDemoInflightTracker({
       }
       if (spawn && at - lastSpawnAt >= spawnMs) {
         lastSpawnAt = at;
-        const record = demoActiveRecord(state, at, nextActive);
+        const record = demoActiveRecord(state, at, nextActive, preset);
         nextActive += 1;
         inflight.set(record.request_id, record);
         endsAt.set(record.request_id, at + 5_000 + (nextActive % 6) * 1_500);

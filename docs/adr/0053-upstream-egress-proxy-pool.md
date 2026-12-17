@@ -7,14 +7,14 @@
 - 新增连接表 `upstream_egress_proxies(upstream_id, proxy_id)`，迁移后删除 `upstreams.egress_proxy_id`。**出站代理池**为空表示直连；直连不是池成员；池非空的上游永不回退直连。
 - 上游新增 `egress_selection`，取值 `sticky`（默认）、`lru`、`load_balance`：
   - `sticky`：上游全局作用域，选定后一直使用，代理侧连续失败 2 次才换。
-  - `lru`：上游全局作用域，每条请求取最久未用的可用成员（按 core 本地的最近使用时间，并列按稳定 id）。
-  - `load_balance`：会话作用域（**Affinity key**），新会话取最久未用成员后为该会话粘住，本会话连续失败 2 次才换。
+  - `lru`：上游全局作用域，每条请求取最久未用的可用且不在冷却的成员（按 core 本地的最近使用时间，并列按稳定 id）。
+  - `load_balance`：**会话作用域**——`(上游, 亲和键)`，新键取最久未用的可用且不在冷却的成员后为该键粘住，本键连续失败 2 次才换。
 - 三者都以 LRU 时间戳挑起点。不引入手工顺序、权重或健康评分；「优先 A 再 B」是档位语义，不属于这一层。
 - 只有**代理侧失败**计入连续计数：SOCKS5 握手失败、`407`、建连超时、隧道重置，即发出任何上游请求字节之前可归因于代理的失败；上游返回的 `4xx`/`5xx` 不计。成功一次清零，阈值连续 2 次。
 - 命中后该成员进入 **Proxy cooldown**：60 秒起步，重复命中指数退避至 300 秒封顶，到点直接回池，不探测、不评分。
-- 选择状态在 core 本地，键为 `(作用域键, proxy_id)`：`sticky`/`lru` 用 `upstream_id`，`load_balance` 用亲和键。不落库、不跨 core 共享、重启丢失，与 **Candidate fault** 同构。
+- 选择状态在 core 本地：最近使用时间按成员记录，`sticky` 的粘住绑定按 `upstream_id`，`load_balance` 的粘住绑定按 `(upstream_id, 亲和键)`；连续失败计数按 `(作用域键, proxy_id)`，冷却按成员全局生效。不落库、不跨 core 共享、重启丢失，与 **Candidate fault** 同构。
 - 请求内：仅在未发出任何字节前的失败允许同一候选的下一次尝试改用池内另一个成员，**Attempt budget** 不变；提交后一律不换代理、不换出口 IP。
-- 门控：任一成员可用即仍产生候选；全部不可用才沿用 `503 no_upstream_available`，排除原因新增 `proxy_cooling`。退役或删除的成员从池中摘除，上游继续运行。
+- 门控：任一成员可用且不在冷却即仍产生候选；成员全部不可用才不再产生候选并沿用 `503 no_upstream_available`。成员全部在冷却时上游仍可见，但请求在转发前以 `proxy_cooling` 排除，没有其他候选时同样返回 503。退役或删除的成员从池中摘除，上游继续运行。
 - 快照新增能力 `egress_proxy_pool`。声明该能力的 core 收到 `upstreams[].egress_proxy_ids` 与 `egress_selection`；未声明的 core 仅当池大小为 1 时降级为单值 `egress_proxy_id`，多成员上游整体摘除。两种形状互斥，不升快照 schema 主版本。
 - 控制面自己的出站（目录同步、上游连通性测试、代理自测）固定使用池内第一个可用成员，不复制数据面的选路状态，并在响应与日志中带上实际使用的成员。
 - 观测沿用现有的 per-attempt `egress_proxy_id`；不新增 usage 维度、不新增指标。live 视图与上游卡片改为展示池成员及各自状态（可用 / 冷却中 / 已退役）。

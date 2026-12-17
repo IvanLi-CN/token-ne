@@ -8054,12 +8054,12 @@ components:
           enum: [follow, identity, gzip, deflate, zstd, null]
           description: 上游请求压缩覆盖；null 或省略表示继承全局默认。
         egress_proxy_ids:
-          type: [array, "null"]
+          type: array
           uniqueItems: true
           items:
             type: string
             format: uuid
-          description: 绑定的出站代理池成员 ID；空数组或省略表示直连，并清空原有的池成员；显式 `null` 返回 422。成员必须引用现存出站代理，重复成员返回 422，数组顺序不构成优先级。
+          description: 绑定的出站代理池成员 ID；空数组或省略表示直连，并清空原有的池成员。显式 `null` 返回 422。成员必须引用现存出站代理，重复成员返回 422，数组顺序不构成优先级。
         egress_selection:
           type: string
           enum: [sticky, lru, load_balance]

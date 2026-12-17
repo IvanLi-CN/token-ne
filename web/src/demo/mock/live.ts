@@ -568,7 +568,7 @@ function makeSummary(
 function buildFixture(state: DemoState, preset: string, now: number): LiveFixture {
   const empty = preset === "empty";
   const many = preset === "many-conversations";
-  const records = empty ? [] : demoLiveRecords(state, now, many ? 180 : 60);
+  const records = empty ? [] : demoLiveRecords(state, now, many ? 180 : 60, 0, preset);
   const active = makeActive(records, now, empty || preset === "core-unreachable");
   const conversations = empty ? [] : makeConversations(records, now, state);
   const serviceFailures = records.filter(
@@ -791,6 +791,7 @@ export function createDemoLiveTransport(runtime: DemoRuntime): OpenLiveStream {
         spawn: !activeBlocked,
         spawnMs: rates.spawnMs,
         nextEventSeq: () => recordSequence++,
+        preset,
       });
       const tick = () => {
         const at = Date.now();
@@ -811,7 +812,7 @@ export function createDemoLiveTransport(runtime: DemoRuntime): OpenLiveStream {
       const recordsTick = () => {
         const at = Date.now();
         const count = preset === "empty" ? 0 : rates.recordsBurst;
-        const records = demoLiveRecords(runtime.state, at, count, recordSequence);
+        const records = demoLiveRecords(runtime.state, at, count, recordSequence, preset);
         recordSequence += count;
         // A tail row is what just happened. The generator borrows the pooled
         // request's own time, and that pool's newest sample is older than the

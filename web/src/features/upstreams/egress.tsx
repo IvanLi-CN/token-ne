@@ -79,16 +79,24 @@ export function upstreamEgressLabel(
 ): { label: string; tone: "success" | "warning" | "error" | "neutral" } {
   const ids = upstream.egress_proxy_ids;
   if (ids.length === 0) return { label: "直连", tone: "neutral" };
-  const rows = ids.map((id) => proxies?.find((row) => row.id === id));
-  if (rows.some((row) => row === undefined)) {
+  if (proxies === undefined) {
     return { label: `${ids.length} 个成员（未加载）`, tone: "warning" };
   }
-  const members = rows as EgressProxy[];
+  const rows = ids.map((id) => proxies?.find((row) => row.id === id));
+  // 退役成员不再出现在 `GET /api/egress-proxies` 里，绑定却会保留到管理员
+  // 移除：只在真的还没取到数据时才说“未加载”，否则标成退役。
+  const members = rows.filter((row): row is EgressProxy => row !== undefined);
+  const retired = ids.length - members.length;
+  const retiredLabel = retired > 0 ? ` · ${retired} 个已退役` : "";
+  if (members.length === 0) {
+    return { label: `池 · ${retired} 个已退役成员 · 不可用`, tone: "error" };
+  }
   const names = members.map((row) => row.name).join(" / ");
   const available = members.filter(egressAvailable).length;
-  if (available === 0) return { label: `池 · ${names} · 不可用`, tone: "error" };
-  if (available < members.length) return { label: `池 · ${names} · 部分不可用`, tone: "warning" };
-  return { label: `池 · ${names}`, tone: "success" };
+  if (available === 0) return { label: `池 · ${names}${retiredLabel} · 不可用`, tone: "error" };
+  if (available < members.length)
+    return { label: `池 · ${names}${retiredLabel} · 部分不可用`, tone: "warning" };
+  return { label: `池 · ${names}${retiredLabel}`, tone: "success" };
 }
 
 export function EgressTestAction({ proxy }: { proxy: EgressProxy }) {

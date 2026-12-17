@@ -714,6 +714,7 @@ async fn legacy_single_member_pool_is_gated_before_forwarding() {
     let target = direct_upstream(hits.clone()).await;
     let mut f = base();
     f["upstreams"][0]["base_url"] = target.clone().into();
+    f["features"]["route_trace"] = true.into();
     f["egress_proxies"] = json!([proxy(PROXY, "socks5h://127.0.0.1:15009", true)]);
     f["upstreams"][0]["egress_proxy_id"] = json!(PROXY);
     let events = Arc::new(Mutex::new(Vec::new()));
@@ -733,7 +734,22 @@ async fn legacy_single_member_pool_is_gated_before_forwarding() {
         assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
         let _ = to_bytes(response.into_body(), 4096).await.unwrap();
     }
-    assert_eq!(events.lock().unwrap().len(), 2);
+    // 第三次请求在转发前被排除：没有尝试，但仍留下一条 attempt_count 0 的
+    // 本地错误用量事件，与空候选池的其他拒绝保持一致。
+    let events = events.lock().unwrap();
+    assert_eq!(events.len(), 3);
+    assert_eq!(events[2].attempt_count, 0);
+    assert!(events[2].egress_mode.is_none() && events[2].egress_proxy_id.is_none());
+    // 拒绝也必须可解释：路由快照保留被移出的候选及其原因。
+    let trace = events[2].route_trace.as_ref().expect("route trace");
+    assert!(
+        trace
+            .excluded
+            .iter()
+            .any(|entry| entry.reason == "proxy_cooling"),
+        "excluded = {:?}",
+        trace.excluded
+    );
     assert_eq!(hits.load(Ordering::SeqCst), 0);
 }
 

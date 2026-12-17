@@ -944,7 +944,7 @@ async fn inference(State(state): State<ServerState>, req: Request) -> Response {
     let (proxy_cooled, mut candidates) =
         split_egress_exhausted(config, &state.core.egress, candidates);
     if candidates.is_empty() && !proxy_cooled.is_empty() {
-        return refuse_exhausted_egress(&state, &auth, &parts, body.model());
+        record_egress_refusal(&state, &auth, &parts, body.model());
     }
     let affinity = affinity_resolution.map(|(resolution, key)| {
         let faulted = |upstream_id: &str| {
@@ -1138,15 +1138,14 @@ fn split_egress_exhausted<'a>(
     (excluded, retained)
 }
 
-/// 池内成员全部不可用时的统一拒绝：记录拒绝事实，再返回 503。
-///
-/// 这里没有可等待的恢复时间，因此不像 429 那样带 Retry-After；请求也不排队。
-fn refuse_exhausted_egress(
+/// 池内成员全部在冷却：记录拒绝事实后继续转发。转发自身会返回 503，同时把
+/// `proxy_cooled` 写进路由快照，让这次拒绝在 trace 里可解释。
+fn record_egress_refusal(
     state: &ServerState,
     auth: &Authenticated,
     parts: &axum::http::request::Parts,
     model: &str,
-) -> Response {
+) {
     record_rejection(
         state,
         auth,
@@ -1155,7 +1154,6 @@ fn refuse_exhausted_egress(
         "no_upstream_available",
         StatusCode::SERVICE_UNAVAILABLE,
     );
-    api_error(StatusCode::SERVICE_UNAVAILABLE, "no_upstream_available")
 }
 
 /// The provider-facing model name for one binding. A manual affinity target is

@@ -765,6 +765,15 @@ func TestUpstreamEgressBinding(t *testing.T) {
 	if w.Code != 422 || !strings.Contains(w.Body.String(), `"path":"egress_proxy_ids"`) {
 		t.Fatalf("null pool: %d %s", w.Code, w.Body.String())
 	}
+	// 显式 null 的策略也不能悄悄回退成 sticky：既有 lru 必须保持不变。
+	w = request(e.h, e.cfg, e.cookie, "PUT", "/api/upstreams/"+upstreamID, `{"name":"u"`+base+`,"egress_proxy_ids":["`+proxyID+`"],"egress_selection":null,"capabilities_revision":1,"image_max_attempts":1}`)
+	if w.Code != 422 || !strings.Contains(w.Body.String(), `"path":"egress_selection"`) {
+		t.Fatalf("null selection: %d %s", w.Code, w.Body.String())
+	}
+	w = request(e.h, e.cfg, e.cookie, "GET", "/api/upstreams/"+upstreamID, "")
+	if !strings.Contains(w.Body.String(), `"egress_selection":"lru"`) {
+		t.Fatalf("null selection rewrote the policy: %s", w.Body.String())
+	}
 
 	// 空数组解绑，回到直连，不残留成员。
 	w = request(e.h, e.cfg, e.cookie, "PUT", "/api/upstreams/"+upstreamID, `{"name":"u"`+base+`,"egress_proxy_ids":[],"capabilities_revision":1,"image_max_attempts":1}`)
