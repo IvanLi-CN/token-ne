@@ -616,6 +616,7 @@ func (s *Store) saveUpstreamPhaseTwo(ctx context.Context, u Upstream, expected i
 	}
 	u.Tier, u.Enabled = NormalizeTier(u.Tier, u.Enabled)
 	models := u.Models
+	pool := append([]string(nil), u.EgressProxyIDs...)
 	var revision int64
 	e := s.mutate(ctx, a, func(tx pgx.Tx) error {
 		// Keep the egress policy check and upstream writes mutually exclusive.
@@ -663,13 +664,14 @@ func (s *Store) saveUpstreamPhaseTwo(ctx context.Context, u Upstream, expected i
 			u.RequestCompressionAlgorithm, u.WireProtocol, u.Tier, u.ProviderPreset, u.Compatibility); err != nil {
 			return normalize(err)
 		}
-		if err := replaceEgressPool(ctx, tx, u.ID, u.EgressProxyIDs); err != nil {
+		if err := replaceEgressPool(ctx, tx, u.ID, pool); err != nil {
 			return err
 		}
 		var err error
 		if u, err = scanUpstream(tx.QueryRow(ctx, "select "+upstreamColumns+" from upstreams where id=$1", u.ID)); err != nil {
 			return err
 		}
+		u.EgressProxyIDs = pool
 		if err = tx.QueryRow(ctx, "select capabilities_revision from upstreams where id=$1", u.ID).Scan(&revision); err != nil {
 			return normalize(err)
 		}
@@ -722,6 +724,9 @@ func (s *Store) SetBindingTier(ctx context.Context, upstreamID, modelID string, 
 			return e2
 		}
 		out.Models, e2 = capabilitiesFor(ctx, tx, upstreamID)
+		if e2 == nil {
+			e2 = loadPool(ctx, tx, &out)
+		}
 		return e2
 	})
 	return out, e

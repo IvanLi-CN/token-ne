@@ -69,6 +69,21 @@ func replaceEgressPool(ctx context.Context, tx pgx.Tx, upstreamID string, want [
 	return normalize(e)
 }
 
+// loadPool fills the pool of a scanned upstream. A row scan cannot carry the
+// join table, so every path that hands an upstream to a caller must call this
+// after scanning; otherwise the caller reads an empty pool as direct egress.
+func loadPool(ctx context.Context, q rowQuerier, u *Upstream) error {
+	pools, e := egressPoolsFor(ctx, q, []string{u.ID})
+	if e != nil {
+		return e
+	}
+	u.EgressProxyIDs = pools[u.ID]
+	if u.EgressProxyIDs == nil {
+		u.EgressProxyIDs = []string{}
+	}
+	return nil
+}
+
 func capabilitiesFor(ctx context.Context, q rowQuerier, id string) ([]Capability, error) {
 	rows, e := q.Query(ctx, "select upstream_model_id,model_id,tier from upstream_models where upstream_id=$1 and archived_at is null order by upstream_model_id,model_id", id)
 	if e != nil {
@@ -105,12 +120,7 @@ func (s *Store) upstream(ctx context.Context, id string, includeArchived bool) (
 		u.Models, e = capabilitiesFor(ctx, s.Pool, id)
 	}
 	if e == nil {
-		var pools map[string][]string
-		if pools, e = egressPoolsFor(ctx, s.Pool, []string{id}); e == nil {
-			if pool := pools[id]; pool != nil {
-				u.EgressProxyIDs = pool
-			}
-		}
+		e = loadPool(ctx, s.Pool, &u)
 	}
 	return u, e
 }
@@ -230,6 +240,9 @@ func (s *Store) saveUpstream(ctx context.Context, u Upstream, create bool, ports
 		u.EgressSelection = "sticky"
 	}
 	models := u.Models
+	// The scan below replaces u with the row it just wrote, which cannot carry the
+	// join table; keep the requested pool so the write and the reply agree.
+	pool := append([]string(nil), u.EgressProxyIDs...)
 	e := s.mutate(ctx, a, func(tx pgx.Tx) error {
 		// The settings write checks active upstreams under this lock, so an
 		// upstream save cannot commit between its scan and the setting write.
@@ -287,11 +300,12 @@ func (s *Store) saveUpstream(ctx context.Context, u Upstream, create bool, ports
 		if err != nil {
 			return err
 		}
-		if err = replaceEgressPool(ctx, tx, u.ID, u.EgressProxyIDs); err != nil {
+		if err = replaceEgressPool(ctx, tx, u.ID, pool); err != nil {
 			return err
 		}
 		return replaceUpstreamBindings(ctx, tx, u.ID, models, a.Actor)
 	})
+	u.EgressProxyIDs = pool
 	u.Models = models
 	return u, e
 }

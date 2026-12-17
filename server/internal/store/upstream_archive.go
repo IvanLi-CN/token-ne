@@ -17,6 +17,9 @@ func upstreamInTx(ctx context.Context, tx pgx.Tx, id string) (Upstream, error) {
 		return u, e
 	}
 	u.Models, e = capabilitiesFor(ctx, tx, id)
+	if e == nil {
+		e = loadPool(ctx, tx, &u)
+	}
 	return u, e
 }
 
@@ -130,6 +133,7 @@ where id=$1 returning `+upstreamColumns, id, a.Actor, reason))
 			return e
 		}
 		out.Models = before.Models
+		out.EgressProxyIDs = before.EgressProxyIDs
 		return nil
 	})
 	return out, e
@@ -161,6 +165,7 @@ where id=$1 returning `+upstreamColumns, id))
 			return e
 		}
 		out.Models = before.Models
+		out.EgressProxyIDs = before.EgressProxyIDs
 		return nil
 	})
 	return out, e
