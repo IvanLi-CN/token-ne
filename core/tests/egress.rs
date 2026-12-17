@@ -16,10 +16,12 @@ use std::sync::{
     atomic::{AtomicUsize, Ordering},
 };
 use token_ne_core::{
+    affinity::AffinityRuntime,
     config::{Config, ConfigError, EgressSelection, ValidationOptions},
     proxy::{egress, routing, upstream, usage},
     server::{ServerState, router as core_router},
     state::{ConfigSource, CoreState, StateOptions},
+    telemetry::ControlPlane,
 };
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -704,6 +706,98 @@ async fn upstream_server_errors_do_not_cool_the_member() {
             .iter()
             .all(|event| event.egress_proxy_id.as_deref() == Some(PROXY))
     );
+}
+
+/// `lru` 按请求轮换：一次请求内的原地重试必须沿用同一出口，只有下一条请求
+/// 才轮到另一个成员。否则上游已在旧出口看到请求字节后又被换了出口地址。
+#[tokio::test]
+async fn lru_keeps_one_member_for_every_attempt_of_a_request() {
+    let (first, first_seen) = fake_socks5_with("500 Internal Server Error").await;
+    let (second, second_seen) = fake_socks5_with("500 Internal Server Error").await;
+    let control = Router::new()
+        .route(
+            "/internal/v1/affinity/resolve",
+            post(|| async {
+                axum::Json(json!({
+                    "epoch": 1,
+                    "fallback": null,
+                    "exact": {
+                        "upstream_id": "0193f0c2-7b1a-7c3e-9f00-000000000004",
+                        "generation": 1,
+                        "source": "exact",
+                        "last_input_tokens": 10
+                    },
+                    "recent_upstreams": []
+                }))
+            }),
+        )
+        .route(
+            "/internal/v1/affinity/observe",
+            post(|| async {
+                axum::Json(json!({
+                    "applied": false,
+                    "reason": "not_complete_success",
+                    "epoch": 1,
+                    "fallback": null,
+                    "exact": null,
+                    "recent_upstreams": []
+                }))
+            }),
+        );
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, control).await.unwrap() });
+    let runtime = Arc::new(AffinityRuntime::new(
+        ControlPlane::new(&format!("http://{address}"), "token".into()).unwrap(),
+        INSTANCE.into(),
+    ));
+    runtime.start();
+    let mut f = base();
+    f["config_schema_version"] = 3.into();
+    f["upstreams"][0]["tier"] = "standard".into();
+    f["features"]["conversation_affinity"] = true.into();
+    f["features"]["egress_proxy_pool"] = true.into();
+    f["upstreams"][0]["base_url"] = json!("http://upstream.invalid");
+    f["egress_proxies"] = json!([
+        proxy(PROXY, &first, true),
+        proxy(SECOND_PROXY, &second, true)
+    ]);
+    f["upstreams"][0]["egress_proxy_ids"] = json!([PROXY, SECOND_PROXY]);
+    f["upstreams"][0]["egress_selection"] = json!("lru");
+    let app = core_router(ServerState::new(state(&f), "control".into()).with_affinity(runtime));
+    let pinned = |cache_key: &str| {
+        Request::builder()
+            .method("POST")
+            .uri("/v1/chat/completions")
+            .header("authorization", "Bearer test-key")
+            .header("content-type", "application/json")
+            .header("x-token-ne-no-status-rewrite", "1")
+            .body(Body::from(
+                json!({
+                    "model": "gpt-5",
+                    "prompt_cache_key": cache_key,
+                    "messages": [{"role": "user", "content": "hi"}]
+                })
+                .to_string(),
+            ))
+            .unwrap()
+    };
+    // 每条请求用新的亲和键：故障标记只作用于原会话，不会把第二条请求变成
+    // 非亲和目标，从而能观察 LRU 在请求之间轮换。
+    for (request, key, expected_first, expected_second) in
+        [(1, "lru-pin-1", 3, 0), (2, "lru-pin-2", 3, 3)]
+    {
+        let response = app.clone().oneshot(pinned(key)).await.unwrap();
+        assert!(response.status().is_server_error());
+        let _ = to_bytes(response.into_body(), 4096).await.unwrap();
+        let on_first = first_seen.lock().unwrap().len();
+        let on_second = second_seen.lock().unwrap().len();
+        assert_eq!(
+            (on_first, on_second),
+            (expected_first, expected_second),
+            "request {request} must keep one exit per request"
+        );
+    }
 }
 
 #[tokio::test]

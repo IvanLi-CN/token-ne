@@ -46,4 +46,13 @@ describe("live upstream egress pools", () => {
     expect(egressPoolTone([])).toBe("neutral");
     expect(egressPoolLabel([])).toBe("0/0 可用");
   });
+
+  it("keeps a multi-member administrative disable neutral", () => {
+    const disabled = [
+      member("a", { runtime_state: "disabled", effective: false }),
+      member("b", { runtime_state: "disabled", effective: false }),
+    ];
+    expect(egressPoolTone(disabled)).toBe("neutral");
+    expect(egressPoolLabel(disabled)).toBe("已停用");
+  });
 });

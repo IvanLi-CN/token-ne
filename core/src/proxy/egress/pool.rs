@@ -129,6 +129,18 @@ impl EgressSelector {
         !members.iter().any(|proxy| usable(&inner, proxy, now))
     }
 
+    /// 一个已选定的成员此刻是否仍可用（启用且不在冷却）。
+    ///
+    /// 请求内重试据此判断能否沿用上一次尝试的成员；冷却或禁用后返回
+    /// false，让调用方重新选路。
+    pub fn ready(&self, proxy: &EgressProxy) -> bool {
+        let now = Instant::now();
+        let Ok(inner) = self.inner.lock() else {
+            return proxy.enabled;
+        };
+        usable(&inner, proxy, now)
+    }
+
     /// 按策略挑一个成员。作用域是上游 id（sticky/lru）或亲和键
     /// （load_balance）；缺少作用域时退化为最久未用，因为粘住没有可粘的键。
     ///

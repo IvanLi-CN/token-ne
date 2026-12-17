@@ -4,7 +4,7 @@ use super::ForwardRequest;
 use super::plan::AttemptCursor;
 use crate::{
     affinity::{AffinityKey, AffinityRuntime},
-    config::{Config, EgressSelection, Model, ValidationOptions},
+    config::{Config, EgressProxy, EgressSelection, Model, ValidationOptions},
     proxy::{
         body::ProxyBody,
         commit::{ForwardingFacts, Observation, Outcome},
@@ -33,6 +33,9 @@ pub(super) struct Session<'a> {
     pub(super) egress: &'a EgressSelector,
     /// load_balance 的作用域键；没有亲和键或没有按亲和键分流的池时为空。
     pub(super) egress_scope: Option<String>,
+    /// 请求内已选定的出口：`(上游 id, 成员)`。同一请求的原地重试沿用同一
+    /// 成员，只有该成员被冷却/禁用或换候选时才重新选路。
+    pub(super) egress_pin: Option<(&'a str, &'a EgressProxy)>,
     pub(super) deadline: Instant,
     pub(super) endpoint: routing::Endpoint,
     pub(super) opt_out: bool,
@@ -383,6 +386,7 @@ impl<'a> Session<'a> {
             ratelimit,
             egress,
             egress_scope,
+            egress_pin: None,
             deadline,
             endpoint,
             opt_out,

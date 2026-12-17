@@ -206,7 +206,7 @@ function TierAction({ upstream, refresh }: { upstream: Upstream; refresh: () => 
         title={`关闭 ${upstream.name}？`}
         description={`关闭后停止批量目录同步。${
           upstream.egress_proxy_ids.length > 0
-            ? "出站代理绑定保留；代理不可用时该上游没有候选，不会回退直连。"
+            ? "出站代理绑定保留；池内成员全部不可用时该上游没有候选，不会回退直连。"
             : ""
         }`}
         confirmLabel="确认关闭"

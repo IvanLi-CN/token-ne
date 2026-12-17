@@ -601,7 +601,7 @@ Xray 为单个出站代理提供的无认证 SOCKS5 入站；core 以 `socks5h` 
 _Avoid_: Proxy URL, direct upstream
 
 **Egress proxy pool** (出站代理池):
-一个 **Upstream** 可绑定的**Egress proxy** 集合；空集合表示直连，直连不是成员，池非空的上游永不回退直连。
+一个 **Upstream** 可绑定的**Egress proxy** 集合；从未绑定成员的空集合表示直连，直连不是成员，池非空的上游永不回退直连；因成员全部退役而在快照中变空的池不是直连，必须整条省略。
 _Avoid_: 代理列表, 代理组, 多代理绑定
 
 **Egress selection** (出站代理选路):

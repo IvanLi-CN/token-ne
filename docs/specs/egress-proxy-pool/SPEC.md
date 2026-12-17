@@ -24,7 +24,7 @@
 ### REQ-EGP-001
 
 - 一个上游 MUST 可以绑定零到多条未退役 **Egress proxy**；绑定关系 MUST 由独立连接表表达，MUST NOT 由上游表上的单个外键字段表达。
-- 空池 MUST 表示直连；直连 MUST NOT 作为池成员出现；池非空时该上游的所有请求、目录同步与连通性测试 MUST 经池内选出的成员发送，MUST NOT 回退直连或使用池外代理。
+- 空池 MUST 表示直连；直连 MUST NOT 作为池成员出现；池非空时该上游的所有下游请求 MUST 经池内按 `egress_selection` 选出的成员发送，MUST NOT 回退直连或使用池外代理。目录同步与连通性测试属于控制面的自身出站，按 REQ-EGP-008 使用池内第一个可用成员。
 - 同一上游的池 MUST NOT 包含重复成员；同一出站代理 MAY 同时属于多个上游的池。
 - 出站代理被任一上游池引用时删除 MUST 返回 `409`；禁用 MUST NOT 自动把成员从池中移除。
 - Inputs: 上游写入载荷、出站代理表、绑定关系。
@@ -86,11 +86,11 @@
 
 ### REQ-EGP-007
 
-- 快照 MUST 新增能力标记 `egress_proxy_pool`。声明该能力的 core MUST 收到 `upstreams[].egress_proxy_ids`（数组）与 `upstreams[].egress_selection`。
+- 快照 MUST 新增能力标记 `egress_proxy_pool`。声明该能力的 core MUST 收到 `upstreams[].egress_proxy_ids`（数组）；池非空的上游 MUST 同时收到 `upstreams[].egress_selection`，空池上游 MUST 只携带空数组并省略策略字段（策略对空池没有意义）。
 - 未声明该能力的 core MUST 只在池大小为 1 时收到等价的单值字段 `upstreams[].egress_proxy_id`；其快照 MUST NOT 携带非空 `egress_proxy_ids`，且 MUST NOT 携带 `egress_selection`（缺失，不是 `null`）。池大小大于 1 的上游 MUST 连同其关系被整条省略，MUST NOT 被降级为单代理或直连。
 - `egress_proxy_ids` 非空时 MUST NOT 同时携带非空 `egress_proxy_id`；两种形状 MUST 互斥，违反时 core MUST 返回 `422 validation_failed` 并指向 `upstreams[<index>]`。
 - `egress_proxy_ids` 非空时 MUST 逐项引用同一快照中的 `egress_proxies[]`，且 `features.egress_proxy` MUST 为真；`egress_proxies[]` MUST 覆盖池内全部成员，仍被绑定但不可用的成员 MUST 保留并置 `enabled=false`。
-- 池成员集合变化、`egress_selection` 变化、或某成员的 `enabled` 与 `endpoint` 之外的成员属性变化 MUST NOT 递增配置 revision，除非该变化改变了下发给 core 的字段值。
+- 发给某个实例的 `upstreams[].egress_proxy_ids` 或 `upstreams[].egress_selection` 发生变化时 MUST 递增配置 revision，否则 core 会以 `409 stale_revision` 拒绝同一 revision 的新内容，变更永远无法下发。成员显示名、来源、测速值等不进入快照的属性变化 MUST NOT 递增。成员自身 `enabled` 与 `endpoint` 的推进规则见 [`../egress-proxy/SPEC.md`](../egress-proxy/SPEC.md) REQ-EGR-005。
 - Inputs: 池绑定、上游策略、实例声明的能力、出站代理运行态。
 - Outputs: 逐实例快照、`409 unsupported_feature`、能力门禁原因。
 - covers: `../../protocol.md`

@@ -55,23 +55,38 @@ impl<'a> Session<'a> {
 
     /// 本次尝试的出口：空池是直连；池非空却没有可用成员时跳过该候选，既不回退
     /// 直连，也不借用其他候选的出口。
+    ///
+    /// 同一请求的原地重试沿用已选定成员：`lru` 按请求轮换，不得因重试在同一
+    /// 请求内换出口。成员被冷却或禁用后才重新选路。
     fn egress_probe(
-        &self,
-        candidate: &Candidate<'_>,
+        &mut self,
+        candidate: &Candidate<'a>,
     ) -> Result<Option<&'a EgressProxy>, PrepareFailure> {
         let upstream = candidate.upstream;
         let members = egress::members(self.config, upstream);
         if members.is_empty() {
             return Ok(None);
         }
+        if let Some((upstream_id, pinned)) = self.egress_pin
+            && upstream_id == upstream.id
+            && self.egress.ready(pinned)
+        {
+            return Ok(Some(pinned));
+        }
         match self.egress.pick(
             upstream.egress_selection(),
             self.egress_scope(upstream).as_deref(),
             &members,
         ) {
-            Some(proxy) => Ok(Some(proxy)),
+            Some(proxy) => {
+                self.egress_pin = Some((&upstream.id, proxy));
+                Ok(Some(proxy))
+            }
             // 门控之后成员才被并发打冷：该候选本次没有可用出口，交由上层换候选。
-            None => Err(PrepareFailure::Skip),
+            None => {
+                self.egress_pin = None;
+                Err(PrepareFailure::Skip)
+            }
         }
     }
 

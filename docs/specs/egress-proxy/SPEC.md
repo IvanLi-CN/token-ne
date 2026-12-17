@@ -75,7 +75,7 @@
 - 快照的 `features.egress_proxy` 与上述字段 MUST 一致；不一致时 core 返回 `422` 并指向 `egress_proxies`、`upstreams[<index>].egress_proxy_ids`（数组形状）、`upstreams[<index>].egress_proxy_id`（单值形状）或 `upstreams[<index>].egress_selection`。
 - 控制面 MUST NOT 向未在 `/meta` 声明 `egress_proxy` 的核心发送含代理绑定的快照：绑定代理的上游 MUST 连同其 `upstream_models` 关系被省略，而不是把绑定置空后保留。发布前违反该断言 MUST 以 `409 unsupported_feature` 拒绝。
 - 只要部署中存在绑定代理的上游，未声明该能力的核心 MUST NOT 获得正权重，且 MUST 记录原因。多成员池的能力门禁、双形状互斥与单成员降级规则见 [`../egress-proxy-pool/SPEC.md`](../egress-proxy-pool/SPEC.md) 的快照与能力协商条款。
-- 配置 revision MUST 只在计算后的 `enabled` 值翻转或 `endpoint` 变化时递增；`ready` ↔ `swapping` MUST NOT 递增；服务器、凭据、传输与 TLS 变更 MUST NOT 递增。
+- 出站代理自身的运行态或配置变化只有改变了下发给该实例的 `egress_proxies[].enabled` 或 `endpoint` 时才推进配置 revision；`ready` ↔ `swapping` MUST NOT 推进；服务器、凭据、传输与 TLS 变更 MUST NOT 推进。上游池成员集合与 `egress_selection` 的变化不属本条，按 [`../egress-proxy-pool/SPEC.md`](../egress-proxy-pool/SPEC.md) REQ-EGP-007 递增。
 - Inputs: 出站代理表、上游绑定、实例声明的能力、端口分配。
 - Outputs: 逐实例快照与推送失败原因。
 - covers: `../../prd.md#fr-25-上游出站代理xray-单例`
