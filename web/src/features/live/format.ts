@@ -165,6 +165,9 @@ export function egressPoolLabel(members: LiveUpstreamEgressMember[]): string {
     if (!member.effective) return "不可用";
     return egressStateMeta[member.runtime_state ?? "unknown"]?.label ?? "未知";
   }
+  if (members.length > 0 && members.every((member) => member.runtime_state === "disabled")) {
+    return "已停用";
+  }
   if (
     members.length > 0 &&
     members.every(

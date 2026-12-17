@@ -204,6 +204,19 @@ impl EgressSelector {
             return false;
         };
         let count = {
+            if !inner.strikes.contains_key(scope) {
+                evict_oldest(
+                    &mut inner.strikes,
+                    |members| {
+                        members
+                            .values()
+                            .map(|strikes| strikes.last)
+                            .max()
+                            .unwrap_or(now)
+                    },
+                    scope,
+                );
+            }
             let strikes = inner
                 .strikes
                 .entry(scope.to_owned())
