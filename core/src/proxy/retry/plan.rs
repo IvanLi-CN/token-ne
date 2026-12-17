@@ -114,6 +114,19 @@ impl<'a> AttemptCursor<'a> {
         Some(candidate)
     }
 
+    /// Drop a candidate that turned out to have no usable egress. A skipped
+    /// attempt never sent anything, so it must not spend budget, and a skipped
+    /// affinity target must leave the sequence so a later retry cannot put the
+    /// same dead candidate back at the front.
+    pub(super) fn skip(&mut self) {
+        self.used = self.used.saturating_sub(1);
+        if self.current_is_affinity {
+            self.affinity = None;
+            self.current_is_affinity = false;
+        }
+        self.pending = self.others.pop_front();
+    }
+
     pub(super) fn pending_upstream(&self) -> Option<&str> {
         self.pending.map(|candidate| candidate.upstream.id.as_str())
     }
@@ -208,6 +221,8 @@ mod tests {
             idle_timeout_ms: None,
             wire_protocol: None,
             egress_proxy_id: None,
+            egress_proxy_ids: Vec::new(),
+            egress_selection: None,
             request_compression_algorithm: Default::default(),
             image_max_attempts: 1,
             compatibility: None,
@@ -363,5 +378,42 @@ mod tests {
         let candidates = vec![candidate(&a, &ma), candidate(&b, &mb)];
         let mut cursor = AttemptCursor::new(candidates, None, 4, true);
         assert_eq!(run(&mut cursor, &[500, 500]), ["a", "a", "a"]);
+    }
+
+    #[test]
+    fn skipping_a_candidate_advances_without_spending_budget() {
+        let a = upstream("a", UpstreamTier::Standard);
+        let b = upstream("b", UpstreamTier::Standard);
+        let (ma, mb) = (model("a"), model("b"));
+        let candidates = vec![candidate(&a, &ma), candidate(&b, &mb)];
+        let mut cursor = AttemptCursor::new(candidates, None, 3, false);
+        assert_eq!(cursor.next().expect("first").upstream.id, "a");
+        cursor.skip();
+        assert_eq!(
+            cursor.used, 0,
+            "a skipped attempt never sends and costs no budget"
+        );
+        assert_eq!(cursor.next().expect("second").upstream.id, "b");
+    }
+
+    #[test]
+    fn skipping_the_affinity_target_does_not_restore_it() {
+        let a = upstream("a", UpstreamTier::Primary);
+        let b = upstream("b", UpstreamTier::Standard);
+        let (ma, mb) = (model("a"), model("b"));
+        let candidates = vec![candidate(&a, &ma), candidate(&b, &mb)];
+        let mut cursor =
+            AttemptCursor::new(candidates, Some(&selection(Some("a"), false)), 3, false);
+        assert_eq!(cursor.next().expect("affinity").upstream.id, "a");
+        cursor.skip();
+        assert!(
+            cursor.affinity.is_none(),
+            "a skipped target leaves the sequence"
+        );
+        assert_eq!(cursor.next().expect("next").upstream.id, "b");
+        assert!(
+            !cursor.plan_retry(&failure(500)),
+            "no retry may put the target back"
+        );
     }
 }

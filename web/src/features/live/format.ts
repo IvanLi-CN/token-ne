@@ -1,3 +1,4 @@
+import type { LiveUpstreamEgressMember } from "./contract";
 import type { LiveStatus } from "./engine";
 
 export const liveStatusMeta: Record<
@@ -124,6 +125,60 @@ export const egressStateMeta: Record<
   degraded: { label: "退化", tone: "error" },
   disabled: { label: "停用", tone: "neutral" },
 };
+
+/** 成员的有效资格决定徽章：swapping 期间 effective 仍为真；全部无效才报错。 */
+export function egressPoolTone(
+  members: LiveUpstreamEgressMember[],
+): "success" | "warning" | "error" | "neutral" {
+  if (members.length === 0) return "neutral";
+  if (members.length === 1) {
+    const [member] = members;
+    // 管理员主动停用或订阅节点待生效不是故障，沿用运行态语气。
+    if (member.runtime_state === "disabled" || member.runtime_state === "pending") {
+      return egressStateMeta[member.runtime_state].tone;
+    }
+    // Effective is the availability fact: swapping keeps routing to an existing
+    // outbound, so it stays successful like before.
+    return member.effective ? "success" : "error";
+  }
+  // 多成员也沿用同一条口径：管理员停用或订阅节点待生效不是故障，
+  // 不能因为多了一个成员就把主动操作报成红色不可用。
+  if (
+    members.every(
+      (member) => member.runtime_state === "disabled" || member.runtime_state === "pending",
+    )
+  ) {
+    return "neutral";
+  }
+  const ready = members.filter((member) => member.effective);
+  if (ready.length === members.length) return "success";
+  return ready.length === 0 ? "error" : "warning";
+}
+
+/** 单成员沿用运行态名称；多成员只报可用比例，避免把名字挤进卡片。 */
+export function egressPoolLabel(members: LiveUpstreamEgressMember[]): string {
+  if (members.length === 1) {
+    const [member] = members;
+    if (member.runtime_state === "disabled" || member.runtime_state === "pending") {
+      return egressStateMeta[member.runtime_state].label;
+    }
+    if (!member.effective) return "不可用";
+    return egressStateMeta[member.runtime_state ?? "unknown"]?.label ?? "未知";
+  }
+  if (members.length > 0 && members.every((member) => member.runtime_state === "disabled")) {
+    return "已停用";
+  }
+  if (
+    members.length > 0 &&
+    members.every(
+      (member) => member.runtime_state === "disabled" || member.runtime_state === "pending",
+    )
+  ) {
+    return "待生效";
+  }
+  const ready = members.filter((member) => member.effective).length;
+  return `${ready}/${members.length} 可用`;
+}
 
 export function metricLabel(metric: string): string {
   return (

@@ -4,10 +4,11 @@ use super::ForwardRequest;
 use super::plan::AttemptCursor;
 use crate::{
     affinity::{AffinityKey, AffinityRuntime},
-    config::{Config, Model, ValidationOptions},
+    config::{Config, EgressProxy, EgressSelection, Model, ValidationOptions},
     proxy::{
         body::ProxyBody,
         commit::{ForwardingFacts, Observation, Outcome},
+        egress::EgressSelector,
         routing,
     },
 };
@@ -28,6 +29,13 @@ pub(super) struct Session<'a> {
     /// Request-level UUID reused by every attempt that needs a session value.
     pub(super) request_uuid: String,
     pub(super) ratelimit: &'a crate::ratelimit::RateLimiter,
+    /// 出站代理池的本地选择状态；与 429 冷却分属两层。
+    pub(super) egress: &'a EgressSelector,
+    /// load_balance 的作用域键；没有亲和键或没有按亲和键分流的池时为空。
+    pub(super) egress_scope: Option<String>,
+    /// 请求内已选定的出口：`(上游 id, 成员)`。同一请求的原地重试沿用同一
+    /// 成员，只有该成员被冷却/禁用或换候选时才重新选路。
+    pub(super) egress_pin: Option<(&'a str, &'a EgressProxy)>,
     pub(super) deadline: Instant,
     pub(super) endpoint: routing::Endpoint,
     pub(super) opt_out: bool,
@@ -54,6 +62,7 @@ fn build_route_trace(
     model: &Model,
     candidates: &[routing::Candidate<'_>],
     cooled: &[routing::Candidate<'_>],
+    proxy_cooled: &[routing::Candidate<'_>],
     scope: Option<&str>,
     path: &str,
     body: &ProxyBody,
@@ -89,12 +98,14 @@ fn build_route_trace(
         })
         .collect();
     let mut excluded = routing::exclusions(config, &model.model_id, scope, endpoint);
-    for candidate in cooled {
-        excluded.push(crate::proxy::usage::RouteExcluded {
-            upstream_id: candidate.upstream.id.clone(),
-            upstream_model: candidate.capability.upstream_model_id.clone(),
-            reason: "rate_limited".to_owned(),
-        });
+    for (source, reason) in [(cooled, "rate_limited"), (proxy_cooled, "proxy_cooling")] {
+        for candidate in source {
+            excluded.push(crate::proxy::usage::RouteExcluded {
+                upstream_id: candidate.upstream.id.clone(),
+                upstream_model: candidate.capability.upstream_model_id.clone(),
+                reason: reason.to_owned(),
+            });
+        }
     }
     let (requested_model, requested_clipped) = bounded(body.model(), 256);
     let (resolved_model, resolved_clipped) = bounded(&model.model_id, 256);
@@ -223,8 +234,10 @@ impl<'a> Session<'a> {
             model,
             key_id,
             ratelimit,
+            egress,
             candidates,
             cooled,
+            proxy_cooled,
             scope,
             rule,
             started,
@@ -258,12 +271,29 @@ impl<'a> Session<'a> {
         let affinity_target = affinity
             .as_ref()
             .and_then(|selection| selection.target_upstream_id.clone());
+        // load_balance 的作用域是亲和键；没有亲和键，或没有任何候选按亲和键
+        // 分流时不必拼这个键。
+        let egress_scope = affinity_key
+            .as_ref()
+            .filter(|_| {
+                candidates.iter().any(|candidate| {
+                    candidate.upstream.egress_selection() == EgressSelection::LoadBalance
+                        && candidate.upstream.has_egress_pool()
+                })
+            })
+            .map(|key| {
+                format!(
+                    "{}|{}|{}",
+                    key.downstream_key_id, key.prompt_cache_key, key.resolved_model_id
+                )
+            });
         let route_trace = config.features.route_trace.then(|| {
             build_route_trace(
                 config,
                 model,
                 &candidates,
                 &cooled,
+                &proxy_cooled,
                 scope,
                 path,
                 &body,
@@ -354,6 +384,9 @@ impl<'a> Session<'a> {
             session_affinity_key,
             request_uuid,
             ratelimit,
+            egress,
+            egress_scope,
+            egress_pin: None,
             deadline,
             endpoint,
             opt_out,

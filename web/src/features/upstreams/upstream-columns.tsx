@@ -38,7 +38,8 @@ function editable(upstream: Upstream): UpstreamUpdate {
     wire_protocol: upstream.wire_protocol ?? null,
     enabled: tier !== "disabled",
     tier,
-    egress_proxy_id: upstream.egress_proxy_id ?? null,
+    egress_proxy_ids: upstream.egress_proxy_ids,
+    egress_selection: upstream.egress_selection,
     request_compression_algorithm: upstream.request_compression_algorithm ?? null,
     provider_preset: upstream.provider_preset ?? null,
     compatibility: upstream.compatibility ?? null,
@@ -204,8 +205,8 @@ function TierAction({ upstream, refresh }: { upstream: Upstream; refresh: () => 
         }}
         title={`关闭 ${upstream.name}？`}
         description={`关闭后停止批量目录同步。${
-          upstream.egress_proxy_id
-            ? "出站代理绑定保留；代理不可用时该上游没有候选，不会回退直连。"
+          upstream.egress_proxy_ids.length > 0
+            ? "出站代理绑定保留；池内成员全部不可用时该上游没有候选，不会回退直连。"
             : ""
         }`}
         confirmLabel="确认关闭"

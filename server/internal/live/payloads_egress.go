@@ -72,9 +72,9 @@ func (h *Hub) buildEgress(ctx context.Context) (any, error) {
 	bound := map[string]int{}
 	boundList := map[string][]EgressUpstream{}
 	for _, u := range upstreams {
-		if u.EgressProxyID != nil {
-			bound[*u.EgressProxyID]++
-			boundList[*u.EgressProxyID] = append(boundList[*u.EgressProxyID], EgressUpstream{ID: u.ID, Name: u.Name})
+		for _, id := range u.EgressProxyIDs {
+			bound[id]++
+			boundList[id] = append(boundList[id], EgressUpstream{ID: u.ID, Name: u.Name})
 		}
 	}
 	type key struct{ id, mode string }
@@ -195,13 +195,24 @@ type UpstreamAffinityTarget struct {
 	ConversationCount     int     `json:"conversation_count"`
 }
 
+// UpstreamEgressMember is one pool member of an upstream card: the profile's
+// admin and runtime state as the control plane knows it. Selection and cooldown
+// are core-local and never appear here.
+type UpstreamEgressMember struct {
+	ID           string  `json:"id"`
+	Name         string  `json:"name"`
+	RuntimeState *string `json:"runtime_state"`
+	Effective    bool    `json:"effective"`
+}
+
 type UpstreamCard struct {
-	ID            string  `json:"id"`
-	Name          string  `json:"name"`
-	Enabled       bool    `json:"enabled"`
-	EgressProxyID *string `json:"egress_proxy_id"`
-	RuntimeState  *string `json:"runtime_state"`
-	BoundModels   int     `json:"bound_models"`
+	ID      string `json:"id"`
+	Name    string `json:"name"`
+	Enabled bool   `json:"enabled"`
+	// EgressProxies lists every pool member with the control plane's view of
+	// it. Selection and cooldown are core-local, so they never appear here.
+	EgressProxies []UpstreamEgressMember `json:"egress_proxies"`
+	BoundModels   int                    `json:"bound_models"`
 	// AffinityConversations, AffinityModels and AffinityTargets come from the
 	// same tick's working-set snapshot. All three stay null when that snapshot is
 	// unavailable: the card shows unknown instead of zero.
@@ -251,6 +262,37 @@ func (h *Hub) buildUpstreams(ctx context.Context, active ActivePayload) (any, er
 		state := p.RuntimeState
 		runtime[p.ID] = &state
 	}
+	names := make(map[string]string, len(profiles))
+	effective := make(map[string]bool, len(profiles))
+	for _, p := range profiles {
+		names[p.ID] = p.Name
+		effective[p.ID] = p.Effective
+	}
+	// A retired member stays in the pool until an administrator removes it.
+	// Resolve those rows too so the card shows a name and disabled state rather
+	// than an empty placeholder.
+	var retired []string
+	checked := map[string]bool{}
+	for _, u := range upstreams {
+		for _, id := range u.EgressProxyIDs {
+			if _, ok := names[id]; !ok && !checked[id] {
+				checked[id] = true
+				retired = append(retired, id)
+			}
+		}
+	}
+	if len(retired) > 0 {
+		rows, err := h.q.EgressProxyMembers(ctx, retired)
+		if err != nil {
+			return nil, err
+		}
+		for id, p := range rows {
+			state := p.RuntimeState
+			runtime[id] = &state
+			names[id] = p.Name
+			effective[id] = p.Effective
+		}
+	}
 	byID := map[string]store.LiveUpstreamStat{}
 	for _, s := range stats {
 		byID[s.UpstreamID] = s
@@ -264,9 +306,9 @@ func (h *Hub) buildUpstreams(ctx context.Context, active ActivePayload) (any, er
 				bound++
 			}
 		}
-		var state *string
-		if u.EgressProxyID != nil {
-			state = runtime[*u.EgressProxyID]
+		members := make([]UpstreamEgressMember, 0, len(u.EgressProxyIDs))
+		for _, id := range u.EgressProxyIDs {
+			members = append(members, UpstreamEgressMember{ID: id, Name: names[id], RuntimeState: runtime[id], Effective: effective[id]})
 		}
 		var affinityConversations *int
 		var affinityModels []string
@@ -296,8 +338,8 @@ func (h *Hub) buildUpstreams(ctx context.Context, active ActivePayload) (any, er
 			affinityConversations = &count
 		}
 		out.Upstreams = append(out.Upstreams, UpstreamCard{
-			ID: u.ID, Name: u.Name, Enabled: u.Enabled, EgressProxyID: u.EgressProxyID,
-			RuntimeState: state, BoundModels: bound,
+			ID: u.ID, Name: u.Name, Enabled: u.Enabled, EgressProxies: members,
+			BoundModels:           bound,
 			AffinityConversations: affinityConversations, AffinityModels: affinityModels, AffinityTargets: affinityTargets,
 			Windows: UpstreamWindows{
 				M5: UpstreamWindow{Requests: stat.M5Requests, Success: stat.M5Success, Failure: stat.M5Failure},

@@ -205,6 +205,8 @@ export function createUpstream(
   const { api_key, ...fields } = input;
   const upstream: Upstream = {
     ...fields,
+    egress_proxy_ids: fields.egress_proxy_ids ?? [],
+    egress_selection: fields.egress_selection ?? "sticky",
     id: nextFixtureId(state, "upstream"),
     // The typed secret is never stored or echoed; only a synthetic hint remains.
     api_key_hint: api_key ? `sk-demo-scene-…${secrets().slice(0, 4)}` : null,
@@ -213,7 +215,7 @@ export function createUpstream(
     updated_at: now,
   };
   state.upstreams = [...state.upstreams, upstream];
-  ensureEgressInboundPort(state, upstream.egress_proxy_id);
+  for (const id of upstream.egress_proxy_ids) ensureEgressInboundPort(state, id);
   state.policies = [
     ...state.policies,
     {
@@ -243,7 +245,7 @@ export function updateUpstream(
     updated_at: new Date().toISOString(),
   };
   state.upstreams = state.upstreams.map((upstream) => (upstream.id === id ? next : upstream));
-  ensureEgressInboundPort(state, next.egress_proxy_id);
+  for (const member of next.egress_proxy_ids) ensureEgressInboundPort(state, member);
   return next;
 }
 
@@ -254,9 +256,13 @@ export function archiveUpstream(state: DemoState, id: string, reason?: string | 
   const current = state.upstreams.find((upstream) => upstream.id === id);
   if (!current) return state.archivedUpstreams.some((upstream) => upstream.id === id);
   const now = new Date().toISOString();
-  const egress = current.egress_proxy_id
-    ? state.egressProxies.find((proxy) => proxy.id === current.egress_proxy_id)
-    : undefined;
+  // 名称按成员 id 稳定排序，与服务端的 array_agg(... order by b.proxy_id) 一致。
+  const egressNames = [...current.egress_proxy_ids]
+    .sort()
+    .flatMap((memberId) =>
+      state.egressProxies.filter((proxy) => proxy.id === memberId).map((proxy) => proxy.name),
+    );
+
   const archived: UpstreamTrash = {
     ...current,
     archived_at: now,
@@ -265,7 +271,7 @@ export function archiveUpstream(state: DemoState, id: string, reason?: string | 
     binding_count: current.models.length,
     route_count: 0,
     price_override_count: 0,
-    egress_proxy_name: egress?.name ?? null,
+    egress_proxy_names: egressNames,
     external_reference_count: 0,
   };
   state.upstreams = state.upstreams.filter((upstream) => upstream.id !== id);
@@ -284,7 +290,8 @@ function liveUpstream(archived: UpstreamTrash): Upstream {
     base_url: archived.base_url,
     auth_style: archived.auth_style,
     enabled: archived.enabled,
-    egress_proxy_id: archived.egress_proxy_id,
+    egress_proxy_ids: archived.egress_proxy_ids,
+    egress_selection: archived.egress_selection,
     request_compression_algorithm: archived.request_compression_algorithm,
     connect_timeout_ms: archived.connect_timeout_ms,
     first_byte_timeout_ms: archived.first_byte_timeout_ms,
@@ -402,8 +409,8 @@ export function updateEgressProxy(
 
 /** 被上游引用时删除失败：与真实 API 一样返回带字段路径的 409。 */
 export function egressReferences(state: DemoState, id: string): Upstream[] {
-  return [...state.upstreams, ...state.archivedUpstreams].filter(
-    (upstream) => upstream.egress_proxy_id === id,
+  return [...state.upstreams, ...state.archivedUpstreams].filter((upstream) =>
+    upstream.egress_proxy_ids.includes(id),
   );
 }
 

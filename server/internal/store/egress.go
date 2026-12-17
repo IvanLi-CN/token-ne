@@ -81,6 +81,29 @@ func (s *Store) EgressProxies(ctx context.Context) ([]EgressProxy, error) {
 	return out, rows.Err()
 }
 
+// EgressProxyMembers reads the named profiles including retired ones. A
+// retired pool member stays bound until removed; live cards keep showing its
+// name and disabled state instead of an empty placeholder.
+func (s *Store) EgressProxyMembers(ctx context.Context, ids []string) (map[string]EgressProxy, error) {
+	out := make(map[string]EgressProxy, len(ids))
+	if len(ids) == 0 {
+		return out, nil
+	}
+	rows, e := s.Pool.Query(ctx, "select "+egressColumns+" from egress_proxies where id = any($1::uuid[])", ids)
+	if e != nil {
+		return nil, e
+	}
+	defer rows.Close()
+	for rows.Next() {
+		p, e := scanEgressProxy(rows)
+		if e != nil {
+			return nil, e
+		}
+		out[p.ID] = p
+	}
+	return out, rows.Err()
+}
+
 func (s *Store) EgressProxy(ctx context.Context, id string) (EgressProxy, error) {
 	return scanEgressProxy(s.Pool.QueryRow(ctx, "select "+egressColumns+" from egress_proxies where id=$1 and retired_at is null", id))
 }
@@ -303,6 +326,29 @@ func (s *Store) RetireEgressProxy(ctx context.Context, id string, reason *string
 		if before.Source == "subscription" && before.SourceState != "missing" {
 			return ErrEgressProfileManaged
 		}
+		// 退役成员会在快照生成时从每个池里摘除；审计行因此记下受影响的
+		// 上游，作为这次摘除的持久记录（REQ-EGP-005）。
+		rows, e := tx.Query(ctx, "select upstream_id::text from upstream_egress_proxies where proxy_id=$1 order by upstream_id", id)
+		if e != nil {
+			return e
+		}
+		affected := []string{}
+		for rows.Next() {
+			var upstreamID string
+			if e = rows.Scan(&upstreamID); e != nil {
+				rows.Close()
+				return e
+			}
+			affected = append(affected, upstreamID)
+		}
+		e = rows.Err()
+		rows.Close()
+		if e != nil {
+			return e
+		}
+		if a.Payload, e = withAffectedUpstreams(a.Payload, affected); e != nil {
+			return e
+		}
 		out, e = scanEgressProxy(tx.QueryRow(ctx, `
 update egress_proxies set retired_at=now(),retired_by=$2,retire_reason=$3,
   inbound_port=null,runtime_state='disabled',swap_phase=null,updated_at=now()
@@ -310,6 +356,19 @@ where id=$1 and retired_at is null returning `+egressColumns, id, a.Actor, reaso
 		return e
 	})
 	return out, e
+}
+
+// withAffectedUpstreams extends a lifecycle audit payload with the upstream ids
+// whose pools still referenced the profile. Snapshot generation filters a
+// retired member out of each pool, so this list is the durable record of that
+// removal.
+func withAffectedUpstreams(payload json.RawMessage, upstreams []string) (json.RawMessage, error) {
+	fields := map[string]any{}
+	if e := json.Unmarshal(payload, &fields); e != nil {
+		return nil, e
+	}
+	fields["affected_upstreams"] = upstreams
+	return json.Marshal(fields)
 }
 
 // PurgeEgressProxy permanently deletes a retired profile. An upstream binding
@@ -325,7 +384,7 @@ func (s *Store) PurgeEgressProxy(ctx context.Context, id string, reason *string,
 		if before.RetiredAt == nil {
 			return ErrConflict
 		}
-		rows, e := tx.Query(ctx, "select id::text from upstreams where egress_proxy_id=$1 order by id", id)
+		rows, e := tx.Query(ctx, "select upstream_id::text from upstream_egress_proxies where proxy_id=$1 order by upstream_id", id)
 		if e != nil {
 			return e
 		}
@@ -445,7 +504,7 @@ func (s *Store) ReleaseEgressPort(ctx context.Context, id string, a Audit) error
 			return nil
 		}
 		var bound bool
-		if err := tx.QueryRow(ctx, "select exists(select 1 from upstreams where egress_proxy_id=$1)", id).Scan(&bound); err != nil {
+		if err := tx.QueryRow(ctx, "select exists(select 1 from upstream_egress_proxies where proxy_id=$1)", id).Scan(&bound); err != nil {
 			return normalize(err)
 		}
 		if bound {

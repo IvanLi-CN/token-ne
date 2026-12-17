@@ -42,6 +42,8 @@ function baseUpstream(secondBinding = false): Upstream {
     auth_style: "bearer",
     enabled: true,
     tier: "primary",
+    egress_proxy_ids: [],
+    egress_selection: "sticky",
     capabilities_revision: 3,
     models: [
       { upstream_model_id: "provider-a", model_id: "model-a", tier: null },

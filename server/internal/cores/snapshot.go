@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/url"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -233,6 +234,11 @@ type upstream struct {
 type boundUpstream struct {
 	upstream
 	EgressProxyID *string `json:"egress_proxy_id,omitempty"`
+	// The pool shape and the legacy single-value shape are mutually exclusive on
+	// the wire. The gate below rewrites one into the other per instance, so an
+	// upstream carries exactly one of them.
+	EgressProxyIDs  []string `json:"egress_proxy_ids,omitempty"`
+	EgressSelection string   `json:"egress_selection,omitempty"`
 	// The compression fields carry the raw overrides until the gate resolves
 	// them into the effective policy. They are omitted entirely for a core that
 	// does not declare http_compression.
@@ -465,6 +471,75 @@ func egressEffective(enabled bool, runtimeState string) bool {
 	return enabled && (runtimeState == "ready" || runtimeState == "swapping")
 }
 
+// poolMembers reads an upstream's bound profile ids as one set, treating the
+// legacy single value as a one-member pool. The capability gate rewrites the
+// shape, so every other rule only ever sees the pool.
+func poolMembers(u boundUpstream) []string {
+	if len(u.EgressProxyIDs) > 0 {
+		return u.EgressProxyIDs
+	}
+	if u.EgressProxyID != nil {
+		return []string{*u.EgressProxyID}
+	}
+	return nil
+}
+
+// egressIDs is the set of profile ids the current upstream set binds.
+func (c *configBody) egressIDs() map[string]bool {
+	bound := map[string]bool{}
+	for _, u := range c.Upstreams {
+		for _, id := range poolMembers(u) {
+			bound[id] = true
+		}
+	}
+	return bound
+}
+
+// sortedIDs turns a set into a stable slice, so the published snapshot never
+// depends on map iteration order.
+func sortedIDs(set map[string]bool) []string {
+	out := make([]string, 0, len(set))
+	for id := range set {
+		out = append(out, id)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// dropBound removes upstreams and every route or policy pinned to them: a
+// snapshot may not reference an upstream it no longer carries.
+func (c *configBody) dropBound(removed map[string]bool) error {
+	c.Upstreams = c.filterBoundUpstreams(removed)
+	capabilities, e := dropUpstreamRelations(c.Capabilities, removed)
+	if e != nil {
+		return e
+	}
+	c.Capabilities = capabilities
+	c.ModelRoutes = dropUpstreamRoutes(c.ModelRoutes, removed)
+	c.UpstreamPolicies = dropUpstreamPolicies(c.UpstreamPolicies, removed)
+	return nil
+}
+
+// retiredProfiles reports which of the given profiles are retired. A retired
+// profile leaves the Xray desired state and releases its port, so it cannot be
+// referenced by a snapshot endpoint.
+func retiredProfiles(ctx context.Context, tx pgx.Tx, ids []string) (map[string]bool, error) {
+	rows, e := tx.Query(ctx, `select id::text from egress_proxies where id = any($1::uuid[]) and retired_at is not null`, ids)
+	if e != nil {
+		return nil, e
+	}
+	defer rows.Close()
+	retired := map[string]bool{}
+	for rows.Next() {
+		var id string
+		if e = rows.Scan(&id); e != nil {
+			return nil, e
+		}
+		retired[id] = true
+	}
+	return retired, rows.Err()
+}
+
 // egressSection projects the egress bindings into the snapshot. It is the
 // capability gate and the only place that emits egress_proxies:
 //
@@ -479,89 +554,108 @@ func egressEffective(enabled bool, runtimeState string) bool {
 //     and no entry for a profile nothing binds. A previous snapshot's entries
 //     are never carried over.
 func (s *Snapshots) egressSection(ctx context.Context, tx pgx.Tx, instance string, c *configBody) (bool, error) {
-	bound := map[string]bool{}
-	for _, u := range c.Upstreams {
-		if u.EgressProxyID != nil {
-			bound[*u.EgressProxyID] = true
+	// 只有池非空的上游才需要选择策略：直连上游永远清空它，未声明池能力的 core
+	// 因此不会收到一个它无法执行的字段（schema 与发布前能力断言都禁止它）。
+	for i := range c.Upstreams {
+		if len(poolMembers(c.Upstreams[i])) == 0 {
+			c.Upstreams[i].EgressSelection = ""
 		}
 	}
+	bound := c.egressIDs()
 	if len(bound) == 0 {
 		// No binding: the array stays absent, so a deployment without bindings
 		// publishes byte-identical phase-one bodies.
 		return false, nil
 	}
-	boundIDs := make([]string, 0, len(bound))
-	for id := range bound {
-		boundIDs = append(boundIDs, id)
-	}
+	boundIDs := sortedIDs(bound)
 	// A retired profile leaves the Xray desired state and releases its port, so
-	// it cannot be referenced by a snapshot endpoint. The upstream that still
-	// binds it fails closed: it is removed with its relations instead of being
-	// downgraded to direct egress or left dangling.
-	rows, e := tx.Query(ctx, `select id::text from egress_proxies where id = any($1::uuid[]) and retired_at is not null`, boundIDs)
+	// it cannot be referenced by a snapshot endpoint. A pool drops that member
+	// and keeps serving with the rest; an upstream whose whole pool is retired
+	// fails closed with its relations instead of being downgraded to direct.
+	retired, e := retiredProfiles(ctx, tx, boundIDs)
 	if e != nil {
 		return true, e
 	}
-	removed := map[string]bool{}
-	for rows.Next() {
-		var id string
-		if e = rows.Scan(&id); e != nil {
-			rows.Close()
-			return true, e
-		}
-		for _, u := range c.Upstreams {
-			if u.EgressProxyID != nil && *u.EgressProxyID == id {
+	if len(retired) > 0 {
+		removed := map[string]bool{}
+		for i := range c.Upstreams {
+			u := &c.Upstreams[i]
+			if len(u.EgressProxyIDs) > 0 {
+				kept := make([]string, 0, len(u.EgressProxyIDs))
+				for _, id := range u.EgressProxyIDs {
+					if !retired[id] {
+						kept = append(kept, id)
+					}
+				}
+				if len(kept) == len(u.EgressProxyIDs) {
+					continue
+				}
+				if len(kept) == 0 {
+					// An empty pool would publish as direct egress; fail closed.
+					removed[u.ID] = true
+				} else {
+					u.EgressProxyIDs = kept
+				}
+			} else if u.EgressProxyID != nil && retired[*u.EgressProxyID] {
 				removed[u.ID] = true
 			}
 		}
-	}
-	e = rows.Err()
-	rows.Close()
-	if e != nil {
-		return true, e
-	}
-	if len(removed) > 0 {
-		c.Upstreams = c.filterBoundUpstreams(removed)
-		if c.Capabilities, e = dropUpstreamRelations(c.Capabilities, removed); e != nil {
-			return true, e
-		}
-		c.ModelRoutes = dropUpstreamRoutes(c.ModelRoutes, removed)
-		c.UpstreamPolicies = dropUpstreamPolicies(c.UpstreamPolicies, removed)
-		bound = map[string]bool{}
-		for _, u := range c.Upstreams {
-			if u.EgressProxyID != nil {
-				bound[*u.EgressProxyID] = true
+		if len(removed) > 0 {
+			if e = c.dropBound(removed); e != nil {
+				return true, e
 			}
 		}
-		if len(bound) == 0 {
+		if bound = c.egressIDs(); len(bound) == 0 {
 			return false, nil
 		}
-		boundIDs = boundIDs[:0]
-		for id := range bound {
-			boundIDs = append(boundIDs, id)
-		}
+		boundIDs = sortedIDs(bound)
 	}
 	declared, e := declaredFeatures(ctx, tx, instance)
 	if e != nil {
 		return false, e
 	}
 	if !containsFeature(declared, FeatureEgressProxy) {
-		removed = make(map[string]bool, len(bound))
+		removed := map[string]bool{}
 		for _, u := range c.Upstreams {
-			if u.EgressProxyID != nil {
+			if len(poolMembers(u)) > 0 {
 				removed[u.ID] = true
 			}
 		}
-		c.Upstreams = c.filterBoundUpstreams(removed)
-		if c.Capabilities, e = dropUpstreamRelations(c.Capabilities, removed); e != nil {
+		if e = c.dropBound(removed); e != nil {
 			return false, e
 		}
-		c.ModelRoutes = dropUpstreamRoutes(c.ModelRoutes, removed)
-		c.UpstreamPolicies = dropUpstreamPolicies(c.UpstreamPolicies, removed)
 		return true, nil
 	}
+	// A core that does not declare the pool capability receives the equivalent
+	// single-value shape, and only for a one-member pool. A larger pool is
+	// omitted with its relations: publishing one member, or direct egress, would
+	// silently change the administrator's routing.
+	if !containsFeature(declared, FeatureEgressProxyPool) {
+		dropped := map[string]bool{}
+		for i := range c.Upstreams {
+			members := poolMembers(c.Upstreams[i])
+			switch {
+			case len(members) > 1:
+				dropped[c.Upstreams[i].ID] = true
+			case len(members) == 1:
+				id := members[0]
+				c.Upstreams[i].EgressProxyIDs = nil
+				c.Upstreams[i].EgressSelection = ""
+				c.Upstreams[i].EgressProxyID = &id
+			}
+		}
+		if len(dropped) > 0 {
+			if e = c.dropBound(dropped); e != nil {
+				return true, e
+			}
+			if bound = c.egressIDs(); len(bound) == 0 {
+				return true, nil
+			}
+			boundIDs = sortedIDs(bound)
+		}
+	}
 
-	rows, e = tx.Query(ctx, `select id::text,enabled,runtime_state,inbound_port from egress_proxies where id = any($1::uuid[]) and retired_at is null order by id`, boundIDs)
+	rows, e := tx.Query(ctx, `select id::text,enabled,runtime_state,inbound_port from egress_proxies where id = any($1::uuid[]) and retired_at is null order by id`, boundIDs)
 	if e != nil {
 		return true, e
 	}
@@ -602,6 +696,12 @@ func (s *Snapshots) egressSection(ctx context.Context, tx pgx.Tx, instance strin
 	// rejected by the publisher instead of published half-bound.
 	if len(c.EgressProxies) > 0 || len(bound) > 0 {
 		c.Features[FeatureEgressProxy] = true
+	}
+	for _, u := range c.Upstreams {
+		if len(u.EgressProxyIDs) > 0 {
+			c.Features[FeatureEgressProxyPool] = true
+			break
+		}
 	}
 	return true, nil
 }

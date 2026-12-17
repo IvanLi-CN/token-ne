@@ -21,7 +21,8 @@ interface HubHandoffSubmit {
   models: Capability[];
   wire_protocol: WireProtocol | null;
   request_compression_algorithm?: UpstreamInput["request_compression_algorithm"];
-  egress_proxy_id: string | null;
+  egress_proxy_ids: string[];
+  egress_selection?: UpstreamInput["egress_selection"];
   connect_timeout_ms?: number;
   first_byte_timeout_ms?: number;
   idle_timeout_ms?: number;
@@ -49,7 +50,7 @@ const UPSTREAM_TIER: Record<UpstreamTier, true> = {
 };
 
 function isUpstreamTier(value: string): value is UpstreamTier {
-  return Object.prototype.hasOwnProperty.call(UPSTREAM_TIER, value);
+  return Object.hasOwn(UPSTREAM_TIER, value);
 }
 
 function asHandoffCapability(value: unknown): value is Capability {
@@ -208,7 +209,8 @@ export function useHubHandoff(createMatch: boolean) {
       models: body.models,
       wire_protocol: body.wire_protocol ?? null,
       request_compression_algorithm: body.request_compression_algorithm,
-      egress_proxy_id: body.egress_proxy_id ?? null,
+      egress_proxy_ids: body.egress_proxy_ids ?? [],
+      egress_selection: body.egress_selection,
       connect_timeout_ms: body.connect_timeout_ms,
       first_byte_timeout_ms: body.first_byte_timeout_ms,
       idle_timeout_ms: body.idle_timeout_ms,

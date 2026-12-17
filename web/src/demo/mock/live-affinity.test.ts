@@ -11,6 +11,7 @@ function upstream(id: string): LiveUpstreamCard {
     id,
     name: id,
     enabled: true,
+    egress_proxies: [],
     bound_models: 1,
     windows: {
       m5: { requests: 0, success: 0, failure: 0 },

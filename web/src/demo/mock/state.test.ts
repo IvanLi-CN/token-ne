@@ -246,10 +246,10 @@ describe("egress profile lifecycle", () => {
       base_url: upstream.base_url,
       auth_style: upstream.auth_style,
       enabled: upstream.enabled,
-      egress_proxy_id: spare.id,
+      egress_proxy_ids: [spare.id],
       models: upstream.models,
     });
-    expect(updated?.egress_proxy_id).toBe(spare.id);
+    expect(updated?.egress_proxy_ids).toEqual([spare.id]);
     expect(state.egressProxies.find((row) => row.id === spare.id)?.inbound_port).toEqual(
       expect.any(Number),
     );
@@ -303,7 +303,7 @@ describe("proxy import formats", () => {
 it("drops upstream bindings to egress profiles removed by a preset", () => {
   for (const preset of ["empty", "subscriptions-only"]) {
     const state = createDemoState("proxy", preset, share);
-    expect(state.upstreams.every((upstream) => upstream.egress_proxy_id === null)).toBe(true);
+    expect(state.upstreams.every((upstream) => upstream.egress_proxy_ids.length === 0)).toBe(true);
   }
 });
 

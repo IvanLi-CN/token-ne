@@ -40,7 +40,7 @@ func TestUpstreamArchiveHTTPContract(t *testing.T) {
 	repo.upstreams[archivedID] = archived
 	repo.trash = map[string]store.UpstreamTrash{archivedID: {
 		Upstream: archived, BindingCount: 2, RouteCount: 1, PriceOverrideCount: 3,
-		EgressProxyName: new("egress-a"), ExternalReferenceCount: 6,
+		EgressProxyNames: []string{"egress-a"}, ExternalReferenceCount: 6,
 	}}
 
 	if w := request(h, cfg, cookie, "GET", "/api/upstreams", ""); w.Code != 200 ||
@@ -54,7 +54,7 @@ func TestUpstreamArchiveHTTPContract(t *testing.T) {
 		!strings.Contains(w.Body.String(), `"binding_count":2`) ||
 		!strings.Contains(w.Body.String(), `"route_count":1`) ||
 		!strings.Contains(w.Body.String(), `"price_override_count":3`) ||
-		!strings.Contains(w.Body.String(), `"egress_proxy_name":"egress-a"`) ||
+		!strings.Contains(w.Body.String(), `"egress_proxy_names":["egress-a"]`) ||
 		!strings.Contains(w.Body.String(), `"external_reference_count":6`) {
 		t.Fatalf("archived list: %d %s", w.Code, w.Body.String())
 	} else {

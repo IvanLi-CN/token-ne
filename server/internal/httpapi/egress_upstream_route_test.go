@@ -46,7 +46,7 @@ func TestBoundUpstreamsRouteThroughTheirProfile(t *testing.T) {
 	}
 	up := store.Upstream{ID: uuid.NewString(), Name: "bound-upstream", Kind: "api_key", BaseURL: "http://" + target.Host,
 		AuthStyle: "bearer", Enabled: true, Connect: 5000, FirstByte: 5000, Idle: 5000, ImageMaxAttempts: 1,
-		Ciphertext: key, Nonce: nonce, EgressProxyID: &profileID}
+		Ciphertext: key, Nonce: nonce, EgressProxyIDs: []string{profileID}}
 	repo.upstreams[up.ID] = up
 
 	cfg := config.Config{PublicOrigin: "https://admin.example", SessionSecret: strings.Repeat("s", 32),
@@ -54,9 +54,12 @@ func TestBoundUpstreamsRouteThroughTheirProfile(t *testing.T) {
 	t.Setenv(egressProxyHostEnv, "127.0.0.1")
 	api := newAPI(cfg, repo)
 
-	models, err := api.fetchUpstreamModels(context.Background(), up, true)
+	models, member, err := api.fetchUpstreamModels(context.Background(), up, true)
 	if err != nil {
 		t.Fatalf("catalog sync through the bound profile failed: %v", err)
+	}
+	if member != profileID {
+		t.Fatalf("catalog sync member = %q, want %q", member, profileID)
 	}
 	if len(models) != 1 || models[0].ID != "mock-model" {
 		t.Fatalf("models = %+v", models)
@@ -74,7 +77,7 @@ func TestBoundUpstreamsRouteThroughTheirProfile(t *testing.T) {
 	disabled.Effective = false
 	repo.proxies[profileID] = disabled
 	recorder.reset()
-	if _, err = api.fetchUpstreamModels(context.Background(), up, true); err == nil {
+	if _, _, err = api.fetchUpstreamModels(context.Background(), up, true); err == nil {
 		t.Fatal("sync succeeded with an unavailable profile: it fell back to direct")
 	}
 	if seen = recorder.hosts(); len(seen) != 0 {
@@ -84,10 +87,15 @@ func TestBoundUpstreamsRouteThroughTheirProfile(t *testing.T) {
 	// An unbound upstream keeps the direct path and never touches the proxy.
 	direct := up
 	direct.ID = uuid.NewString()
-	direct.EgressProxyID = nil
-	if _, err = api.fetchUpstreamModels(context.Background(), direct, true); err != nil {
+	direct.EgressProxyIDs = nil
+	directModels, directMember, err := api.fetchUpstreamModels(context.Background(), direct, true)
+	if err != nil {
 		t.Fatalf("direct sync failed: %v", err)
 	}
+	if len(directModels) != 1 || directMember != "" {
+		t.Fatalf("direct sync = %+v member=%q", directModels, directMember)
+	}
+
 	if seen = recorder.hosts(); len(seen) != 0 {
 		t.Fatalf("unbound upstream went through the proxy: %v", seen)
 	}
@@ -110,7 +118,7 @@ func TestUpstreamTestUsesTheBoundProfile(t *testing.T) {
 	key, nonce, _ := auth.Encrypt(make([]byte, 32), "upstream-key")
 	up := store.Upstream{ID: uuid.NewString(), Name: "bound", Kind: "api_key", BaseURL: "http://" + target.Host,
 		AuthStyle: "bearer", Enabled: true, Connect: 5000, FirstByte: 5000, Idle: 5000, ImageMaxAttempts: 1,
-		Ciphertext: key, Nonce: nonce, EgressProxyID: &profileID}
+		Ciphertext: key, Nonce: nonce, EgressProxyIDs: []string{profileID}}
 	repo.upstreams[up.ID] = up
 
 	cfg := config.Config{PublicOrigin: "https://admin.example", SessionSecret: strings.Repeat("s", 32),

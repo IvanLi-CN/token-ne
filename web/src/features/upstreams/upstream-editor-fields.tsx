@@ -1,5 +1,7 @@
 import type { UseQueryResult } from "@tanstack/react-query";
+import { useState } from "react";
 import { Link } from "react-router";
+import { MultiSelect } from "../../components/multi-select";
 import { ErrorState, Spinner } from "../../components/primitives";
 import { SegmentedControl, SegmentedField } from "../../components/segmented";
 import { Select } from "../../components/select";
@@ -13,6 +15,7 @@ import type { DataPlaneSettings } from "../cores/api";
 import { errorMessage, Field } from "../models/management";
 import type {
   EgressProxy,
+  EgressSelection,
   ProviderCatalog,
   ProviderPreset,
   Upstream,
@@ -30,6 +33,12 @@ const compressionAlgorithmChoices: Record<(typeof requestCompressionAlgorithms)[
   deflate: "deflate",
   zstd: "zstd",
 };
+
+const egressSelectionChoices: { value: EgressSelection; label: string }[] = [
+  { value: "sticky", label: "粘住" },
+  { value: "lru", label: "最久未用" },
+  { value: "load_balance", label: "按亲和分摊" },
+];
 
 export const timeouts = [
   ["connect_timeout_ms", "连接超时（ms）", 600000, 10000],
@@ -383,20 +392,32 @@ export function UpstreamTimeoutsSection({ upstream }: { upstream: Upstream | nul
 export function UpstreamEgressSection({
   proxies,
   value,
+  selection,
   onChange,
+  onSelectionChange,
 }: {
   proxies: UseQueryResult<EgressProxy[]>;
-  value: string;
-  onChange: (next: string) => void;
+  value: string[];
+  selection: EgressSelection;
+  onChange: (next: string[]) => void;
+  onSelectionChange: (next: EgressSelection) => void;
 }) {
-  const selected = value ? proxies.data?.find((proxy) => proxy.id === value) : undefined;
-  const unavailable = selected && !egressAvailable(selected) ? selected : undefined;
+  const [query, setQuery] = useState("");
+  const rows = proxies.data ?? [];
+  const members = value
+    .map((id) => rows.find((proxy) => proxy.id === id))
+    .filter((proxy): proxy is EgressProxy => proxy !== undefined);
+  const unavailable = members.filter((proxy) => !egressAvailable(proxy));
+  // 退役成员不再出现在列表里，但连接行还保留着：必须让管理员看见它并
+  // 知道该成员已不再承接请求，而不是把它当成未知 id。
+  const missing = value.filter((id) => !rows.some((proxy) => proxy.id === id));
+  const allUnavailable = value.length > 0 && unavailable.length + missing.length >= value.length;
   return (
-    <section className="grid gap-3" aria-label="出站代理选择">
+    <section className="grid gap-3" aria-label="出站代理池选择">
       <div>
-        <h3>出站代理</h3>
+        <h3>出站代理池</h3>
         <p className="muted">
-          直连是默认值。选择出站代理后，该上游的请求、目录同步与测试都经它出站；代理不可用时上游没有候选，不会回退直连。
+          直连是默认值。池里只有一个成员时所有请求都经它出站；多个成员按策略挑一个，成员不可用只让该成员退出选择窗口，绝不回退直连。
         </p>
       </div>
       {proxies.isPending ? (
@@ -408,24 +429,53 @@ export function UpstreamEgressSection({
         />
       ) : (
         <>
-          <Field label="出站方式" hint="保存到不可用出站代理是允许的；该上游会保持无候选。">
-            <Select
-              name="egress_proxy_id"
-              label="出站方式"
-              value={value}
-              options={[
-                { value: "", label: "直连（不经过出站代理）" },
-                ...(proxies.data ?? []).map((proxy) => ({
-                  value: proxy.id,
-                  label: `${proxy.name} · ${proxy.protocol} · ${proxy.source} · ${egressAvailable(proxy) ? "可用" : "不可用"}`,
-                })),
-              ]}
-              onValueChange={onChange}
+          <Field
+            label="出站代理池"
+            hint="留空表示直连。保存不可用成员是允许的；成员全部不可用时该上游保持无候选。"
+          >
+            <MultiSelect
+              label="出站代理池"
+              options={rows.map((proxy) => ({
+                value: proxy.id,
+                label: proxy.name,
+                note: `${proxy.protocol} · ${proxy.source} · ${egressAvailable(proxy) ? "可用" : "不可用"}`,
+              }))}
+              selected={value}
+              onToggle={(id) =>
+                onChange(value.includes(id) ? value.filter((row) => row !== id) : [...value, id])
+              }
+              query={query}
+              onQueryChange={setQuery}
+              placeholder="直连（不经过出站代理）"
             />
           </Field>
-          {unavailable && (
+          <SegmentedField
+            label="成员选择"
+            hint="sticky 与 lru 以上游为作用域，load_balance 按会话亲和键分摊；池为空时策略没有意义。"
+          >
+            <SegmentedControl
+              label="成员选择"
+              value={selection}
+              options={egressSelectionChoices}
+              disabled={value.length === 0}
+              onChange={(next) => onSelectionChange(next as EgressSelection)}
+            />
+          </SegmentedField>
+          {unavailable.length > 0 && (
             <p role="status" className="text-sm text-[var(--warning)]">
-              {`所选出站代理「${unavailable.name}」当前不可用（${egressUnavailableReason(unavailable)}）。保存仍然允许，但该上游保持无候选，不会回退直连。`}
+              {`成员 ${unavailable.map((proxy) => `「${proxy.name}」`).join("、")} 当前不可用（${unavailable.map(egressUnavailableReason).join("；")}）。${
+                allUnavailable ? "" : "保存仍然允许，但只有其余成员承接请求。"
+              }`}
+            </p>
+          )}
+          {missing.length > 0 && (
+            <p role="status" className="text-sm text-[var(--warning)]">
+              {`成员 ${missing.map((id) => `「${id}」`).join("、")} 已退役或不存在，绑定保留但不再承接请求。`}
+            </p>
+          )}
+          {(unavailable.length > 0 || missing.length > 0) && allUnavailable && (
+            <p role="status" className="text-sm text-[var(--warning)]">
+              该上游因此没有候选，不会回退直连。
             </p>
           )}
           <p className="muted text-sm">

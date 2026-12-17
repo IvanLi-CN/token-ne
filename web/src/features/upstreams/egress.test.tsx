@@ -65,7 +65,8 @@ const upstream = {
   auth_style: "bearer",
   api_key_hint: "****1111",
   enabled: true,
-  egress_proxy_id: null,
+  egress_proxy_ids: [],
+  egress_selection: "sticky",
   capabilities_revision: 4,
   models: [
     {
@@ -81,7 +82,7 @@ const boundToDegraded = {
   ...upstream,
   id: "upstream-2",
   name: "Bound",
-  egress_proxy_id: "egress-2",
+  egress_proxy_ids: ["egress-2"],
 };
 
 function response(body: unknown, status = 200) {
@@ -155,8 +156,8 @@ describe("upstreams egress binding", () => {
     mount();
     const list = await screen.findByRole("table", { name: "上游列表" });
     expect(within(list).getByText("直连")).toBeTruthy();
-    expect(within(list).getByText("经 Edge VLESS · 不可用")).toBeTruthy();
-    expect(within(list).queryByText(/^经 Edge VLESS$/)).toBeNull();
+    expect(within(list).getByText("池 · Edge VLESS · 不可用")).toBeTruthy();
+    expect(within(list).queryByText(/^池 · Edge VLESS$/)).toBeNull();
   });
 
   it("keeps only the binding selector and links to the system proxy page", async () => {
@@ -173,7 +174,7 @@ describe("upstreams egress binding", () => {
     fireEvent.click(edit);
     await screen.findByRole("heading", { name: "编辑上游" });
     const page = document.querySelector(".upstream-editor-page-frame") as HTMLElement;
-    expect(within(page).getByRole("combobox", { name: "出站方式" })).toBeTruthy();
+    expect(within(page).getByRole("combobox", { name: "出站代理池" })).toBeTruthy();
     const link = within(page).getByRole("link", { name: "系统 → 代理" });
     expect(link.getAttribute("href")).toBe("/system/proxy");
   });
@@ -183,7 +184,7 @@ describe("upstreams egress binding", () => {
     mock((url, init) => {
       if (url === "/api/upstreams/upstream-1" && init.method === "PUT") {
         body = JSON.parse(String(init.body));
-        return response({ ...upstream, egress_proxy_id: "egress-2" });
+        return response({ ...upstream, egress_proxy_ids: ["egress-2"] });
       }
       return base()(url, init);
     });
@@ -191,16 +192,17 @@ describe("upstreams egress binding", () => {
     fireEvent.click((await screen.findAllByRole("button", { name: "编辑" }))[0]);
     await screen.findByRole("heading", { name: "编辑上游" });
     const page = document.querySelector(".upstream-editor-page-frame") as HTMLElement;
-    const select = within(page).getByRole("combobox", { name: "出站方式" });
-    expect(select.textContent).toContain("直连");
-    fireEvent.click(select);
+    const picker = within(page).getByRole("combobox", { name: "出站代理池" });
+    expect(picker.textContent).toContain("直连");
+    fireEvent.click(picker);
     fireEvent.click(screen.getByRole("option", { name: /Edge VLESS/ }));
     expect(
-      await within(page).findByText(/所选出站代理「Edge VLESS」当前不可用（运行异常）/),
+      await within(page).findByText(/成员 「Edge VLESS」 当前不可用（运行异常）/),
     ).toBeTruthy();
+    fireEvent.click(within(page).getByRole("button", { name: "最久未用" }));
     fireEvent.click(within(page).getByRole("button", { name: "保存上游" }));
     await screen.findByRole("table", { name: "上游列表" });
-    expect(body).toMatchObject({ egress_proxy_id: "egress-2" });
+    expect(body).toMatchObject({ egress_proxy_ids: ["egress-2"], egress_selection: "lru" });
   });
 
   it("saves a fixed upstream wire protocol", async () => {

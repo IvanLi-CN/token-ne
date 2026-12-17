@@ -232,7 +232,7 @@ export function ProfileSection() {
       ? `${upstream.name}（已归档）`
       : upstream.name;
   const boundUpstreams = (proxy: EgressProxy): BoundUpstream[] =>
-    (upstreams.data ?? []).filter((upstream) => upstream.egress_proxy_id === proxy.id);
+    (upstreams.data ?? []).filter((upstream) => upstream.egress_proxy_ids.includes(proxy.id));
   const columns: Column<EgressProxy>[] = [
     {
       key: "source",

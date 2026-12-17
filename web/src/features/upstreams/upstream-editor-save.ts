@@ -3,6 +3,7 @@ import { requestCompressionAlgorithmOf } from "../../lib/compression";
 import { modelsApi } from "../models/api";
 import {
   type Capability,
+  type EgressSelection,
   type UpstreamCompatibility,
   type UpstreamTier,
   type UpstreamUpdate,
@@ -93,7 +94,8 @@ export function buildUpstreamBody(
     capabilities,
     wireProtocol,
     tier,
-    egressProxyId,
+    egressProxyIds,
+    egressSelection,
     compressionAlgorithm,
     revision,
     providerPreset = "",
@@ -102,7 +104,8 @@ export function buildUpstreamBody(
     capabilities: Capability[];
     wireProtocol: WireProtocol | "";
     tier: UpstreamTier;
-    egressProxyId: string;
+    egressProxyIds: string[];
+    egressSelection: EgressSelection;
     compressionAlgorithm: string;
     revision: number | undefined;
     providerPreset?: string;
@@ -120,7 +123,8 @@ export function buildUpstreamBody(
     // `enabled` stays the management/catalog flag; blocked keeps syncing.
     enabled: tier !== "disabled",
     tier,
-    egress_proxy_id: egressProxyId || null,
+    egress_proxy_ids: egressProxyIds,
+    egress_selection: egressSelection,
     request_compression_algorithm: requestCompressionAlgorithmOf(compressionAlgorithm),
     models: capabilities,
     capabilities_revision: revision,

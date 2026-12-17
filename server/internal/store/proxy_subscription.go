@@ -166,8 +166,8 @@ func (s *Store) PurgeProxySubscription(ctx context.Context, id string, reason *s
 			return ErrConflict
 		}
 		rows, e := tx.Query(ctx, `
-select distinct u.id::text from egress_proxies p
-join upstreams u on u.egress_proxy_id=p.id
+select distinct b.upstream_id::text from egress_proxies p
+join upstream_egress_proxies b on b.proxy_id=p.id
 where p.subscription_id=$1 order by 1`, id)
 		if e != nil {
 			return e

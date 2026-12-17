@@ -22,6 +22,8 @@ const lockedUpstream: Upstream = {
   auth_style: "bearer",
   provider_preset: "openrouter",
   enabled: true,
+  egress_proxy_ids: [],
+  egress_selection: "sticky",
   capabilities_revision: 1,
   models: [],
   created_at: "2026-12-09T00:00:00Z",

@@ -24,6 +24,8 @@ const upstream = {
   auth_style: "bearer",
   api_key_hint: "****1111",
   enabled: true,
+  egress_proxy_ids: [],
+  egress_selection: "sticky",
   capabilities_revision: 4,
   models: [{ upstream_model_id: "provider-example", model_id: "example", tier: null }],
   created_at: timestamp,

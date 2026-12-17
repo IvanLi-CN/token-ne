@@ -600,6 +600,22 @@ _Avoid_: 代理档案, Egress proxy profile, Proxy node, subscription entry, ups
 Xray 为单个出站代理提供的无认证 SOCKS5 入站；core 以 `socks5h` 语义使用它，域名解析发生在第三方代理侧。
 _Avoid_: Proxy URL, direct upstream
 
+**Egress proxy pool** (出站代理池):
+一个 **Upstream** 可绑定的**Egress proxy** 集合；从未绑定成员的空集合表示直连，直连不是成员，池非空的上游永不回退直连；因成员全部退役而在快照中变空的池不是直连，必须整条省略。
+_Avoid_: 代理列表, 代理组, 多代理绑定
+
+**Egress selection** (出站代理选路):
+从**Egress proxy pool** 中挑成员的固定三选一语义，缺省 `sticky`：`sticky` 以 **Upstream** 为作用域，选定后保持到该成员连续 **Proxy-side failure** 达到阈值或不再可用；`lru` 以 **Upstream** 为作用域，每条请求取最久未用的可用且不在 **Proxy cooldown** 的成员；`load_balance` 以 **Affinity key** 为作用域，首次取最久未用的可用且不在 **Proxy cooldown** 的成员后为该亲和键粘住，直到该成员连续 **Proxy-side failure** 达到阈值或不再可用。不含手工顺序、权重或评分。
+_Avoid_: 负载均衡策略, 代理轮换, 权重, 优先级
+
+**Proxy-side failure** (代理侧失败):
+发出任何上游请求字节之前可归因于**Egress proxy** 的失败，例如 SOCKS5 握手失败、`407`、建连超时与隧道重置；上游返回的 `4xx`/`5xx` 不是代理侧失败。
+_Avoid_: 连接失败, 代理故障, 上游失败
+
+**Proxy cooldown** (代理冷却):
+**Egress proxy pool** 成员因连续**Proxy-side failure** 而暂时退出选择窗口的实例本地状态；到期直接回池，不做探测，也不构成健康评分。
+_Avoid_: Circuit breaker, health score, ban
+
 **Effective routing eligibility**:
 管理员启用状态、来源状态与 Xray 运行态计算出的快照字段 `egress_proxies[].enabled`；只在来源为 active、运行态为 `ready`，或 `swapping` 且路由指向已存在出站时为真。
 _Avoid_: Runtime state, admin enabled flag

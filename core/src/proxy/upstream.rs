@@ -210,6 +210,8 @@ mod tests {
             idle_timeout_ms: None,
             wire_protocol: None,
             egress_proxy_id: None,
+            egress_proxy_ids: Vec::new(),
+            egress_selection: None,
             request_compression_algorithm: RequestCompressionAlgorithm::Identity,
             image_max_attempts: 1,
             compatibility: None,

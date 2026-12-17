@@ -112,7 +112,10 @@ function buildUpstreams(now: number, variant: ShareState["data"]): Upstream[] {
     auth_style: "bearer",
     enabled: true,
     tier: "primary",
-    egress_proxy_id: fixtureId("egress", 0),
+    // Two members so the pool selector, the partial-degraded badge and the
+    // "x/y 可用" label are reachable in the demo.
+    egress_proxy_ids: [fixtureId("egress", 0), fixtureId("egress", 2)],
+    egress_selection: "load_balance",
     request_compression_algorithm: atlasUpstream.algorithm,
     connect_timeout_ms: 5000,
     first_byte_timeout_ms: 30000,
@@ -145,7 +148,8 @@ function buildUpstreams(now: number, variant: ShareState["data"]): Upstream[] {
       auth_style: "api_key",
       enabled: false,
       tier: "disabled",
-      egress_proxy_id: fixtureId("egress", 1),
+      egress_proxy_ids: [fixtureId("egress", 1)],
+      egress_selection: "lru",
       request_compression_algorithm: orionUpstream.algorithm,
       connect_timeout_ms: 8000,
       first_byte_timeout_ms: 45000,
@@ -170,7 +174,8 @@ function buildUpstreams(now: number, variant: ShareState["data"]): Upstream[] {
       auth_style: "bearer",
       enabled: true,
       tier: "standard",
-      egress_proxy_id: null,
+      egress_proxy_ids: [],
+      egress_selection: "sticky",
       request_compression_algorithm: lyraUpstream.algorithm,
       connect_timeout_ms: 5000,
       first_byte_timeout_ms: 30000,
@@ -207,7 +212,8 @@ function buildArchivedUpstreams(now: number): UpstreamTrash[] {
       base_url: "https://upstream-archived-demo-scene.invalid/v1",
       auth_style: "bearer",
       enabled: true,
-      egress_proxy_id: null,
+      egress_proxy_ids: [],
+      egress_selection: "sticky",
       request_compression_algorithm: auroraUpstream.algorithm,
       connect_timeout_ms: 5000,
       first_byte_timeout_ms: 30000,
@@ -223,7 +229,7 @@ function buildArchivedUpstreams(now: number): UpstreamTrash[] {
       binding_count: 2,
       route_count: 0,
       price_override_count: 1,
-      egress_proxy_name: null,
+      egress_proxy_names: [],
       external_reference_count: 0,
     },
   ];
@@ -928,9 +934,7 @@ export function buildFixtures(now: number, scene: SceneId, share: ShareState, pr
   }
   const egressIds = new Set(egressProxies.map((proxy) => proxy.id));
   for (const upstream of upstreams) {
-    if (upstream.egress_proxy_id && !egressIds.has(upstream.egress_proxy_id)) {
-      upstream.egress_proxy_id = null;
-    }
+    upstream.egress_proxy_ids = upstream.egress_proxy_ids.filter((id) => egressIds.has(id));
   }
   return {
     ...buildPriceSnapshot(now, preset),

@@ -348,7 +348,7 @@ export const modelRoutes: Route[] = [
       if (bound.length > 0)
         return failure(409, "conflict", "出站代理与现有状态冲突", [
           {
-            path: "egress_proxy_id",
+            path: "egress_proxy_ids",
             reason: `upstream ${bound[0].id} still binds this profile`,
           },
         ]);

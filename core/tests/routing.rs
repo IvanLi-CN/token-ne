@@ -590,6 +590,7 @@ fn telemetry_declares_phase_two_features() {
             "model_name_routing",
             "upstream_model_policy",
             "egress_proxy",
+            "egress_proxy_pool",
             "live_snapshot",
             "images",
             "conversation_affinity",
@@ -609,6 +610,14 @@ fn telemetry_declares_phase_two_features() {
     let meta = token_ne_core::telemetry::meta();
     assert_eq!(meta["config_schema_min"], 2);
     assert_eq!(meta["config_schema_max"], 4);
+    // 池形状只在声明了该能力的实例上发布；缺失会让多成员上游被整条摘除。
+    assert!(
+        meta["features"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|f| f == "egress_proxy_pool")
+    );
 }
 
 #[test]

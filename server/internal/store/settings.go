@@ -482,5 +482,24 @@ func upstreamsTx(ctx context.Context, tx pgx.Tx) ([]Upstream, error) {
 		}
 		out = append(out, u)
 	}
-	return out, rows.Err()
+	if e = rows.Err(); e != nil {
+		return nil, e
+	}
+	// The strict egress check must know which upstreams are proxy-bound: a bound
+	// upstream keeps remote DNS instead of being resolved here.
+	ids := make([]string, 0, len(out))
+	for i := range out {
+		ids = append(ids, out[i].ID)
+	}
+	pools, e := egressPoolsFor(ctx, tx, ids)
+	if e != nil {
+		return nil, e
+	}
+	for i := range out {
+		out[i].EgressProxyIDs = pools[out[i].ID]
+		if out[i].EgressProxyIDs == nil {
+			out[i].EgressProxyIDs = []string{}
+		}
+	}
+	return out, nil
 }

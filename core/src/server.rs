@@ -929,7 +929,7 @@ async fn inference(State(state): State<ServerState>, req: Request) -> Response {
             StatusCode::SERVICE_UNAVAILABLE,
         );
     }
-    let (cooled, mut candidates) = split_cooled_candidates(&state, candidates);
+    let (cooled, candidates) = split_cooled_candidates(&state, candidates);
     if candidates.is_empty() && had_candidates {
         record_rejection(
             &state,
@@ -940,6 +940,11 @@ async fn inference(State(state): State<ServerState>, req: Request) -> Response {
             StatusCode::TOO_MANY_REQUESTS,
         );
         return rate_limited(earliest_cooldown(&state, &cooled));
+    }
+    let (proxy_cooled, mut candidates) =
+        split_egress_exhausted(config, &state.core.egress, candidates);
+    if candidates.is_empty() && !proxy_cooled.is_empty() {
+        record_egress_refusal(&state, &auth, &parts, body.model());
     }
     let affinity = affinity_resolution.map(|(resolution, key)| {
         let faulted = |upstream_id: &str| {
@@ -1008,6 +1013,8 @@ async fn inference(State(state): State<ServerState>, req: Request) -> Response {
         live,
         scope: resolution.upstream_id,
         rule: resolution.rule,
+        egress: &state.core.egress,
+        proxy_cooled,
         image: false,
     })
     .await
@@ -1105,6 +1112,52 @@ fn split_cooled_candidates<'a>(
         }
     }
     (cooled, retained)
+}
+
+/// 池内没有可用成员（全部禁用或全部冷却）的上游不再参与本次请求。
+///
+/// 与 429 冷却不同，这里没有可等待的恢复时间：候选整条移出，快照按
+/// `proxy_cooling` 说明原因，而不是让请求按直连发出去。
+fn split_egress_exhausted<'a>(
+    config: &crate::config::Config,
+    egress: &crate::proxy::egress::EgressSelector,
+    candidates: Vec<routing::Candidate<'a>>,
+) -> (Vec<routing::Candidate<'a>>, Vec<routing::Candidate<'a>>) {
+    let mut excluded = Vec::new();
+    let mut retained = Vec::with_capacity(candidates.len());
+    for candidate in candidates {
+        let upstream = candidate.upstream;
+        // 空池即直连；单值形状是一成员池，必须与数组形状走同一门控。
+        if !config.features.egress_proxy || !upstream.has_egress_pool() {
+            retained.push(candidate);
+            continue;
+        }
+        let members = crate::proxy::egress::members(config, upstream);
+        if members.is_empty() || !egress.exhausted(&members) {
+            retained.push(candidate);
+        } else {
+            excluded.push(candidate);
+        }
+    }
+    (excluded, retained)
+}
+
+/// 池内成员全部在冷却：记录拒绝事实后继续转发。转发自身会返回 503，同时把
+/// `proxy_cooled` 写进路由快照，让这次拒绝在 trace 里可解释。
+fn record_egress_refusal(
+    state: &ServerState,
+    auth: &Authenticated,
+    parts: &axum::http::request::Parts,
+    model: &str,
+) {
+    record_rejection(
+        state,
+        auth,
+        parts,
+        model,
+        "no_upstream_available",
+        StatusCode::SERVICE_UNAVAILABLE,
+    );
 }
 
 /// The provider-facing model name for one binding. A manual affinity target is
@@ -1289,6 +1342,15 @@ async fn image(State(state): State<ServerState>, req: Request) -> Response {
         reject(body.model(), "rate_limited", StatusCode::TOO_MANY_REQUESTS);
         return rate_limited(earliest_cooldown(&state, &cooled));
     }
+    let (proxy_cooled, candidates) = split_egress_exhausted(config, &state.core.egress, candidates);
+    if candidates.is_empty() && !proxy_cooled.is_empty() {
+        reject(
+            body.model(),
+            "no_upstream_available",
+            StatusCode::SERVICE_UNAVAILABLE,
+        );
+        return api_error(StatusCode::SERVICE_UNAVAILABLE, "no_upstream_available");
+    }
     let prompt_cache_key = body.affinity_key(&parts.headers);
     let reasoning_effort = body.reasoning_effort();
     let request_id = parts
@@ -1327,6 +1389,8 @@ async fn image(State(state): State<ServerState>, req: Request) -> Response {
         live,
         scope: resolution.upstream_id,
         rule: resolution.rule,
+        egress: &state.core.egress,
+        proxy_cooled,
         image: true,
     })
     .await

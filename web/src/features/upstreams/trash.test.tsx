@@ -16,6 +16,8 @@ const archived: UpstreamTrash = {
   auth_style: "bearer",
   api_key_hint: "****1111",
   enabled: true,
+  egress_proxy_ids: [],
+  egress_selection: "sticky",
   capabilities_revision: 2,
   models: [{ upstream_model_id: "provider-example", model_id: "example", tier: "standard" }],
   created_at: timestamp,
@@ -26,7 +28,7 @@ const archived: UpstreamTrash = {
   binding_count: 3,
   route_count: 1,
   price_override_count: 2,
-  egress_proxy_name: "office",
+  egress_proxy_names: ["office"],
   external_reference_count: 3,
 };
 

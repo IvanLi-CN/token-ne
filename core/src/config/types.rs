@@ -84,6 +84,9 @@ pub struct Features {
     pub upstream_model_policy: bool,
     #[serde(default)]
     pub egress_proxy: bool,
+    /// 出站代理池能力；未声明它的核心只会收到单值 `egress_proxy_id` 形状。
+    #[serde(default)]
+    pub egress_proxy_pool: bool,
     /// 生图端点能力开关；控制面只为声明 `images` 的核心发布 true。
     #[serde(default)]
     pub images: bool,
@@ -273,6 +276,14 @@ pub struct Upstream {
     pub wire_protocol: Option<WireProtocol>,
     #[serde(default)]
     pub egress_proxy_id: Option<String>,
+    /// 出站代理池：空表示直连；非空时永不回退直连，单个成员不可用只让该成员
+    /// 退出选择窗口。控制面按核心能力在两种形状中选一个，二者互斥。
+    #[serde(default)]
+    pub egress_proxy_ids: Vec<String>,
+    /// 从池中挑成员的策略；缺失按 `sticky`。只有声明 `egress_proxy_pool` 的
+    /// 快照才允许携带，因此用 `Option` 区分「未携带」与显式的 `sticky`。
+    #[serde(default)]
+    pub egress_selection: Option<EgressSelection>,
     #[serde(default)]
     pub request_compression_algorithm: RequestCompressionAlgorithm,
     /// 该上游允许图像端点对同一候选发起的最大尝试次数，含首次；1 表示不重试。
@@ -284,6 +295,27 @@ pub struct Upstream {
 }
 
 impl Upstream {
+    /// 该上游的出站代理池成员。单值形状等价于一成员池，因此两种形状走同一条
+    /// 选路路径。返回迭代器，热路径不为直连上游分配容器。
+    pub fn egress_pool(&self) -> impl Iterator<Item = &str> {
+        let ids = if !self.egress_proxy_ids.is_empty() {
+            self.egress_proxy_ids.as_slice()
+        } else {
+            self.egress_proxy_id.as_slice()
+        };
+        ids.iter().map(String::as_str)
+    }
+
+    /// 该上游是否绑定了池成员（任一形状）。
+    pub fn has_egress_pool(&self) -> bool {
+        !self.egress_proxy_ids.is_empty() || self.egress_proxy_id.is_some()
+    }
+
+    /// 未携带选择策略时按 `sticky` 执行。
+    pub fn egress_selection(&self) -> EgressSelection {
+        self.egress_selection.unwrap_or_default()
+    }
+
     pub fn tier(&self) -> UpstreamTier {
         self.tier.unwrap_or(if self.enabled {
             UpstreamTier::Standard
@@ -417,8 +449,31 @@ pub enum SessionHeaderSource {
     Affinity,
     Uuid,
 }
-#[derive(Clone, Serialize, Deserialize)]
+/// 从出站代理池挑成员的策略；缺省 `sticky`。
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum EgressSelection {
+    /// 以上游为作用域：选定后保持，直到连续代理侧失败或该成员不可用。
+    #[default]
+    Sticky,
+    /// 以上游为作用域：每条请求取最久未用的可用且不在冷却的成员。
+    Lru,
+    /// 以亲和键为作用域：为该键粘住，新键取最久未用的可用且不在冷却的成员。
+    LoadBalance,
+}
+
+impl EgressSelection {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Sticky => "sticky",
+            Self::Lru => "lru",
+            Self::LoadBalance => "load_balance",
+        }
+    }
+}
+
 /// 出站代理绑定。冻结为封闭字段集：拼错的出站安全字段不能被静默忽略。
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct EgressProxy {
     pub id: String,

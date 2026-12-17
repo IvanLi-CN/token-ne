@@ -243,11 +243,41 @@ func (a *API) applyUpstreamAPIKey(w http.ResponseWriter, r *http.Request, apiKey
 	return true
 }
 
+// validPoolWireFields 拒绝旧单值绑定与显式 null：旧字段被静默忽略会清空已有池
+// 并把上游变成直连；策略的 null 会解码成零值，悄悄回退成 sticky。
+func validPoolWireFields(w http.ResponseWriter, r *http.Request, obj map[string]json.RawMessage) bool {
+	if _, present := obj["egress_proxy_id"]; present {
+		fail(w, r, 422, "validation_failed", "egress_proxy_id is no longer accepted", detail("egress_proxy_ids", "send egress_proxy_ids instead"))
+		return false
+	}
+	for _, field := range []struct{ name, reason string }{
+		{"egress_proxy_ids", "cannot be null; send an empty array for direct egress"},
+		{"egress_selection", "cannot be null; omit it or send sticky/lru/load_balance"},
+	} {
+		if value, present := obj[field.name]; present && string(value) == "null" {
+			fail(w, r, 422, "validation_failed", "field cannot be null", detail(field.name, field.reason))
+			return false
+		}
+	}
+	return true
+}
+
 func needsUpstreamPort(create bool, u store.Upstream, old store.Upstream) bool {
 	if create {
-		return u.EgressProxyID != nil
+		return len(u.EgressProxyIDs) > 0
 	}
-	return u.EgressProxyID != nil && (old.EgressProxyID == nil || *old.EgressProxyID != *u.EgressProxyID)
+	// Only a member the old pool did not have needs a port; members that stay
+	// keep the one they already hold.
+	held := make(map[string]bool, len(old.EgressProxyIDs))
+	for _, id := range old.EgressProxyIDs {
+		held[id] = true
+	}
+	for _, id := range u.EgressProxyIDs {
+		if !held[id] {
+			return true
+		}
+	}
+	return false
 }
 
 func upstreamAuditPayload(u store.Upstream) json.RawMessage {
@@ -263,6 +293,38 @@ func upstreamAuditPayload(u store.Upstream) json.RawMessage {
 	object["provider_catalog_version"] = version
 	encoded, _ := json.Marshal(object)
 	return encoded
+}
+
+// normalizeEgressPool validates the pool shape of a write and applies the
+// contract defaults: an absent pool is the empty array, an absent policy is
+// sticky. It writes the 422 itself and reports whether the request may go on.
+func normalizeEgressPool(w http.ResponseWriter, r *http.Request, u *store.Upstream) bool {
+	if u.EgressProxyIDs == nil {
+		u.EgressProxyIDs = []string{}
+	}
+	seen := make(map[string]bool, len(u.EgressProxyIDs))
+	for _, id := range u.EgressProxyIDs {
+		if _, e := uuid.Parse(id); e != nil {
+			fail(w, r, 422, "validation_failed", "invalid egress proxy reference", detail("egress_proxy_ids", "must be UUIDs"))
+			return false
+		}
+		if seen[id] {
+			fail(w, r, 422, "validation_failed", "duplicate egress proxy member", detail("egress_proxy_ids", "must not repeat a member"))
+			return false
+		}
+		seen[id] = true
+	}
+	switch u.EgressSelection {
+	case "", "sticky", "lru", "load_balance":
+	default:
+		fail(w, r, 422, "validation_failed", "invalid egress selection", detail("egress_selection", "must be sticky, lru or load_balance"))
+		return false
+	}
+	// 省略即默认：写库与响应都落在同一个显式值上，而不是空串。
+	if u.EgressSelection == "" {
+		u.EgressSelection = "sticky"
+	}
+	return true
 }
 
 func (a *API) saveUpstream(w http.ResponseWriter, r *http.Request) {
@@ -288,6 +350,9 @@ func (a *API) saveUpstream(w http.ResponseWriter, r *http.Request) {
 	}
 	obj, raw, ok := readObject(w, r)
 	if !ok {
+		return
+	}
+	if !validPoolWireFields(w, r, obj) {
 		return
 	}
 	// JSON null decodes into an int as a no-op, which would leave the pre-seeded
@@ -325,14 +390,8 @@ func (a *API) saveUpstream(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, 422, "validation_failed", "models must be an array", detail("models", "must be an array"))
 		return
 	}
-	// An absent or null egress_proxy_id is direct egress; a present value must be
-	// a UUID. Existence is checked in the same transaction as the upsert so a
-	// profile deleted concurrently cannot be bound.
-	if u.EgressProxyID != nil {
-		if _, e := uuid.Parse(*u.EgressProxyID); e != nil {
-			fail(w, r, 422, "validation_failed", "invalid egress proxy reference", detail("egress_proxy_id", "must be a UUID"))
-			return
-		}
+	if !normalizeEgressPool(w, r, &u) {
+		return
 	}
 	policy, policyErr := a.upstreamEgress(r.Context())
 	if policyErr != nil {
@@ -418,7 +477,7 @@ func (a *API) saveUpstream(w http.ResponseWriter, r *http.Request) {
 				failMultiBinding(w, r, "models")
 				return
 			}
-			if a.writePortAllocationError(w, r, e, "egress_proxy_id") {
+			if a.writePortAllocationError(w, r, e, "egress_proxy_ids") {
 				return
 			}
 			if writeUpstreamEgressConflict(w, r, e) {
@@ -460,7 +519,7 @@ func (a *API) saveUpstream(w http.ResponseWriter, r *http.Request) {
 			failMultiBinding(w, r, "models")
 			return
 		}
-		if a.writePortAllocationError(w, r, e, "egress_proxy_id") {
+		if a.writePortAllocationError(w, r, e, "egress_proxy_ids") {
 			return
 		}
 		if writeUpstreamEgressConflict(w, r, e) {
@@ -808,7 +867,7 @@ func (a *API) testUpstream(w http.ResponseWriter, r *http.Request) {
 		req.Header.Set("x-api-key", key)
 	}
 	// The test must exercise the same egress the request path would use.
-	tr, trErr := a.upstreamTransport(r.Context(), u, policy.AllowInsecure)
+	tr, member, trErr := a.upstreamTransport(r.Context(), u, policy.AllowInsecure)
 	if trErr != nil {
 		fail(w, r, 503, "no_upstream_available", "bound egress proxy is unavailable", nil)
 		return
@@ -839,7 +898,11 @@ func (a *API) testUpstream(w http.ResponseWriter, r *http.Request) {
 		storageError(w, r, e, "")
 		return
 	}
-	writeJSON(w, 200, map[string]any{"ok": ok, "status": status, "duration_ms": time.Since(start).Milliseconds(), "error": summary})
+	payload := map[string]any{"ok": ok, "status": status, "duration_ms": time.Since(start).Milliseconds(), "error": summary}
+	if member != "" {
+		payload["egress_proxy_id"] = member
+	}
+	writeJSON(w, 200, payload)
 }
 
 // DNS is validated when storing a public upstream; the transport revalidates and pins each connection.

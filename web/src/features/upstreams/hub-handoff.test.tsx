@@ -102,7 +102,7 @@ describe("HUB handoff window lifecycle", () => {
         enabled: true,
         models: [{ upstream_model_id: "gpt-4o", model_id: "gpt-4o", tier: "standard" }],
         wire_protocol: null,
-        egress_proxy_id: null,
+        egress_proxy_ids: [],
       });
       send("hub-companion:error", { message: "上游创建失败" });
       return pending.then(
@@ -130,7 +130,7 @@ describe("HUB handoff window lifecycle", () => {
         tier: "blocked",
         models: [{ upstream_model_id: "gpt-4o", model_id: "gpt-4o", tier: null }],
         wire_protocol: null,
-        egress_proxy_id: null,
+        egress_proxy_ids: [],
       });
       send("hub-companion:created", { id: "u1", name: "HUB upstream" });
       await pending;
@@ -140,6 +140,36 @@ describe("HUB handoff window lifecycle", () => {
       expect.objectContaining({
         type: "token-ne:hub-submit",
         payload: expect.objectContaining({ enabled: true, tier: "blocked" }),
+      }),
+      HUB,
+    );
+  });
+
+  it("forwards the egress pool and selection policy in the submit payload", async () => {
+    const { hook, opener } = setup();
+    await act(async () => {
+      const pending = hook.result.current.submit({
+        name: "HUB upstream",
+        kind: "api_key",
+        auth_style: "bearer",
+        base_url: "https://hub.linux.do",
+        api_key: "hub-llm-secret",
+        enabled: true,
+        models: [{ upstream_model_id: "gpt-4o", model_id: "gpt-4o", tier: null }],
+        wire_protocol: null,
+        egress_proxy_ids: ["egress-a", "egress-b"],
+        egress_selection: "lru",
+      });
+      send("hub-companion:created", { id: "u1", name: "HUB upstream" });
+      await pending;
+    });
+    expect(opener.postMessage).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        type: "token-ne:hub-submit",
+        payload: expect.objectContaining({
+          egress_proxy_ids: ["egress-a", "egress-b"],
+          egress_selection: "lru",
+        }),
       }),
       HUB,
     );
@@ -157,7 +187,7 @@ describe("HUB handoff window lifecycle", () => {
         enabled: false,
         models: [{ upstream_model_id: "gpt-4o", model_id: "gpt-4o", tier: null }],
         wire_protocol: null,
-        egress_proxy_id: null,
+        egress_proxy_ids: [],
       });
       send("hub-companion:created", { id: "u1", name: "HUB upstream" });
       await pending;

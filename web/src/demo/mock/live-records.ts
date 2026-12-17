@@ -1,6 +1,7 @@
 import type { LiveRecord } from "../../features/live/contract";
 import { fixtureId, iso, transportFacts, transportOf } from "./fixture-kit";
 import { type DemoAffinityPlan, demoAffinityPlan } from "./live-affinity";
+import { upstreamEgressMember } from "./live-inflight";
 import type { DemoState } from "./state-types";
 
 /** Every affinity source the card renders, including the two failover states. */
@@ -50,6 +51,7 @@ export function demoLiveRecords(
   now: number,
   count: number,
   startId = 0,
+  preset?: string,
 ): DemoRecord[] {
   const models = state.models.length
     ? state.models.map((model) => model.model_id)
@@ -110,6 +112,13 @@ export function demoLiveRecords(
       affinitySource === "temporary_failover"
         ? bindingTarget
         : null;
+    // One pick per record: a `direct` row must never carry a member id, and a
+    // `proxy` row must name the member that actually serves traffic.
+    const egressMember = upstreamEgressMember(state, upstream, preset);
+    const direct = request?.egress_mode
+      ? request.egress_mode === "direct"
+      : egressMember === undefined;
+    const egressProxyId = direct ? null : (request?.egress_proxy_id ?? egressMember?.id ?? null);
     return {
       event_id: fixtureId("live-event", recordId),
       // Identity is minted per event, not borrowed from the request pool: a
@@ -131,8 +140,8 @@ export function demoLiveRecords(
       downstream_key_id: request?.downstream_key_id ?? key?.id ?? null,
       prompt_cache_key: prompt,
       source: request?.source ?? instance?.id ?? fixtureId("core", 0),
-      egress_mode: request?.egress_mode ?? (upstream?.egress_proxy_id ? "proxy" : "direct"),
-      egress_proxy_id: request?.egress_proxy_id ?? upstream?.egress_proxy_id ?? null,
+      egress_mode: direct ? "direct" : "proxy",
+      egress_proxy_id: egressProxyId,
       affinity_source: affinitySource,
       affinity_epoch: affinitySource === null ? null : 3 + (recordId % 5),
       // The demo claims no observed bucket generation, so the field stays null

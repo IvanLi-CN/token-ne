@@ -306,14 +306,24 @@ function makeLanes(decisions: RoutingDecision[]): RoutingLane[] {
 
 function makeUpstreams(state: DemoState, now: number, preset: string): LiveUpstreamCard[] {
   return state.upstreams.map((upstream, index) => {
-    const profile = state.egressProxies.find((row) => row.id === upstream.egress_proxy_id);
+    const members = upstream.egress_proxy_ids.flatMap((id) =>
+      state.egressProxies.filter((row) => row.id === id),
+    );
     const degraded = preset === "egress-degraded" && index === 0;
     return {
       id: upstream.id,
       name: upstream.name,
       enabled: upstream.enabled,
-      egress_proxy_id: upstream.egress_proxy_id ?? null,
-      runtime_state: degraded ? "degraded" : (profile?.runtime_state ?? null),
+      egress_proxies: members.map((member, position) => {
+        // degraded 预设把首个成员打坏：运行态与有效资格必须同时翻转。
+        const failing = degraded && position === 0;
+        return {
+          id: member.id,
+          name: member.name,
+          runtime_state: failing ? "degraded" : member.runtime_state,
+          effective: !failing && member.enabled && member.effective_enabled,
+        };
+      }),
       bound_models: upstream.models.filter((model) =>
         tierRoutable(bindingTier(upstreamTier(upstream), model.tier)),
       ).length,
@@ -344,8 +354,9 @@ function makeEgress(state: DemoState, now: number, preset: string): EgressProfil
       name: proxy.name,
       runtime_state: degraded ? "degraded" : proxy.runtime_state,
       effective_enabled: degraded ? false : proxy.effective_enabled,
-      bound_upstreams: state.upstreams.filter((upstream) => upstream.egress_proxy_id === proxy.id)
-        .length,
+      bound_upstreams: state.upstreams.filter((upstream) =>
+        upstream.egress_proxy_ids.includes(proxy.id),
+      ).length,
       last_test: degraded
         ? { ok: false, at: iso(now - 4 * MINUTE), error_class: "connect_error" }
         : proxy.runtime_state === "ready"
@@ -353,7 +364,7 @@ function makeEgress(state: DemoState, now: number, preset: string): EgressProfil
           : { ok: false, at: iso(now - 30 * MINUTE), error_class: "connect_error" },
       affected_upstreams: degraded
         ? state.upstreams
-            .filter((upstream) => upstream.egress_proxy_id === proxy.id)
+            .filter((upstream) => upstream.egress_proxy_ids.includes(proxy.id))
             .map((upstream) => ({ id: upstream.id, name: upstream.name }))
         : [],
       last_error: degraded ? "上游连接在握手阶段失败；不会回退直连。" : proxy.last_error,
@@ -557,7 +568,7 @@ function makeSummary(
 function buildFixture(state: DemoState, preset: string, now: number): LiveFixture {
   const empty = preset === "empty";
   const many = preset === "many-conversations";
-  const records = empty ? [] : demoLiveRecords(state, now, many ? 180 : 60);
+  const records = empty ? [] : demoLiveRecords(state, now, many ? 180 : 60, 0, preset);
   const active = makeActive(records, now, empty || preset === "core-unreachable");
   const conversations = empty ? [] : makeConversations(records, now, state);
   const serviceFailures = records.filter(
@@ -780,6 +791,7 @@ export function createDemoLiveTransport(runtime: DemoRuntime): OpenLiveStream {
         spawn: !activeBlocked,
         spawnMs: rates.spawnMs,
         nextEventSeq: () => recordSequence++,
+        preset,
       });
       const tick = () => {
         const at = Date.now();
@@ -800,7 +812,7 @@ export function createDemoLiveTransport(runtime: DemoRuntime): OpenLiveStream {
       const recordsTick = () => {
         const at = Date.now();
         const count = preset === "empty" ? 0 : rates.recordsBurst;
-        const records = demoLiveRecords(runtime.state, at, count, recordSequence);
+        const records = demoLiveRecords(runtime.state, at, count, recordSequence, preset);
         recordSequence += count;
         // A tail row is what just happened. The generator borrows the pooled
         // request's own time, and that pool's newest sample is older than the

@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: token-ne API
-  version: 4.0.0
+  version: 5.0.0
   license:
     name: MIT
     identifier: MIT
@@ -10,6 +10,7 @@ info:
     下游 `/v1/*` 只承诺 OpenAI 风格端点；管理 API 使用会话 Cookie、同源校验和统一错误信封。
     内部核心控制协议见 `docs/protocol.md`。管理 API 始终使用当前契约，不按开发阶段切换响应形状；
     产品功能状态由 `GET /api/features` 管理。
+    5.0.0 把上游的出站代理绑定从单值改为代理池：读写模型删除 `egress_proxy_id`，新增 `egress_proxy_ids` 与 `egress_selection`，回收站字段 `egress_proxy_name` 改名为 `egress_proxy_names` 并从可空标量改为数组；写请求携带已删除的 `egress_proxy_id` 或显式 `null` 的 `egress_proxy_ids` 返回 422，不会静默清空绑定。这是不兼容的形状变更。
     4.0.0 把管理 API 的 `DELETE` 改为生命周期动作：upstreams、models 与 downstream keys 归档（可恢复），出站代理与代理订阅退役（不可恢复），模型名称路由归档（可恢复）；新增显式 archive/restore/purge 动作、`state`/`include_archived` 过滤与归档字段。默认列表与详情只返回 live 行。
     3.0.0 将出站代理 `inbound_port` 改为可空，并新增来源、来源状态、有效启用与运行态字段；这是不兼容的响应形状变更。
 servers:
@@ -1902,6 +1903,10 @@ paths:
                     type: array
                     items:
                       type: string
+                  egress_proxy_id:
+                    type: [string, "null"]
+                    format: uuid
+                    description: 本次读取实际使用的出站代理成员；直连时省略。
         "400":
           $ref: "#/components/responses/AdminBadRequest"
         "413":
@@ -7915,14 +7920,22 @@ components:
           maximum: 10
           default: 1
           description: 该上游允许图像端点对同一候选发起的最大上游尝试次数，含首次；1 表示不重试。创建时省略按 1；更新时必须显式给出该字段，省略或为 null 返回 422（不会保留旧值，与 `api_key` 不同）。写入大于 1 的值需要所有服务中 core 声明 `image_attempt_budget`，否则管理 API 返回 409 core_feature_unavailable。
-        egress_proxy_id:
-          type: [string, "null"]
-          format: uuid
-          description: 绑定的出站代理；空表示直连。
         request_compression_algorithm:
           type: [string, "null"]
           enum: [follow, identity, gzip, deflate, zstd, null]
           description: 上游请求压缩覆盖；null 表示继承全局默认。
+        egress_proxy_ids:
+          type: array
+          uniqueItems: true
+          items:
+            type: string
+            format: uuid
+          description: 绑定的出站代理池成员 ID；空数组或省略表示直连（从未绑定成员）。读响应可包含已绑定但已退役的成员 ID，便于展示与移除；写入新增退役成员返回 422，已绑定的退役成员可原样保留。成员必须引用现存出站代理，重复成员返回 422，数组顺序不构成优先级。池非空时该上游不再以直连方式发送。
+        egress_selection:
+          type: string
+          enum: [sticky, lru, load_balance]
+          default: sticky
+          description: 从出站代理池挑成员的策略：sticky 以上游为作用域，选定后保持，直到该成员连续 2 次代理侧失败或该成员不再可用；lru 以上游为作用域，每条请求取最久未用的可用且不在冷却的成员；load_balance 以 (上游, 亲和键) 为作用域，该键尚无选择时取最久未用的可用且不在冷却的成员，之后保持，直到该成员连续 2 次代理侧失败或该成员不再可用。仅当 egress_proxy_ids 非空时有意义。
         wire_protocol:
           type: [string, "null"]
           enum: [openai_chat_completions, openai_responses, null]
@@ -7975,9 +7988,11 @@ components:
           type: integer
           minimum: 0
           description: 引用该上游的 model_prices 覆盖数；仅回收站列表返回。
-        egress_proxy_name:
-          type: [string, "null"]
-          description: 绑定的出站代理名称；仅回收站列表返回，null 表示直连。
+        egress_proxy_names:
+          type: array
+          items:
+            type: string
+          description: 绑定的出站代理名称，按代理 ID 稳定排序；仅回收站列表返回，空数组表示直连。
         external_reference_count:
           type: integer
           minimum: 0
@@ -8034,14 +8049,22 @@ components:
           maximum: 10
           default: 1
           description: 该上游允许图像端点对同一候选发起的最大上游尝试次数，含首次；1 表示不重试。创建时省略按 1；更新时必须显式给出该字段，省略或为 null 返回 422（不会保留旧值，与 `api_key` 不同）。写入大于 1 的值需要所有服务中 core 声明 `image_attempt_budget`，否则返回 409 core_feature_unavailable。
-        egress_proxy_id:
-          type: [string, "null"]
-          format: uuid
-          description: 绑定的出站代理；null 或省略表示直连。
         request_compression_algorithm:
           type: [string, "null"]
           enum: [follow, identity, gzip, deflate, zstd, null]
           description: 上游请求压缩覆盖；null 或省略表示继承全局默认。
+        egress_proxy_ids:
+          type: array
+          uniqueItems: true
+          items:
+            type: string
+            format: uuid
+          description: 绑定的出站代理池成员 ID；空数组或省略表示直连，并清空原有的池成员。显式 `null` 返回 422。新增已退役成员返回 422，已绑定的退役成员可原样保留；重复成员返回 422，数组顺序不构成优先级。
+        egress_selection:
+          type: string
+          enum: [sticky, lru, load_balance]
+          default: sticky
+          description: 从出站代理池挑成员的策略：sticky 以上游为作用域，选定后保持，直到该成员连续 2 次代理侧失败或该成员不再可用；lru 以上游为作用域，每条请求取最久未用的可用且不在冷却的成员；load_balance 以 (上游, 亲和键) 为作用域，该键尚无选择时取最久未用的可用且不在冷却的成员，之后保持，直到该成员连续 2 次代理侧失败或该成员不再可用。省略按 sticky。
         wire_protocol:
           type: [string, "null"]
           enum: [openai_chat_completions, openai_responses, null]
@@ -8211,6 +8234,10 @@ components:
           minimum: 0
         error:
           type: [string, "null"]
+        egress_proxy_id:
+          type: [string, "null"]
+          format: uuid
+          description: 本次测试实际使用的出站代理成员；直连时省略。
     EgressProxy:
       type: object
       required: [id, name, source, source_state, protocol, server, port, enabled, effective_enabled, runtime_state, inbound_port, has_credentials, created_at, updated_at]
