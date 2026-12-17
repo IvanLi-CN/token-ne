@@ -464,15 +464,18 @@ export function UpstreamEgressSection({
           {unavailable.length > 0 && (
             <p role="status" className="text-sm text-[var(--warning)]">
               {`成员 ${unavailable.map((proxy) => `「${proxy.name}」`).join("、")} 当前不可用（${unavailable.map(egressUnavailableReason).join("；")}）。${
-                allUnavailable
-                  ? "该上游因此没有候选，不会回退直连。"
-                  : "保存仍然允许，但只有其余成员承接请求。"
+                allUnavailable ? "" : "保存仍然允许，但只有其余成员承接请求。"
               }`}
             </p>
           )}
           {missing.length > 0 && (
             <p role="status" className="text-sm text-[var(--warning)]">
-              {`成员 ${missing.map((id) => `「${id}」`).join("、")} 已退役或不存在，绑定保留但不再承接请求。${allUnavailable ? "该上游因此没有候选，不会回退直连。" : ""}`}
+              {`成员 ${missing.map((id) => `「${id}」`).join("、")} 已退役或不存在，绑定保留但不再承接请求。`}
+            </p>
+          )}
+          {(unavailable.length > 0 || missing.length > 0) && allUnavailable && (
+            <p role="status" className="text-sm text-[var(--warning)]">
+              该上游因此没有候选，不会回退直连。
             </p>
           )}
           <p className="muted text-sm">

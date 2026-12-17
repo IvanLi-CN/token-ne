@@ -501,7 +501,7 @@ core/src/
 
 `usage.token` 必须等于控制面的 `CORE_CONTROL_TOKEN`；core 只把这个值用于 `/internal/v1/usage/batch`，不得用于任何其他接口。
 
-`egress_proxies[].endpoint` 必须是本项目 Xray 单例的 SOCKS5 入站；第三方代理协议、服务器地址、凭据和 Xray API 地址不进入 core 快照。`egress_proxies[].enabled` 是控制面计算后的有效路由资格：管理员启用、`source_state=active`，且运行态为 `ready`，或处于 `swapping` 且路由指向已存在出站时为 `true`；`pending`、`degraded`、`missing` 或禁用时为 `false`。控制面保留仍被上游引用的非退役不可用出站代理项，避免悬空引用；恢复后通过新 revision 将 `enabled` 置回 `true`。`upstreams[].egress_proxy_ids` 为空或缺失（从未绑定成员）表示直连；非空时每一项必须引用同一快照中的出站代理，`egress_selection` 取 `sticky`（缺省）、`lru` 或 `load_balance`。池内成员全部 `enabled=false` 的上游不进入候选；成员全部在冷却时上游仍在候选与模型列表中，但请求在转发前以 `proxy_cooling` 排除；core 不回退直连或改用池外代理，单个成员不可用只让它退出选择窗口。未声明 `egress_proxy_pool` 的核心只接收池大小为 1 的单值等价形状 `upstreams[].egress_proxy_id`。
+`egress_proxies[].endpoint` 必须是本项目 Xray 单例的 SOCKS5 入站；第三方代理协议、服务器地址、凭据和 Xray API 地址不进入 core 快照。`egress_proxies[].enabled` 是控制面计算后的有效路由资格：管理员启用、`source_state=active`，且运行态为 `ready`，或处于 `swapping` 且路由指向已存在出站时为 `true`；`pending`、`degraded`、`missing` 或禁用时为 `false`。控制面保留仍被上游引用的非退役不可用出站代理项，避免悬空引用；恢复后通过新 revision 将 `enabled` 置回 `true`。`upstreams[].egress_proxy_ids` 为空或缺失（从未绑定成员）表示直连；非空时每一项必须引用同一快照中的出站代理，`egress_selection` 取 `sticky`（缺省）、`lru` 或 `load_balance`。已退役成员在发布前从池中摘除，摘除后池为空的上游连同其 `upstream_models`、`model_routes` 与 `upstream_policies` 关系整条省略（fail closed），不发布空数组。池内成员全部 `enabled=false` 的上游不进入候选；成员全部在冷却时上游仍在候选与模型列表中，但请求在转发前以 `proxy_cooling` 排除；core 不回退直连或改用池外代理，单个成员不可用只让它退出选择窗口。未声明 `egress_proxy_pool` 的核心只接收池大小为 1 的单值等价形状 `upstreams[].egress_proxy_id`。
 
 ```mermaid
 sequenceDiagram
@@ -2229,7 +2229,7 @@ token-ne/
 
 `egress_proxies` 是配置快照的完整函数；被禁用、对账失败或不可用的代理绑定的上游不进入候选。核心不得回退直连或改用其他出站代理。Xray 启动配置只有 API、blackhole 和路由骨架，未匹配流量不能直连。
 
-旧核心未声明 `egress_proxy` 时，快照必须省略绑定代理的上游及其 `upstream_models` 关系，不得把 `egress_proxy_id` 置空后保留该上游；部署中存在绑定代理的上游时，旧核心不能获得正权重。出站代理删除、禁用、对账失败和 Xray 不可用都不重写历史用量中的 `egress_proxy_id`。
+旧核心未声明 `egress_proxy` 时，快照必须省略绑定代理的上游及其 `upstream_models`、`model_routes` 与 `upstream_policies` 关系，不得把 `egress_proxy_id` 置空后保留该上游；部署中存在绑定代理的上游时，旧核心不能获得正权重。出站代理删除、禁用、对账失败和 Xray 不可用都不重写历史用量中的 `egress_proxy_id`。
 
 ### 第二期模型、价格与出站代理数据扩展
 

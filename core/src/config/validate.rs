@@ -677,6 +677,9 @@ impl Config {
             if upstream.egress_selection.is_some() {
                 let path = format!("upstreams[{i}].egress_selection");
                 require(self.features.egress_proxy_pool, &path)?;
+                require(self.features.egress_proxy, &path)?;
+                // 策略只对非空池有意义；空池与单值形状都必须省略它。
+                require(!upstream.egress_proxy_ids.is_empty(), &path)?;
             }
             if upstream.egress_proxy_ids.is_empty() {
                 continue;

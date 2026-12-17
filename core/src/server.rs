@@ -1128,6 +1128,10 @@ fn split_egress_exhausted<'a>(
     for candidate in candidates {
         let upstream = candidate.upstream;
         // 空池即直连；单值形状是一成员池，必须与数组形状走同一门控。
+        if !config.features.egress_proxy || !upstream.has_egress_pool() {
+            retained.push(candidate);
+            continue;
+        }
         let members = crate::proxy::egress::members(config, upstream);
         if members.is_empty() || !egress.exhausted(&members) {
             retained.push(candidate);

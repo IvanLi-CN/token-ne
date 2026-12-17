@@ -55,4 +55,18 @@ describe("live upstream egress pools", () => {
     expect(egressPoolTone(disabled)).toBe("neutral");
     expect(egressPoolLabel(disabled)).toBe("已停用");
   });
+
+  it("labels a multi-member pending pool as pending instead of disabled", () => {
+    const pending = [
+      member("a", { runtime_state: "pending", effective: false }),
+      member("b", { runtime_state: "pending", effective: false }),
+    ];
+    expect(egressPoolTone(pending)).toBe("neutral");
+    expect(egressPoolLabel(pending)).toBe("待生效");
+    const mixed = [
+      member("a", { runtime_state: "disabled", effective: false }),
+      member("b", { runtime_state: "pending", effective: false }),
+    ];
+    expect(egressPoolLabel(mixed)).toBe("待生效");
+  });
 });

@@ -763,6 +763,9 @@ func validateEgress(envelope snapshotEnvelope) error {
 			if !pooled {
 				return snapshotReject(selectionPath, "feature egress_proxy_pool must be true when an upstream carries a selection")
 			}
+			if len(ids) == 0 {
+				return snapshotReject(selectionPath, "must be absent when the upstream binds no pool member")
+			}
 			var value string
 			if err := json.Unmarshal(selection, &value); err != nil {
 				return snapshotReject(selectionPath, "must be sticky, lru or load_balance")

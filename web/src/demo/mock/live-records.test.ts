@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { demoAffinityPlan } from "./live-affinity";
+import { upstreamEgressMember } from "./live-inflight";
 import { demoLiveRecords } from "./live-records";
 import { createDemoState } from "./state";
 
@@ -36,6 +37,33 @@ describe("demo live record identity", () => {
       expect(single.upstream_name).toBe(stored.upstream_name);
       expect(single.prompt_cache_key).toBe(stored.prompt_cache_key);
     }
+  });
+});
+
+describe("demo live record egress pools", () => {
+  it("never names a member on a direct row", () => {
+    for (const preset of ["active", "egress-degraded"]) {
+      const batch = demoLiveRecords(createDemoState("live"), NOW, 240, 0, preset);
+      for (const record of batch) {
+        if (record.egress_mode === "direct") expect(record.egress_proxy_id).toBeNull();
+        if (record.egress_mode === "proxy") expect(record.egress_proxy_id).not.toBeNull();
+      }
+    }
+  });
+
+  it("skips the painted failing member by pool order, not by available order", () => {
+    const state = createDemoState("live");
+    const upstream = state.upstreams[0];
+    const first = state.egressProxies.find((row) => row.id === upstream.egress_proxy_ids[0]);
+    const second = state.egressProxies.find((row) => row.id === upstream.egress_proxy_ids[1]);
+    if (!first || !second) throw new Error("fixture pool members missing");
+    first.enabled = false;
+    first.effective_enabled = false;
+    second.enabled = true;
+    second.effective_enabled = true;
+    second.runtime_state = "ready";
+    const picked = upstreamEgressMember(state, upstream, "egress-degraded");
+    expect(picked?.id).toBe(second.id);
   });
 });
 

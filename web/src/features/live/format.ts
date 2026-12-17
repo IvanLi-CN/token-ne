@@ -171,7 +171,7 @@ export function egressPoolLabel(members: LiveUpstreamEgressMember[]): string {
       (member) => member.runtime_state === "disabled" || member.runtime_state === "pending",
     )
   ) {
-    return "已停用";
+    return "待生效";
   }
   const ready = members.filter((member) => member.effective).length;
   return `${ready}/${members.length} 可用`;

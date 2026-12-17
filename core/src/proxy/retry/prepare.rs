@@ -63,15 +63,15 @@ impl<'a> Session<'a> {
         candidate: &Candidate<'a>,
     ) -> Result<Option<&'a EgressProxy>, PrepareFailure> {
         let upstream = candidate.upstream;
-        let members = egress::members(self.config, upstream);
-        if members.is_empty() {
-            return Ok(None);
-        }
         if let Some((upstream_id, pinned)) = self.egress_pin
             && upstream_id == upstream.id
             && self.egress.ready(pinned)
         {
             return Ok(Some(pinned));
+        }
+        let members = egress::members(self.config, upstream);
+        if members.is_empty() {
+            return Ok(None);
         }
         match self.egress.pick(
             upstream.egress_selection(),

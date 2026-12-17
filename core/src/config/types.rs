@@ -296,13 +296,19 @@ pub struct Upstream {
 
 impl Upstream {
     /// 该上游的出站代理池成员。单值形状等价于一成员池，因此两种形状走同一条
-    /// 选路路径。
-    pub fn egress_pool(&self) -> Vec<&str> {
-        if !self.egress_proxy_ids.is_empty() {
-            self.egress_proxy_ids.iter().map(String::as_str).collect()
+    /// 选路路径。返回迭代器，热路径不为直连上游分配容器。
+    pub fn egress_pool(&self) -> impl Iterator<Item = &str> {
+        let ids = if !self.egress_proxy_ids.is_empty() {
+            self.egress_proxy_ids.as_slice()
         } else {
-            self.egress_proxy_id.as_deref().into_iter().collect()
-        }
+            self.egress_proxy_id.as_slice()
+        };
+        ids.iter().map(String::as_str)
+    }
+
+    /// 该上游是否绑定了池成员（任一形状）。
+    pub fn has_egress_pool(&self) -> bool {
+        !self.egress_proxy_ids.is_empty() || self.egress_proxy_id.is_some()
     }
 
     /// 未携带选择策略时按 `sticky` 执行。

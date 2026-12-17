@@ -307,6 +307,18 @@ fn rejects_egress_configuration_with_contract_paths() {
     f["upstreams"][0]["egress_selection"] = json!("sticky");
     rejected(&f, "upstreams[0].egress_selection");
 
+    // 策略只对非空池有意义：空池或单值形状携带策略同样拒绝。
+    let mut f = base();
+    f["features"]["egress_proxy_pool"] = true.into();
+    f["upstreams"][0]["egress_selection"] = json!("lru");
+    rejected(&f, "upstreams[0].egress_selection");
+    let mut f = base();
+    f["features"]["egress_proxy_pool"] = true.into();
+    f["egress_proxies"] = json!([proxy(PROXY, "socks5h://xray:15001", true)]);
+    f["upstreams"][0]["egress_proxy_id"] = json!(PROXY);
+    f["upstreams"][0]["egress_selection"] = json!("lru");
+    rejected(&f, "upstreams[0].egress_selection");
+
     // 成员必须是规范小写 UUID。
     let mut f = base();
     f["features"]["egress_proxy_pool"] = true.into();
@@ -353,7 +365,10 @@ fn parses_pool_shape_and_gates_it_on_member_availability() {
     f["upstreams"][0]["egress_proxy_ids"] = json!([PROXY, SECOND_PROXY]);
     f["upstreams"][0]["egress_selection"] = json!("load_balance");
     let config = parse(&f).expect("pool shape parses");
-    assert_eq!(config.upstreams[0].egress_pool(), vec![PROXY, SECOND_PROXY]);
+    assert_eq!(
+        config.upstreams[0].egress_pool().collect::<Vec<_>>(),
+        vec![PROXY, SECOND_PROXY]
+    );
     assert_eq!(
         config.upstreams[0].egress_selection(),
         EgressSelection::LoadBalance

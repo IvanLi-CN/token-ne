@@ -19,7 +19,7 @@ pub fn members<'a>(config: &'a Config, upstream: &Upstream) -> Vec<&'a EgressPro
         return Vec::new();
     }
     let ids = upstream.egress_pool();
-    let mut members = Vec::with_capacity(ids.len());
+    let mut members = Vec::with_capacity(upstream.egress_proxy_ids.len().max(1));
     for id in ids {
         if let Some(proxy) = config.egress_proxies.iter().find(|proxy| proxy.id == id) {
             members.push(proxy);
@@ -33,7 +33,7 @@ pub fn members<'a>(config: &'a Config, upstream: &Upstream) -> Vec<&'a EgressPro
 /// 冷却不是资格问题：全部成员都在冷却的候选仍然参与路由，随后由选路门控以
 /// `proxy_cooling` 说明跳过原因。
 pub fn routable(config: &Config, upstream: &Upstream) -> bool {
-    if upstream.egress_proxy_ids.is_empty() && upstream.egress_proxy_id.is_none() {
+    if !upstream.has_egress_pool() {
         return true;
     }
     members(config, upstream).iter().any(|proxy| proxy.enabled)

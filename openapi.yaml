@@ -7930,7 +7930,7 @@ components:
           items:
             type: string
             format: uuid
-          description: 绑定的出站代理池成员 ID；空数组或省略表示直连。成员必须引用现存出站代理，重复成员返回 422，数组顺序不构成优先级。池非空时该上游不再以直连方式发送。
+          description: 绑定的出站代理池成员 ID；空数组或省略表示直连（从未绑定成员）。读响应可包含已绑定但已退役的成员 ID，便于展示与移除；写入新增退役成员返回 422，已绑定的退役成员可原样保留。成员必须引用现存出站代理，重复成员返回 422，数组顺序不构成优先级。池非空时该上游不再以直连方式发送。
         egress_selection:
           type: string
           enum: [sticky, lru, load_balance]
@@ -8059,7 +8059,7 @@ components:
           items:
             type: string
             format: uuid
-          description: 绑定的出站代理池成员 ID；空数组或省略表示直连，并清空原有的池成员。显式 `null` 返回 422。成员必须引用现存出站代理，重复成员返回 422，数组顺序不构成优先级。
+          description: 绑定的出站代理池成员 ID；空数组或省略表示直连，并清空原有的池成员。显式 `null` 返回 422。新增已退役成员返回 422，已绑定的退役成员可原样保留；重复成员返回 422，数组顺序不构成优先级。
         egress_selection:
           type: string
           enum: [sticky, lru, load_balance]

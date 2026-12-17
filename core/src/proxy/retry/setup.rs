@@ -278,7 +278,7 @@ impl<'a> Session<'a> {
             .filter(|_| {
                 candidates.iter().any(|candidate| {
                     candidate.upstream.egress_selection() == EgressSelection::LoadBalance
-                        && !candidate.upstream.egress_pool().is_empty()
+                        && candidate.upstream.has_egress_pool()
                 })
             })
             .map(|key| {

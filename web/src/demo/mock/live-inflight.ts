@@ -22,12 +22,13 @@ export function upstreamEgressMember(
   const ordered = upstream.egress_proxy_ids.flatMap((id) =>
     state.egressProxies.filter((proxy) => proxy.id === id),
   );
-  const available = ordered.filter((proxy) => proxy.enabled && proxy.effective_enabled);
   // The degraded preset breaks the first member of the first upstream in the
   // live cards only; records must agree and skip it instead of naming a member
   // that the view already paints as failing.
   const failingFirst = preset === "egress-degraded" && state.upstreams[0]?.id === upstream.id;
-  return (failingFirst ? available.slice(1) : available)[0];
+  return ordered
+    .slice(failingFirst ? 1 : 0)
+    .find((proxy) => proxy.enabled && proxy.effective_enabled);
 }
 
 /** One newly started request; `started_at` never moves after this call. */
