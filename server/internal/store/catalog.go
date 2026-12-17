@@ -616,7 +616,7 @@ func (s *Store) saveUpstreamPhaseTwo(ctx context.Context, u Upstream, expected i
 	}
 	u.Tier, u.Enabled = NormalizeTier(u.Tier, u.Enabled)
 	models := u.Models
-	pool := append([]string(nil), u.EgressProxyIDs...)
+	pool := append(make([]string, 0, len(u.EgressProxyIDs)), u.EgressProxyIDs...)
 	var revision int64
 	e := s.mutate(ctx, a, func(tx pgx.Tx) error {
 		// Keep the egress policy check and upstream writes mutually exclusive.

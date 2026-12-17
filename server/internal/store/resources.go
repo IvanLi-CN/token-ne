@@ -59,11 +59,14 @@ func egressPoolsFor(ctx context.Context, q rowQuerier, ids []string) (map[string
 // replaceEgressPool makes the join table match want. Rows that stay are left
 // untouched so a re-save never reallocates an existing member's port.
 func replaceEgressPool(ctx context.Context, tx pgx.Tx, upstreamID string, want []string) error {
-	if _, e := tx.Exec(ctx, "delete from upstream_egress_proxies where upstream_id=$1 and not (proxy_id = any($2::uuid[]))", upstreamID, want); e != nil {
+	// An empty want is a real unbind: delete every row explicitly, because an
+	// empty array parameter can encode as NULL and any(NULL) matches nothing.
+	if len(want) == 0 {
+		_, e := tx.Exec(ctx, "delete from upstream_egress_proxies where upstream_id=$1", upstreamID)
 		return e
 	}
-	if len(want) == 0 {
-		return nil
+	if _, e := tx.Exec(ctx, "delete from upstream_egress_proxies where upstream_id=$1 and not (proxy_id = any($2::uuid[]))", upstreamID, want); e != nil {
+		return e
 	}
 	_, e := tx.Exec(ctx, "insert into upstream_egress_proxies (upstream_id,proxy_id) select $1,unnest($2::uuid[]) on conflict do nothing", upstreamID, want)
 	return normalize(e)
@@ -242,7 +245,7 @@ func (s *Store) saveUpstream(ctx context.Context, u Upstream, create bool, ports
 	models := u.Models
 	// The scan below replaces u with the row it just wrote, which cannot carry the
 	// join table; keep the requested pool so the write and the reply agree.
-	pool := append([]string(nil), u.EgressProxyIDs...)
+	pool := append(make([]string, 0, len(u.EgressProxyIDs)), u.EgressProxyIDs...)
 	e := s.mutate(ctx, a, func(tx pgx.Tx) error {
 		// The settings write checks active upstreams under this lock, so an
 		// upstream save cannot commit between its scan and the setting write.
