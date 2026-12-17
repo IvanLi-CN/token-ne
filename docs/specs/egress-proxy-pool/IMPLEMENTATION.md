@@ -13,7 +13,7 @@
 | `server/internal/httpapi/{upstreams,catalog,egress}.go` | 写入校验成员 UUID、去重与策略枚举；响应恒带非空数组与显式策略；控制面自身出站取池内第一个可用成员，并把实际成员写入 `/test` 响应、目录同步日志与模型列表响应 |
 | `server/internal/cores/{snapshot,snapshot_build,snapshot_validation,protocol}.go` | 双形状与 `egress_proxy_pool` 能力门禁；空池上游不携带策略；退役成员从池中摘除、整池退役才整条省略；多成员池对非池 core 整条省略，单成员池降级为单值形状 |
 | `core/src/config/{types,validate}.rs` | `egress_proxy_pool` 在 `/meta` 声明；`egress_proxy_ids`、`egress_selection`；双形状互斥、成员去重、悬空引用与「无池能力不得携带策略」校验 |
-| `core/src/proxy/egress.rs`、`core/src/proxy/egress/pool.rs` | 池成员解析、`sticky`/`lru`/`load_balance` 选路、代理侧失败计数与 60 秒起、300 秒封顶的冷却；冷却只由计时结束，亲和键绑定逐键淘汰 |
+| `core/src/proxy/egress.rs`、`core/src/proxy/egress/pool.rs` | 池成员解析、`sticky`/`lru`/`load_balance` 选路、代理侧失败计数与 60 秒起、300 秒封顶的冷却；冷却只由计时结束，`(上游, 亲和键)` 绑定逐键淘汰 |
 | `core/src/proxy/retry/{prepare,setup}.rs`、`core/src/server.rs` | 每次尝试按策略选成员，但仅在未发出上游字节前的失败才可能换成员；池内无可用成员时跳过该候选，全部耗尽才 503；路由快照记录 `proxy_cooling` |
 | `web/src/features/upstreams/*`、`web/src/features/live/*`、`web/src/demo/mock/*` | 池成员多选、策略选择器、列与实时卡片展示、demo 运行时数据 |
 

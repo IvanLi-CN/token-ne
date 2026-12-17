@@ -145,6 +145,36 @@ describe("HUB handoff window lifecycle", () => {
     );
   });
 
+  it("forwards the egress pool and selection policy in the submit payload", async () => {
+    const { hook, opener } = setup();
+    await act(async () => {
+      const pending = hook.result.current.submit({
+        name: "HUB upstream",
+        kind: "api_key",
+        auth_style: "bearer",
+        base_url: "https://hub.linux.do",
+        api_key: "hub-llm-secret",
+        enabled: true,
+        models: [{ upstream_model_id: "gpt-4o", model_id: "gpt-4o", tier: null }],
+        wire_protocol: null,
+        egress_proxy_ids: ["egress-a", "egress-b"],
+        egress_selection: "lru",
+      });
+      send("hub-companion:created", { id: "u1", name: "HUB upstream" });
+      await pending;
+    });
+    expect(opener.postMessage).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        type: "token-ne:hub-submit",
+        payload: expect.objectContaining({
+          egress_proxy_ids: ["egress-a", "egress-b"],
+          egress_selection: "lru",
+        }),
+      }),
+      HUB,
+    );
+  });
+
   it("leaves the tier to the companion when the body omits it", async () => {
     const { hook, opener } = setup();
     await act(async () => {

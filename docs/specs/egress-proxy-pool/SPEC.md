@@ -66,9 +66,9 @@
 ### REQ-EGP-005
 
 - 池内至少一个成员 **Effective routing eligibility** 为真时，该上游 MUST 仍成为 **Candidate**，并 MUST 只在可用且不在冷却的成员中选路。
-- 池内全部成员不可用或全部在冷却时，该上游 MUST NOT 成为候选；若因此没有任何候选，请求 MUST 返回 `503 no_upstream_available`，MUST NOT 回退直连。
-- 池内没有可用成员（禁用、退役或冷却）而从候选移除的上游，以及因冷却被跳过的成员，MUST 以 `proxy_cooling` 记录为转发前排除原因；MUST NOT 新增状态码族。
-- 已退役或已删除的成员 MUST 从池中摘除并让上游继续运行，MUST 留下审计记录；MUST NOT 因单个成员消失而清空整个池或把上游降级为直连。
+- 池内全部成员不可用时，该上游 MUST NOT 成为候选。成员全部在冷却时，该上游仍参与模型可见性，但请求前门控 MUST 以 `proxy_cooling` 排除它；若因此没有任何候选，请求 MUST 返回 `503 no_upstream_available`，MUST NOT 回退直连。
+- 因冷却被跳过的成员与因全部成员冷却而无可用出口的上游 MUST 以 `proxy_cooling` 记录为转发前排除原因；禁用或退役导致的不可路由沿用 `proxy_unavailable`。MUST NOT 新增状态码族。
+- 已退役或已删除的成员 MUST 从池中摘除并留下审计记录；池中仍有其他成员时上游 MUST 继续运行。全部成员都已退役时，上游 MUST 按快照省略规则整条省略（fail closed），MUST NOT 解释为空池直连，也 MUST NOT 因单个成员消失而清空其余成员。
 - 严格上游出站策略对上游主机名的解析校验 MUST 在池内全部成员不可用时不跳过；只要还能经代理发出请求，MUST 沿用 `socks5h` 的远端解析语义。
 - Inputs: 池成员的有效启用、冷却状态、快照能力、上游出站策略。
 - Outputs: 候选集合、排除原因、`503`。

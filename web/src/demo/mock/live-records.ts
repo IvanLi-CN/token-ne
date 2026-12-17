@@ -1,6 +1,7 @@
 import type { LiveRecord } from "../../features/live/contract";
 import { fixtureId, iso, transportFacts, transportOf } from "./fixture-kit";
 import { type DemoAffinityPlan, demoAffinityPlan } from "./live-affinity";
+import { upstreamEgressMember } from "./live-inflight";
 import type { DemoState } from "./state-types";
 
 /** Every affinity source the card renders, including the two failover states. */
@@ -133,7 +134,8 @@ export function demoLiveRecords(
       source: request?.source ?? instance?.id ?? fixtureId("core", 0),
       egress_mode:
         request?.egress_mode ?? ((upstream?.egress_proxy_ids.length ?? 0) > 0 ? "proxy" : "direct"),
-      egress_proxy_id: request?.egress_proxy_id ?? upstream?.egress_proxy_ids[0] ?? null,
+      egress_proxy_id:
+        request?.egress_proxy_id ?? upstreamEgressMember(state, upstream)?.id ?? null,
       affinity_source: affinitySource,
       affinity_epoch: affinitySource === null ? null : 3 + (recordId % 5),
       // The demo claims no observed bucket generation, so the field stays null

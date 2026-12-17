@@ -27,6 +27,7 @@ type Queries interface {
 	LiveRoutingCandidates(context.Context, []string) (map[string][]store.LiveCandidate, error)
 	RecordedRoutes(context.Context, []string) (map[string]store.RecordedRoute, error)
 	EgressProxies(context.Context) ([]store.EgressProxy, error)
+	EgressProxyMembers(context.Context, []string) (map[string]store.EgressProxy, error)
 	Upstreams(context.Context) ([]store.Upstream, error)
 	AffinityStatesFor(context.Context, []store.AffinityKey) (map[store.AffinityKey]store.AffinitySnapshotKey, error)
 }

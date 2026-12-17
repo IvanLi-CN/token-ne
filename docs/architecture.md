@@ -251,7 +251,7 @@ core/src/
 1. **接收与限额**：检查方法、路径、请求体大小、并发上限；生成 `request_id`（默认 UUIDv7，可复用合法的下游 `x-request-id`）。
 2. **认证**：提取 Bearer Token，SHA-256 后与配置中的 Key 哈希做常量时间比较；附加 `key_id` 和 `max_inflight`。
 3. **语义提取**：解析 JSON，读取 `model`、`stream`、`stream_options`；生图 generations 要求 JSON，edits 还接受 multipart 并只改写 `model` part；其他非 JSON 端点跳过模型改写。
-4. **模型、Key 权限、候选与亲和**：按公开 `model_id` 查找全局模型；模型不存在或禁用返回 404。模型存在后检查 Key 的 `allowed_models`：空数组拒绝所有模型，`["*"]` 允许全部，其他按 `model_id` 精确匹配；不允许返回 403 `model_not_allowed`。候选来自启用的 `upstream_models` 绑定，要求上游档位可路由（primary/standard/last_resort），绑定出站代理池时还要求池内至少一个成员启用且不在冷却。候选先按兜底分组，再按 Recent upstream、主力/普通档位、Affinity rank、稳定 ID 排序；兜底候选只在没有未故障的未试主力/普通候选时进入。未启用会话亲和或请求没有亲和键时保持该顺序；启用亲和、请求带亲和键且端点为 `POST /v1/chat/completions` 或 `POST /v1/responses` 时，有绑定先尝试绑定目标，没有绑定按兜底分组、Recent upstream、主力/普通档位、Affinity rank 做 fresh 分配，自动绑定失败后的剩余候选也按同一顺序尝试；图片、embeddings 与其他端点保持稳定上游顺序。人工 fallback 或 `manual_seed` 精确桶是硬约束，目标不可路由时返回 503；目标可路由但本次尝试失败时返回该次失败状态，不切换其他候选。
+4. **模型、Key 权限、候选与亲和**：按公开 `model_id` 查找全局模型；模型不存在或禁用返回 404。模型存在后检查 Key 的 `allowed_models`：空数组拒绝所有模型，`["*"]` 允许全部，其他按 `model_id` 精确匹配；不允许返回 403 `model_not_allowed`。候选来自启用的 `upstream_models` 绑定，要求上游档位可路由（primary/standard/last_resort），绑定出站代理池时还要求池内至少一个成员启用；成员全部在冷却时仍可见，但请求在转发前被排除。候选先按兜底分组，再按 Recent upstream、主力/普通档位、Affinity rank、稳定 ID 排序；兜底候选只在没有未故障的未试主力/普通候选时进入。未启用会话亲和或请求没有亲和键时保持该顺序；启用亲和、请求带亲和键且端点为 `POST /v1/chat/completions` 或 `POST /v1/responses` 时，有绑定先尝试绑定目标，没有绑定按兜底分组、Recent upstream、主力/普通档位、Affinity rank 做 fresh 分配，自动绑定失败后的剩余候选也按同一顺序尝试；图片、embeddings 与其他端点保持稳定上游顺序。人工 fallback 或 `manual_seed` 精确桶是硬约束，目标不可路由时返回 503；目标可路由但本次尝试失败时返回该次失败状态，不切换其他候选。
    - 启用会话亲和且请求带亲和键时，core 先读本地缓存；缓存缺失时调用一次内部 resolve。控制面不可用或超时则按兜底分组、Recent upstream、主力/普通档位、Affinity rank 做 fresh 分配继续，不阻塞请求。完整终态成功后异步 observe，不改变响应路径。请求流程图省略这两条控制面流量路径。
    - 自动绑定失败后，401/403/1xx/3xx 原地重试一次再换渠道；5xx/connect 在预算最后一次之前保持原地重试；完整成功后按 **Failover rebinding** 改写绑定；文本预算 3，存在兜底候选时 4。`429` 按 `(upstream, upstream model)` 进入 core 本地冷却，冷却候选不参与选路。
    - 候选上游在本次请求的尝试中发生上游故障（客户端错误 `400`/`404`/`409`/`422` 除外）后，core 本地按亲和键记录 30 秒 **Candidate fault**；窗口内该候选被排到其余候选之后，档位偏好不提升故障候选；自动绑定的目标处于故障窗口时按故障接管选路。该候选完整成功或窗口过期后清除；标记不改变候选资格，也不是上游健康评分。
@@ -501,7 +501,7 @@ core/src/
 
 `usage.token` 必须等于控制面的 `CORE_CONTROL_TOKEN`；core 只把这个值用于 `/internal/v1/usage/batch`，不得用于任何其他接口。
 
-`egress_proxies[].endpoint` 必须是本项目 Xray 单例的 SOCKS5 入站；第三方代理协议、服务器地址、凭据和 Xray API 地址不进入 core 快照。`egress_proxies[].enabled` 是控制面计算后的有效路由资格：管理员启用、`source_state=active`，且运行态为 `ready`，或处于 `swapping` 且路由指向已存在出站时为 `true`；`pending`、`degraded`、`missing` 或禁用时为 `false`。控制面保留仍被上游引用的不可用出站代理项，避免悬空引用；恢复后通过新 revision 将 `enabled` 置回 `true`。`upstreams[].egress_proxy_ids` 为空或缺失表示直连；非空时每一项必须引用同一快照中的出站代理，`egress_selection` 取 `sticky`（缺省）、`lru` 或 `load_balance`。池内成员全部 `enabled=false` 或全部在冷却的上游不进入候选，core 不回退直连或改用池外代理；单个成员不可用只让它退出选择窗口。未声明 `egress_proxy_pool` 的核心只接收池大小为 1 的单值等价形状 `upstreams[].egress_proxy_id`。
+`egress_proxies[].endpoint` 必须是本项目 Xray 单例的 SOCKS5 入站；第三方代理协议、服务器地址、凭据和 Xray API 地址不进入 core 快照。`egress_proxies[].enabled` 是控制面计算后的有效路由资格：管理员启用、`source_state=active`，且运行态为 `ready`，或处于 `swapping` 且路由指向已存在出站时为 `true`；`pending`、`degraded`、`missing` 或禁用时为 `false`。控制面保留仍被上游引用的非退役不可用出站代理项，避免悬空引用；恢复后通过新 revision 将 `enabled` 置回 `true`。`upstreams[].egress_proxy_ids` 为空或缺失表示直连；非空时每一项必须引用同一快照中的出站代理，`egress_selection` 取 `sticky`（缺省）、`lru` 或 `load_balance`。池内成员全部 `enabled=false` 或全部在冷却的上游不进入候选，core 不回退直连或改用池外代理；单个成员不可用只让它退出选择窗口。未声明 `egress_proxy_pool` 的核心只接收池大小为 1 的单值等价形状 `upstreams[].egress_proxy_id`。
 
 ```mermaid
 sequenceDiagram

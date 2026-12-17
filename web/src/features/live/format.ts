@@ -131,6 +131,16 @@ export function egressPoolTone(
   members: LiveUpstreamEgressMember[],
 ): "success" | "warning" | "error" | "neutral" {
   if (members.length === 0) return "neutral";
+  if (members.length === 1) {
+    const [member] = members;
+    // 管理员主动停用或订阅节点待生效不是故障，沿用运行态语气。
+    if (member.runtime_state === "disabled" || member.runtime_state === "pending") {
+      return egressStateMeta[member.runtime_state].tone;
+    }
+    // Effective is the availability fact: swapping keeps routing to an existing
+    // outbound, so it stays successful like before.
+    return member.effective ? "success" : "error";
+  }
   const ready = members.filter((member) => member.effective);
   if (ready.length === members.length) return "success";
   return ready.length === 0 ? "error" : "warning";
@@ -140,6 +150,9 @@ export function egressPoolTone(
 export function egressPoolLabel(members: LiveUpstreamEgressMember[]): string {
   if (members.length === 1) {
     const [member] = members;
+    if (member.runtime_state === "disabled" || member.runtime_state === "pending") {
+      return egressStateMeta[member.runtime_state].label;
+    }
     if (!member.effective) return "不可用";
     return egressStateMeta[member.runtime_state ?? "unknown"]?.label ?? "未知";
   }

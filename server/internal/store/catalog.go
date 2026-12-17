@@ -645,19 +645,10 @@ func (s *Store) saveUpstreamPhaseTwo(ctx context.Context, u Upstream, expected i
 			// so the API can report the field instead of a bare 409.
 			return ErrUpstreamNameTaken
 		}
-		for _, id := range u.EgressProxyIDs {
-			var bound bool
-			if err := tx.QueryRow(ctx, "select exists(select 1 from egress_proxies where id=$1 and retired_at is null)", id).Scan(&bound); err != nil {
-				return normalize(err)
-			}
-			if !bound {
-				return &FieldError{Path: "egress_proxy_ids", Reason: "referenced egress proxy does not exist or is retired", Kind: ErrReference}
-			}
-			if ports != nil {
-				if err := ensureEgressPortTx(ctx, tx, id, *ports); err != nil {
-					return err
-				}
-			}
+		// A retired member that is already bound stays as the tombstone the
+		// snapshot fails closed on; newly added members must be live.
+		if e := poolMembersForWrite(ctx, tx, u.ID, u.EgressProxyIDs, ports); e != nil {
+			return normalize(e)
 		}
 		q := "update upstreams set name=$2,kind=$3,base_url=$4,auth_style=$5,api_key_hint=$6,enabled=$7,connect_timeout_ms=$8,first_byte_timeout_ms=$9,idle_timeout_ms=$10,image_max_attempts=$11,api_key_ciphertext=$12,api_key_nonce=$13,egress_selection=$14,request_compression_algorithm=$15,wire_protocol=$16,tier=$17,provider_preset=$18,compatibility=$19,capabilities_revision=capabilities_revision+1,updated_at=now() where id=$1"
 		if _, err := tx.Exec(ctx, q, u.ID, u.Name, u.Kind, u.BaseURL, u.AuthStyle, u.Hint, u.Enabled, u.Connect, u.FirstByte, u.Idle, u.ImageMaxAttempts, u.Ciphertext, u.Nonce, u.EgressSelection,

@@ -199,9 +199,10 @@ describe("upstreams egress binding", () => {
     expect(
       await within(page).findByText(/成员 「Edge VLESS」 当前不可用（运行异常）/),
     ).toBeTruthy();
+    fireEvent.click(within(page).getByRole("button", { name: "最久未用" }));
     fireEvent.click(within(page).getByRole("button", { name: "保存上游" }));
     await screen.findByRole("table", { name: "上游列表" });
-    expect(body).toMatchObject({ egress_proxy_ids: ["egress-2"] });
+    expect(body).toMatchObject({ egress_proxy_ids: ["egress-2"], egress_selection: "lru" });
   });
 
   it("saves a fixed upstream wire protocol", async () => {

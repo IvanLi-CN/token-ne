@@ -82,6 +82,12 @@ fn state(config: &Value) -> Arc<CoreState> {
 /// 假 SOCKS5 入站：完成无认证握手，记录客户端交来的主机名，再在隧道内回一个
 /// 200 JSON 响应。主机名以域名形式到达即证明 core 没有本地解析上游。
 async fn fake_socks5() -> (String, Arc<Mutex<Vec<String>>>) {
+    fake_socks5_with("200 OK").await
+}
+
+/// 同上，但由隧道内的上游回指定状态码：用来证明上游 4xx/5xx 不会被算成
+/// 代理侧失败。
+async fn fake_socks5_with(status: &'static str) -> (String, Arc<Mutex<Vec<String>>>) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
     let observed = Arc::new(Mutex::new(Vec::new()));
@@ -153,7 +159,7 @@ async fn fake_socks5() -> (String, Arc<Mutex<Vec<String>>>) {
                 }
                 let body = r#"{"choices":[{"index":0,"message":{"role":"assistant","content":"ok"}}],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}"#;
                 let response = format!(
-                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
                     body.len()
                 );
                 let _ = socket.write_all(response.as_bytes()).await;
@@ -656,6 +662,47 @@ async fn sticky_member_cools_after_two_proxy_failures_and_the_pool_takes_over() 
         events
             .iter()
             .all(|event| event.egress_mode.as_deref() == Some("proxy"))
+    );
+}
+
+#[tokio::test]
+async fn upstream_server_errors_do_not_cool_the_member() {
+    // 成员健康，隧道内的上游持续返回 500：这是上游失败而不是代理侧失败，
+    // 成员不得进入冷却，第二次请求必须仍然经它发出。
+    let (endpoint, observed) = fake_socks5_with("500 Internal Server Error").await;
+    let mut f = base();
+    f["features"]["egress_proxy_pool"] = true.into();
+    f["upstreams"][0]["base_url"] = json!("http://upstream.invalid");
+    f["egress_proxies"] = json!([proxy(PROXY, &endpoint, true)]);
+    f["upstreams"][0]["egress_proxy_ids"] = json!([PROXY]);
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let recorded = events.clone();
+    let app = core_router(
+        ServerState::new(state(&f), "control".into()).with_forwarding_observer(Arc::new(
+            move |facts| {
+                recorded
+                    .lock()
+                    .unwrap()
+                    .push(usage::assemble(facts, INSTANCE));
+            },
+        )),
+    );
+    for _ in 0..2 {
+        let response = app.clone().oneshot(downstream()).await.unwrap();
+        assert!(response.status().is_server_error());
+        let _ = to_bytes(response.into_body(), 4096).await.unwrap();
+    }
+    assert_eq!(
+        *observed.lock().unwrap(),
+        vec!["upstream.invalid", "upstream.invalid"],
+        "a 500 from the upstream must not take the member out of the pool"
+    );
+    let events = events.lock().unwrap();
+    assert_eq!(events.len(), 2);
+    assert!(
+        events
+            .iter()
+            .all(|event| event.egress_proxy_id.as_deref() == Some(PROXY))
     );
 }
 

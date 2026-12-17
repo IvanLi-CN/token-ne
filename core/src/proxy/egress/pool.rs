@@ -39,8 +39,8 @@ struct Strikes {
 struct Inner {
     /// 成员 id → 最近一次被选中的时间；只用来排序，不参与资格。
     used: HashMap<String, Instant>,
-    /// 上游 id → 粘住的成员。
-    sticky: HashMap<String, String>,
+    /// 上游 id → 粘住的成员与最后一次使用时间（用于逐键淘汰）。
+    sticky: HashMap<String, (String, Instant)>,
     /// 亲和键 → 粘住的成员与最后一次使用时间（用于逐键淘汰）。
     balanced: HashMap<String, (String, Instant)>,
     /// 作用域 → 成员 → 连续代理侧失败次数。
@@ -88,10 +88,24 @@ fn usable(inner: &Inner, proxy: &EgressProxy, now: Instant) -> bool {
     proxy.enabled && !inner.cooling(&proxy.id, now)
 }
 
-fn remember(scope: &str, proxy_id: &str, map: &mut HashMap<String, String>) {
-    if map.get(scope).is_none_or(|current| current != proxy_id) {
-        map.insert(scope.to_owned(), proxy_id.to_owned());
+/// Drop the least recently used entry once a bounded map is full, so a long
+/// process never accumulates scopes or members from old config revisions.
+fn evict_oldest<V>(map: &mut HashMap<String, V>, last: impl Fn(&V) -> Instant, incoming: &str) {
+    if map.len() >= MAX_SCOPES
+        && !map.contains_key(incoming)
+        && let Some(oldest) = map
+            .iter()
+            .min_by_key(|(_, value)| last(value))
+            .map(|(key, _)| key.clone())
+    {
+        map.remove(&oldest);
     }
+}
+
+/// load_balance 的作用域键：`(上游 id, 亲和键)`。上游参与组合，换候选时
+/// 不同上游的同名亲和键不会互相覆盖绑定、把会话出口抖走。
+pub(crate) fn balance_scope(upstream_id: &str, affinity_key: &str) -> String {
+    format!("{upstream_id}|{affinity_key}")
 }
 
 #[derive(Default)]
@@ -132,7 +146,7 @@ impl EgressSelector {
         };
         inner.sweep(now);
         let remembered = match (selection, scope) {
-            (EgressSelection::Sticky, Some(scope)) => inner.sticky.get(scope),
+            (EgressSelection::Sticky, Some(scope)) => inner.sticky.get(scope).map(|(id, _)| id),
             (EgressSelection::LoadBalance, Some(scope)) => {
                 inner.balanced.get(scope).map(|(id, _)| id)
             }
@@ -148,23 +162,18 @@ impl EgressSelector {
                 .filter(|proxy| usable(&inner, proxy, now))
                 .min_by_key(|proxy| (inner.used.get(&proxy.id).copied(), proxy.id.as_str()))?,
         };
+        evict_oldest(&mut inner.used, |at| *at, &picked.id);
         inner.used.insert(picked.id.clone(), now);
         match (selection, scope) {
             (EgressSelection::Sticky, Some(scope)) => {
-                remember(scope, &picked.id, &mut inner.sticky)
+                evict_oldest(&mut inner.sticky, |(_, at)| *at, scope);
+                inner
+                    .sticky
+                    .insert(scope.to_owned(), (picked.id.clone(), now));
             }
             (EgressSelection::LoadBalance, Some(scope)) => {
-                if !inner.balanced.contains_key(scope) && inner.balanced.len() >= MAX_SCOPES {
-                    // 逐键淘汰最久未用的绑定：整表清空会让其他会话的出口一起漂移。
-                    if let Some(oldest) = inner
-                        .balanced
-                        .iter()
-                        .min_by_key(|(_, (_, last))| *last)
-                        .map(|(key, _)| key.clone())
-                    {
-                        inner.balanced.remove(&oldest);
-                    }
-                }
+                // 逐键淘汰最久未用的绑定：整表清空会让其他会话的出口一起漂移。
+                evict_oldest(&mut inner.balanced, |(_, at)| *at, scope);
                 inner
                     .balanced
                     .insert(scope.to_owned(), (picked.id.clone(), now));
@@ -321,6 +330,33 @@ mod tests {
     }
 
     #[test]
+    fn load_balance_scopes_differ_per_upstream() {
+        // 两个上游共享亲和键、池子部分重叠：任一上游的重新选择不得把
+        // 另一个上游的粘住成员改写掉。
+        let all = [proxy("a1", true), proxy("a2", true), proxy("a3", true)];
+        let pool_a = vec![&all[0], &all[1]];
+        let pool_b = vec![&all[1], &all[2]];
+        let selector = EgressSelector::new();
+        let key_a = balance_scope("up-a", "k");
+        let key_b = balance_scope("up-b", "k");
+        let first_a = selector
+            .pick(EgressSelection::LoadBalance, Some(&key_a), &pool_a)
+            .expect("member")
+            .id
+            .clone();
+        let _ = selector
+            .pick(EgressSelection::LoadBalance, Some(&key_b), &pool_b)
+            .expect("member");
+        assert_eq!(
+            selector
+                .pick(EgressSelection::LoadBalance, Some(&key_a), &pool_a)
+                .expect("member")
+                .id,
+            first_a
+        );
+    }
+
+    #[test]
     fn load_balance_without_a_key_falls_back_to_lru() {
         let proxies = [proxy("a", true), proxy("b", true)];
         let members = pool(&proxies);
@@ -424,6 +460,19 @@ mod tests {
         // 超出上限只逐键淘汰，表大小受限且最新的键仍存在。
         assert_eq!(inner.balanced.len(), MAX_SCOPES);
         assert!(inner.balanced.contains_key(&format!("k{}", MAX_SCOPES + 3)));
+    }
+
+    #[test]
+    fn sticky_scopes_stay_bounded() {
+        let proxies = [proxy("a", true)];
+        let members = pool(&proxies);
+        let selector = EgressSelector::new();
+        for i in 0..MAX_SCOPES + 4 {
+            selector.pick(EgressSelection::Sticky, Some(&format!("s{i}")), &members);
+        }
+        let inner = selector.inner.lock().unwrap();
+        assert_eq!(inner.sticky.len(), MAX_SCOPES);
+        assert!(inner.sticky.contains_key(&format!("s{}", MAX_SCOPES + 3)));
     }
 
     #[test]

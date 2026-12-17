@@ -71,7 +71,7 @@
 
 - core 快照 MUST 只携带 `egress_proxies[].id`、`endpoint`（`socks5h://<xray-host>:<inbound_port>`）与计算后的 `enabled`；MUST NOT 携带第三方协议、服务器地址或凭据。被上游绑定的出站代理 MUST 在绑定时已经取得端口，因此快照中的已绑定出站代理端点 MUST 非空。
 - `egress_proxies` MUST 是快照的完整函数：仅包含至少被一个上游绑定的出站代理，仍被绑定的不可用出站代理 MUST 保留但 `enabled=false`；MUST NOT 沿用上一份快照中的条目。
-- `upstreams[].egress_proxy_ids` 非空时 MUST 逐项引用同一快照中的出站代理；池内仍被绑定但不可用的成员 MUST 保留并置 `enabled=false`。发给未声明 `egress_proxy_pool` 的核心的单值形状 `upstreams[].egress_proxy_id` 非空时 MUST 引用同一快照中的出站代理，且该出站代理 MUST 出现在 `egress_proxies[]`。
+- `upstreams[].egress_proxy_ids` 非空时 MUST 逐项引用同一快照中的出站代理；池内仍被绑定但未退役的不可用成员 MUST 保留并置 `enabled=false`；已退役成员 MUST 在发布前从池中摘除，摘除后池为空的上游 MUST 被整条省略。发给未声明 `egress_proxy_pool` 的核心的单值形状 `upstreams[].egress_proxy_id` 非空时 MUST 引用同一快照中的出站代理，且该出站代理 MUST 出现在 `egress_proxies[]`。
 - 快照的 `features.egress_proxy` 与上述字段 MUST 一致；不一致时 core 返回 `422` 并指向 `egress_proxies`、`upstreams[<index>].egress_proxy_ids`（数组形状）、`upstreams[<index>].egress_proxy_id`（单值形状）或 `upstreams[<index>].egress_selection`。
 - 控制面 MUST NOT 向未在 `/meta` 声明 `egress_proxy` 的核心发送含代理绑定的快照：绑定代理的上游 MUST 连同其 `upstream_models` 关系被省略，而不是把绑定置空后保留。发布前违反该断言 MUST 以 `409 unsupported_feature` 拒绝。
 - 只要部署中存在绑定代理的上游，未声明该能力的核心 MUST NOT 获得正权重，且 MUST 记录原因。多成员池的能力门禁、双形状互斥与单成员降级规则见 [`../egress-proxy-pool/SPEC.md`](../egress-proxy-pool/SPEC.md) 的快照与能力协商条款。
@@ -83,7 +83,7 @@
 ### REQ-EGR-006
 
 - core MUST 以 `socks5h` 语义连接 Xray 入站：只把上游主机名交给 Xray，MUST NOT 本地解析该域名；上游 TLS 仍由 core 端到端校验。
-- 绑定代理池的上游 MUST 只在池内至少一个成员 `enabled=true` 且不在 **Proxy cooldown** 时成为候选，并只在可用且不在冷却的成员中选路；池内没有可用且不在冷却的成员，或该实例未开启 `features.egress_proxy` 时 MUST NOT 成为候选，MUST NOT 回退直连或改用池外代理。
+- 绑定代理池的上游 MUST 只在池内至少一个成员 `enabled=true` 时成为候选，并只在可用且不在冷却的成员中选路。池内没有任何启用成员，或该实例未开启 `features.egress_proxy` 时 MUST NOT 成为候选；成员全部在冷却时该上游仍对 `/v1/models` 可见，但请求前门控 MUST 以 `proxy_cooling` 排除它，没有其他候选时请求返回 503。MUST NOT 回退直连或改用池外代理。
 - 绑定代理时 `connect_timeout_ms` MUST 覆盖 SOCKS5 握手与经隧道完成的上游 TLS 握手。
 - 提交前的代理连接或 SOCKS5 握手失败 MUST 按可重试连接错误处理（`connect_error`）；提交后的中断 MUST 记为 `aborted` 或 `upstream_stream_error` 终态，不重试、不回退。
 - 用量事件 MUST 记录产生终态那一次尝试的 `egress_mode`（`direct`/`proxy`）与 `egress_proxy_id`；`attempt_count == 0` 的事件 MUST 同时省略两者。

@@ -333,6 +333,17 @@ func (a *API) saveUpstream(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	// The single-value binding is gone. Accepting it would look like a valid
+	// write and silently clear an existing pool, which turns a proxied upstream
+	// into a direct one, so a stale client must fail loudly instead.
+	if _, present := obj["egress_proxy_id"]; present {
+		fail(w, r, 422, "validation_failed", "egress_proxy_id is no longer accepted", detail("egress_proxy_ids", "send egress_proxy_ids instead"))
+		return
+	}
+	if value, present := obj["egress_proxy_ids"]; present && string(value) == "null" {
+		fail(w, r, 422, "validation_failed", "field cannot be null", detail("egress_proxy_ids", "cannot be null; send an empty array for direct egress"))
+		return
+	}
 	// JSON null decodes into an int as a no-op, which would leave the pre-seeded
 	// default in place instead of failing, so it is rejected explicitly.
 	if value, present := obj["image_max_attempts"]; present && string(value) == "null" {

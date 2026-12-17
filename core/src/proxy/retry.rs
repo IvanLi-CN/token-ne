@@ -97,7 +97,13 @@ impl<'a> Session<'a> {
             let attempt = match self.prepare(candidate, &mut observation).await {
                 Ok(attempt) => attempt,
                 Err(PrepareFailure::Respond(response)) => break *response,
-                Err(PrepareFailure::Skip) => continue,
+                // The candidate had no usable egress. Advance past it; when the
+                // sequence is empty the loop head ends the request, so a dead
+                // member never costs the remaining healthy candidates.
+                Err(PrepareFailure::Skip) => {
+                    self.cursor.skip();
+                    continue;
+                }
             };
             let conversion = attempt.conversion;
             let (mut upstream, failure) = self.exchange(attempt, &mut observation).await;

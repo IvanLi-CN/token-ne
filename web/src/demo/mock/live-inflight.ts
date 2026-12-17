@@ -10,6 +10,20 @@ export function demoPhase(elapsed: number): DemoPhase {
   return "responding";
 }
 
+/** The pool member a proxy-backed demo request actually used: the first one the
+ * control plane still considers available. Demo records must not name a
+ * disabled or degraded member, which the contract says never serves traffic. */
+export function upstreamEgressMember(
+  state: DemoState,
+  upstream: DemoState["upstreams"][number] | undefined,
+): DemoState["egressProxies"][number] | undefined {
+  if (!upstream) return undefined;
+  return state.egressProxies.find(
+    (proxy) =>
+      upstream.egress_proxy_ids.includes(proxy.id) && proxy.enabled && proxy.effective_enabled,
+  );
+}
+
 /** One newly started request; `started_at` never moves after this call. */
 function demoActiveRecord(state: DemoState, at: number, seq: number): ActiveRecord {
   const models = state.models;
@@ -35,7 +49,7 @@ function demoActiveRecord(state: DemoState, at: number, seq: number): ActiveReco
     request_bytes: 2_048,
     response_bytes: 0,
     egress_mode: (upstream?.egress_proxy_ids.length ?? 0) > 0 ? "proxy" : "direct",
-    egress_proxy_id: upstream?.egress_proxy_ids[0] ?? null,
+    egress_proxy_id: upstreamEgressMember(state, upstream)?.id ?? null,
     error_class: null,
   };
 }

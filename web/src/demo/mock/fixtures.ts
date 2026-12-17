@@ -112,8 +112,10 @@ function buildUpstreams(now: number, variant: ShareState["data"]): Upstream[] {
     auth_style: "bearer",
     enabled: true,
     tier: "primary",
-    egress_proxy_ids: [fixtureId("egress", 0)],
-    egress_selection: "sticky",
+    // Two members so the pool selector, the partial-degraded badge and the
+    // "x/y 可用" label are reachable in the demo.
+    egress_proxy_ids: [fixtureId("egress", 0), fixtureId("egress", 2)],
+    egress_selection: "load_balance",
     request_compression_algorithm: atlasUpstream.algorithm,
     connect_timeout_ms: 5000,
     first_byte_timeout_ms: 30000,

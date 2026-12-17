@@ -56,6 +56,52 @@ func egressPoolsFor(ctx context.Context, q rowQuerier, ids []string) (map[string
 	return out, rows.Err()
 }
 
+// poolMembersForWrite validates the requested pool inside a transaction. A
+// member already bound to this upstream may be retired: its row stays as the
+// tombstone that makes the published snapshot fail closed, and it gets no port
+// back. Adding a retired or unknown member is still rejected.
+func poolMembersForWrite(ctx context.Context, tx pgx.Tx, upstreamID string, want []string, ports *PortRange) error {
+	existing := map[string]bool{}
+	rows, e := tx.Query(ctx, "select proxy_id::text from upstream_egress_proxies where upstream_id=$1", upstreamID)
+	if e != nil {
+		return e
+	}
+	for rows.Next() {
+		var id string
+		if e = rows.Scan(&id); e != nil {
+			rows.Close()
+			return e
+		}
+		existing[id] = true
+	}
+	if e = rows.Err(); e != nil {
+		rows.Close()
+		return e
+	}
+	rows.Close()
+	for _, id := range want {
+		var retired bool
+		if e := tx.QueryRow(ctx, "select retired_at is not null from egress_proxies where id=$1", id).Scan(&retired); e != nil {
+			if errors.Is(e, pgx.ErrNoRows) {
+				return &FieldError{Path: "egress_proxy_ids", Reason: "referenced egress proxy does not exist or is retired", Kind: ErrReference}
+			}
+			return e
+		}
+		if retired {
+			if existing[id] {
+				continue
+			}
+			return &FieldError{Path: "egress_proxy_ids", Reason: "referenced egress proxy does not exist or is retired", Kind: ErrReference}
+		}
+		if ports != nil {
+			if e := ensureEgressPortTx(ctx, tx, id, *ports); e != nil {
+				return e
+			}
+		}
+	}
+	return nil
+}
+
 // replaceEgressPool makes the join table match want. Rows that stay are left
 // untouched so a re-save never reallocates an existing member's port.
 func replaceEgressPool(ctx context.Context, tx pgx.Tx, upstreamID string, want []string) error {
@@ -262,22 +308,12 @@ func (s *Store) saveUpstream(ctx context.Context, u Upstream, create bool, ports
 		if create {
 			q = "insert into upstreams(id,name,kind,base_url,auth_style,api_key_hint,enabled,connect_timeout_ms,first_byte_timeout_ms,idle_timeout_ms,image_max_attempts,api_key_ciphertext,api_key_nonce,egress_selection,request_compression_algorithm,wire_protocol,tier,provider_preset,compatibility,source) values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20) returning "
 		}
-		// A dangling member is a field error so the API can answer 422 with
-		// details[].path instead of a bare reference failure. Every member's port
-		// is reserved in this transaction: a partial failure changes nothing.
-		for _, id := range u.EgressProxyIDs {
-			var bound bool
-			if err := tx.QueryRow(ctx, "select exists(select 1 from egress_proxies where id=$1 and retired_at is null)", id).Scan(&bound); err != nil {
-				return err
-			}
-			if !bound {
-				return &FieldError{Path: "egress_proxy_ids", Reason: "referenced egress proxy does not exist or is retired", Kind: ErrReference}
-			}
-			if ports != nil {
-				if err := ensureEgressPortTx(ctx, tx, id, *ports); err != nil {
-					return err
-				}
-			}
+		// A dangling or newly added retired member is a field error; a retired
+		// member that is already bound stays as the tombstone the snapshot fails
+		// closed on. Ports are reserved in this transaction: a failure changes
+		// nothing.
+		if err := poolMembersForWrite(ctx, tx, u.ID, u.EgressProxyIDs, ports); err != nil {
+			return err
 		}
 		if create && u.Source.Type == "hub_companion" && u.Source.HubKeyID != nil {
 			// Serialize the check with concurrent creates; the partial unique index remains the backstop.

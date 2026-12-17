@@ -81,6 +81,29 @@ func (s *Store) EgressProxies(ctx context.Context) ([]EgressProxy, error) {
 	return out, rows.Err()
 }
 
+// EgressProxyMembers reads the named profiles including retired ones. A
+// retired pool member stays bound until removed; live cards keep showing its
+// name and disabled state instead of an empty placeholder.
+func (s *Store) EgressProxyMembers(ctx context.Context, ids []string) (map[string]EgressProxy, error) {
+	out := make(map[string]EgressProxy, len(ids))
+	if len(ids) == 0 {
+		return out, nil
+	}
+	rows, e := s.Pool.Query(ctx, "select "+egressColumns+" from egress_proxies where id = any($1::uuid[])", ids)
+	if e != nil {
+		return nil, e
+	}
+	defer rows.Close()
+	for rows.Next() {
+		p, e := scanEgressProxy(rows)
+		if e != nil {
+			return nil, e
+		}
+		out[p.ID] = p
+	}
+	return out, rows.Err()
+}
+
 func (s *Store) EgressProxy(ctx context.Context, id string) (EgressProxy, error) {
 	return scanEgressProxy(s.Pool.QueryRow(ctx, "select "+egressColumns+" from egress_proxies where id=$1 and retired_at is null", id))
 }

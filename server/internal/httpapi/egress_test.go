@@ -750,6 +750,22 @@ func TestUpstreamEgressBinding(t *testing.T) {
 	}
 	contract(t, "/api/upstreams/{upstream_id}", "GET", w)
 
+	// 已删除的单值字段必须显式报错：静默忽略会清空已有池并把上游改成直连。
+	w = request(e.h, e.cfg, e.cookie, "PUT", "/api/upstreams/"+upstreamID, `{"name":"u"`+base+`,"egress_proxy_id":"`+proxyID+`","capabilities_revision":1,"image_max_attempts":1}`)
+	if w.Code != 422 || !strings.Contains(w.Body.String(), `"path":"egress_proxy_ids"`) {
+		t.Fatalf("legacy single binding: %d %s", w.Code, w.Body.String())
+	}
+	w = request(e.h, e.cfg, e.cookie, "GET", "/api/upstreams/"+upstreamID, "")
+	if !strings.Contains(w.Body.String(), `"egress_proxy_ids":["`+proxyID+`"]`) {
+		t.Fatalf("legacy write cleared the pool: %s", w.Body.String())
+	}
+
+	// 显式 null 不是空池的写法；清空绑定必须发 []。
+	w = request(e.h, e.cfg, e.cookie, "PUT", "/api/upstreams/"+upstreamID, `{"name":"u"`+base+`,"egress_proxy_ids":null,"capabilities_revision":1,"image_max_attempts":1}`)
+	if w.Code != 422 || !strings.Contains(w.Body.String(), `"path":"egress_proxy_ids"`) {
+		t.Fatalf("null pool: %d %s", w.Code, w.Body.String())
+	}
+
 	// 空数组解绑，回到直连，不残留成员。
 	w = request(e.h, e.cfg, e.cookie, "PUT", "/api/upstreams/"+upstreamID, `{"name":"u"`+base+`,"egress_proxy_ids":[],"capabilities_revision":1,"image_max_attempts":1}`)
 	if w.Code != 200 || !strings.Contains(w.Body.String(), `"egress_proxy_ids":[]`) {

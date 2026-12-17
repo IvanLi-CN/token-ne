@@ -385,6 +385,56 @@ func TestSnapshotEgressPoolShapeForPoolCore(t *testing.T) {
 // A core without the pool capability must lose a multi-member pool entirely:
 // publishing one member, or direct egress, would change the administrator's
 // routing.
+func TestSnapshotBuildPublishesMultiMemberPoolForPoolCore(t *testing.T) {
+	first, second := egressProfileID, egressOtherID
+	declared := append(append([]string{}, coreFeaturesOnly...), FeatureEgressProxy, FeatureEgressProxyPool)
+	db := routingSnapshotDB(nil, nil, declared, true)
+	baseRow, baseRows := db.row, db.rows
+	db.row = func(q string, args []any) fakeRow {
+		switch {
+		case strings.Contains(q, "from egress_proxies"):
+			return fakeRow{err: pgx.ErrNoRows}
+		case strings.Contains(q, "jsonb_agg"):
+			keys, models, entries, capabilities := egressSnapshotRows(egressWorld{proxyID: first, bound: true})
+			entries = json.RawMessage(strings.Replace(
+				strings.Replace(string(entries), `["`+first+`"]`, `["`+first+`","`+second+`"]`, 1),
+				`"sticky"`, `"lru"`, 1))
+			return fakeRow{values: []any{keys, models, entries, capabilities}}
+		}
+		return baseRow(q, args)
+	}
+	db.rows = func(q string, args []any) [][]any {
+		switch {
+		case strings.Contains(q, "retired_at is not null"):
+			return nil
+		case strings.Contains(q, "from egress_proxies"):
+			return [][]any{{first, true, "ready", 15001}, {second, true, "ready", 15002}}
+		}
+		return baseRows(q, args)
+	}
+	snapshot := buildEgressSnapshot(t, db)
+	if err := ValidateSnapshot(snapshot.Body); err != nil {
+		t.Fatalf("published pool snapshot rejected: %v", err)
+	}
+	if err := RequireSnapshotFeatures(declared, snapshot.Body); err != nil {
+		t.Fatalf("pool snapshot violates declared features: %v", err)
+	}
+	body := egressBody(t, snapshot.Body)
+	if len(body.Upstreams) != 1 {
+		t.Fatalf("upstreams = %+v", body.Upstreams)
+	}
+	u := body.Upstreams[0]
+	if len(u.EgressProxyIDs) != 2 || u.EgressProxyIDs[0] != first || u.EgressProxyIDs[1] != second || u.EgressSelection != "lru" || u.EgressProxyID != nil {
+		t.Fatalf("wire pool shape = %+v", u)
+	}
+	if len(body.Proxies) != 2 || !body.Features[FeatureEgressProxy] || !body.Features[FeatureEgressProxyPool] {
+		t.Fatalf("wire proxies/features = %+v / %+v", body.Proxies, body.Features)
+	}
+}
+
+// A core without the pool capability must lose a multi-member pool entirely:
+// publishing one member, or direct egress, would change the administrator's
+// routing.
 func TestSnapshotEgressDropsMultiMemberPoolForNonPoolCore(t *testing.T) {
 	first, second := egressProfileID, egressOtherID
 	c := &configBody{
@@ -460,14 +510,19 @@ func TestValidateSnapshotEgressRejections(t *testing.T) {
 		proxyA = `{"id":"0193f0c2-7b1a-7c3e-9f00-0000000000e1","endpoint":"socks5h://xray:15001","enabled":true}`
 		upA    = `{"id":"0193f0c2-7b1a-7c3e-9f00-0000000000e2","name":"mock","base_url":"https://mock.example.com","auth_style":"bearer","api_key":"sk","enabled":true,"egress_proxy_id":"0193f0c2-7b1a-7c3e-9f00-0000000000e1"}`
 		upNoB  = `{"id":"0193f0c2-7b1a-7c3e-9f00-0000000000e2","name":"mock","base_url":"https://mock.example.com","auth_style":"bearer","api_key":"sk","enabled":true}`
+		upPool = `{"id":"0193f0c2-7b1a-7c3e-9f00-0000000000e2","name":"mock","base_url":"https://mock.example.com","auth_style":"bearer","api_key":"sk","enabled":true,"egress_proxy_ids":["0193f0c2-7b1a-7c3e-9f00-0000000000e1"],"egress_selection":"lru"}`
 	)
 	on := `{"egress_proxy":true}`
+	poolOn := `{"egress_proxy":true,"egress_proxy_pool":true}`
 	off := `{"egress_proxy":false}`
 	absent := `{}`
 
 	valid := egressValidationBody(on, `[`+proxyA+`]`, `[`+upA+`]`)
 	if err := ValidateSnapshot(valid); err != nil {
 		t.Fatalf("valid egress snapshot rejected: %v", err)
+	}
+	if err := ValidateSnapshot(egressValidationBody(poolOn, `[`+proxyA+`]`, `[`+upPool+`]`)); err != nil {
+		t.Fatalf("valid pool snapshot rejected: %v", err)
 	}
 
 	for _, tc := range []struct {
@@ -491,6 +546,13 @@ func TestValidateSnapshotEgressRejections(t *testing.T) {
 		{"feature absent", egressValidationBody(absent, `[`+proxyA+`]`, `[`+upA+`]`), "egress_proxies"},
 		{"binding without feature", egressValidationBody(absent, `[]`, `[`+upA+`]`), "upstreams[0].egress_proxy_id"},
 		{"binding feature false", egressValidationBody(off, `[]`, `[`+upA+`]`), "upstreams[0].egress_proxy_id"},
+		{"pool without pool feature", egressValidationBody(on, `[`+proxyA+`]`, `[`+upPool+`]`), "upstreams[0].egress_proxy_ids"},
+		{"selection without pool feature", egressValidationBody(on, `[`+proxyA+`]`, `[{"id":"0193f0c2-7b1a-7c3e-9f00-0000000000e2","name":"mock","base_url":"https://mock.example.com","auth_style":"bearer","api_key":"sk","enabled":true,"egress_selection":"lru"}]`), "upstreams[0].egress_selection"},
+		{"both binding shapes", egressValidationBody(poolOn, `[`+proxyA+`]`, `[{"id":"0193f0c2-7b1a-7c3e-9f00-0000000000e2","name":"mock","base_url":"https://mock.example.com","auth_style":"bearer","api_key":"sk","enabled":true,"egress_proxy_id":"0193f0c2-7b1a-7c3e-9f00-0000000000e1","egress_proxy_ids":["0193f0c2-7b1a-7c3e-9f00-0000000000e1"]}]`), "upstreams[0]"},
+		{"duplicate pool member", egressValidationBody(poolOn, `[`+proxyA+`]`, `[{"id":"0193f0c2-7b1a-7c3e-9f00-0000000000e2","name":"mock","base_url":"https://mock.example.com","auth_style":"bearer","api_key":"sk","enabled":true,"egress_proxy_ids":["0193f0c2-7b1a-7c3e-9f00-0000000000e1","0193f0c2-7b1a-7c3e-9f00-0000000000e1"]}]`), "upstreams[0].egress_proxy_ids"},
+		{"dangling pool member", egressValidationBody(poolOn, `[`+proxyA+`]`, `[{"id":"0193f0c2-7b1a-7c3e-9f00-0000000000e2","name":"mock","base_url":"https://mock.example.com","auth_style":"bearer","api_key":"sk","enabled":true,"egress_proxy_ids":["0193f0c2-7b1a-7c3e-9f00-0000000000e9"]}]`), "upstreams[0].egress_proxy_ids"},
+		{"uppercase pool member", egressValidationBody(poolOn, `[`+proxyA+`]`, `[{"id":"0193f0c2-7b1a-7c3e-9f00-0000000000e2","name":"mock","base_url":"https://mock.example.com","auth_style":"bearer","api_key":"sk","enabled":true,"egress_proxy_ids":["0193F0C2-7B1A-7C3E-9F00-0000000000E1"]}]`), "upstreams[0].egress_proxy_ids"},
+		{"unknown selection", egressValidationBody(poolOn, `[`+proxyA+`]`, `[{"id":"0193f0c2-7b1a-7c3e-9f00-0000000000e2","name":"mock","base_url":"https://mock.example.com","auth_style":"bearer","api_key":"sk","enabled":true,"egress_proxy_ids":["0193f0c2-7b1a-7c3e-9f00-0000000000e1"],"egress_selection":"weighted"}]`), "upstreams[0].egress_selection"},
 		{"misspelled binding", egressValidationBody(on, `[]`, `[{"id":"0193f0c2-7b1a-7c3e-9f00-0000000000e2","name":"mock","base_url":"https://mock.example.com","auth_style":"bearer","api_key":"sk","enabled":true,"egressProxyId":"0193f0c2-7b1a-7c3e-9f00-0000000000e1"}]`), "upstreams[0].egressProxyId"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

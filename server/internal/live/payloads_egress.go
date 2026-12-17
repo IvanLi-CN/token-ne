@@ -268,6 +268,31 @@ func (h *Hub) buildUpstreams(ctx context.Context, active ActivePayload) (any, er
 		names[p.ID] = p.Name
 		effective[p.ID] = p.Effective
 	}
+	// A retired member stays in the pool until an administrator removes it.
+	// Resolve those rows too so the card shows a name and disabled state rather
+	// than an empty placeholder.
+	var retired []string
+	checked := map[string]bool{}
+	for _, u := range upstreams {
+		for _, id := range u.EgressProxyIDs {
+			if _, ok := names[id]; !ok && !checked[id] {
+				checked[id] = true
+				retired = append(retired, id)
+			}
+		}
+	}
+	if len(retired) > 0 {
+		rows, err := h.q.EgressProxyMembers(ctx, retired)
+		if err != nil {
+			return nil, err
+		}
+		for id, p := range rows {
+			state := p.RuntimeState
+			runtime[id] = &state
+			names[id] = p.Name
+			effective[id] = p.Effective
+		}
+	}
 	byID := map[string]store.LiveUpstreamStat{}
 	for _, s := range stats {
 		byID[s.UpstreamID] = s

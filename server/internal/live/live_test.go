@@ -130,7 +130,23 @@ func (f *fakeQueries) RecordedRoutes(context.Context, []string) (map[string]stor
 	return f.recordedRoutes, f.err
 }
 func (f *fakeQueries) EgressProxies(context.Context) ([]store.EgressProxy, error) {
-	return append([]store.EgressProxy{}, f.proxies...), f.err
+	// The real store hides retired profiles from the panel; members are read
+	// through EgressProxyMembers instead.
+	out := []store.EgressProxy{}
+	for _, p := range f.proxies {
+		if p.RetiredAt == nil {
+			out = append(out, p)
+		}
+	}
+	return out, f.err
+}
+
+func (f *fakeQueries) EgressProxyMembers(_ context.Context, ids []string) (map[string]store.EgressProxy, error) {
+	out := make(map[string]store.EgressProxy, len(ids))
+	for _, p := range f.proxies {
+		out[p.ID] = p
+	}
+	return out, f.err
 }
 
 // A window that holds more terminal events than one tick reads must say so:
@@ -990,6 +1006,38 @@ func TestUpstreamCardCarriesEgressPoolMembers(t *testing.T) {
 	}
 	if out.Upstreams[1].EgressProxies == nil || len(out.Upstreams[1].EgressProxies) != 0 {
 		t.Fatalf("direct upstream members = %#v, want empty non-nil slice", out.Upstreams[1].EgressProxies)
+	}
+}
+
+// A retired member stays in the pool until an administrator removes it. The card
+// must keep showing its name and disabled state instead of a blank placeholder
+// that an operator cannot act on.
+func TestUpstreamCardShowsRetiredPoolMember(t *testing.T) {
+	now := time.Now().UTC()
+	upstream := "0193f0c2-7b1a-7c3e-9f00-000000000045"
+	live, retired := "0193f0c2-7b1a-7c3e-9f00-000000000046", "0193f0c2-7b1a-7c3e-9f00-000000000047"
+	retiredAt := now.Add(-time.Hour)
+	f := &fakeQueries{
+		proxies: []store.EgressProxy{
+			{ID: live, Name: "proxy-live", RuntimeState: "ready", Effective: true},
+			{ID: retired, Name: "proxy-retired", RuntimeState: "disabled", RetiredAt: &retiredAt},
+		},
+		upstreams: []store.Upstream{{
+			ID: upstream, Name: "up", Enabled: true, Tier: store.TierStandard,
+			EgressProxyIDs: []string{live, retired}, Models: []store.Capability{{Tier: nil}},
+		}},
+	}
+	h := NewHub(Options{Queries: f, Now: func() time.Time { return now }})
+	payload, err := h.buildUpstreams(context.Background(), ActivePayload{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	members := payload.(UpstreamsPayload).Upstreams[0].EgressProxies
+	if len(members) != 2 {
+		t.Fatalf("pool members = %+v", members)
+	}
+	if members[1].ID != retired || members[1].Name != "proxy-retired" || members[1].RuntimeState == nil || *members[1].RuntimeState != "disabled" || members[1].Effective {
+		t.Fatalf("retired member = %+v", members[1])
 	}
 }
 

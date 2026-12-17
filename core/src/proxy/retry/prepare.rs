@@ -15,6 +15,7 @@ use crate::{
     server::api_error,
 };
 use axum::{http::StatusCode, response::Response};
+use std::borrow::Cow;
 use std::time::Duration;
 use tokio::time::Instant;
 
@@ -40,11 +41,15 @@ pub(super) struct Attempt<'a> {
 }
 
 impl<'a> Session<'a> {
-    /// 选路与记账共用的作用域：load_balance 用亲和键，其余与缺键时用上游 id。
-    fn egress_scope<'b>(&'b self, upstream: &'b Upstream) -> Option<&'b str> {
+    /// 选路与记账共用的作用域：sticky/lru 是上游 id；load_balance 是
+    /// `(上游 id, 亲和键)`，两者缺一都会让换候选时不同上游互相覆盖绑定。
+    fn egress_scope<'b>(&'b self, upstream: &'b Upstream) -> Option<Cow<'b, str>> {
         match upstream.egress_selection() {
-            EgressSelection::LoadBalance => self.egress_scope.as_deref(),
-            _ => Some(upstream.id.as_str()),
+            EgressSelection::LoadBalance => self
+                .egress_scope
+                .as_deref()
+                .map(|key| Cow::Owned(egress::balance_scope(upstream.id.as_str(), key))),
+            _ => Some(Cow::Borrowed(upstream.id.as_str())),
         }
     }
 
@@ -61,7 +66,7 @@ impl<'a> Session<'a> {
         }
         match self.egress.pick(
             upstream.egress_selection(),
-            self.egress_scope(upstream),
+            self.egress_scope(upstream).as_deref(),
             &members,
         ) {
             Some(proxy) => Ok(Some(proxy)),
@@ -75,6 +80,9 @@ impl<'a> Session<'a> {
         candidate: Candidate<'a>,
         observation: &mut Observation,
     ) -> Result<Attempt<'a>, PrepareFailure> {
+        // 出口探测先于任何记账：跳过该候选时，attempt 计数、上游归因与
+        // attempt_log 都必须保持上一次尝试的状态。
+        let probe = self.egress_probe(&candidate)?;
         // Upstream error detail belongs to the terminal attempt. Clear it
         // before any early return so a local conversion error cannot inherit
         // the previous attempt's upstream detail.
@@ -185,7 +193,6 @@ impl<'a> Session<'a> {
         });
         observation.facts.upstream_id = Some(candidate.upstream.id.clone());
         // 出口归因在尝试开始时确定：终态只记录产生它的那次尝试的出口。
-        let probe = self.egress_probe(&candidate)?;
         observation.facts.egress_proxy_id = probe.map(|binding| binding.id.clone());
         observation.facts.upstream_model = Some(mapped.to_owned());
         if self.config.features.route_trace {
@@ -293,7 +300,9 @@ impl<'a> Session<'a> {
         // 代理侧失败按 (作用域, 成员) 记账；出口在这次尝试开始时已确定。
         let proxy = attempt.probe;
         let upstream = attempt.candidate.upstream;
-        let scope = self.egress_scope(upstream).unwrap_or(upstream.id.as_str());
+        let scope = self
+            .egress_scope(upstream)
+            .unwrap_or(Cow::Borrowed(upstream.id.as_str()));
         let request_id = self
             .parts
             .headers
@@ -321,7 +330,7 @@ impl<'a> Session<'a> {
             Ok(received) => {
                 if let Some(proxy) = proxy {
                     // 一次完整往返抵消之前的连续失败。
-                    self.egress.record_success(scope, &proxy.id);
+                    self.egress.record_success(scope.as_ref(), &proxy.id);
                 }
                 observation.facts.attempt_ttfb = Some(attempt.started.elapsed());
                 if let Some(last) = observation.facts.attempt_log.last_mut() {
@@ -346,7 +355,7 @@ impl<'a> Session<'a> {
                     )
                 {
                     // 只有发出上游字节之前的失败才算代理侧：连续两次才换成员。
-                    self.egress.record_failure(scope, &proxy.id);
+                    self.egress.record_failure(scope.as_ref(), &proxy.id);
                 }
                 if let Some(last) = observation.facts.attempt_log.last_mut() {
                     last.http_status = failure.upstream;

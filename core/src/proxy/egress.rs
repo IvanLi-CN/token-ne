@@ -4,6 +4,7 @@
 //! 池非空时永不回退直连，单个成员不可用只让它退出选择窗口。
 mod pool;
 pub use pool::EgressSelector;
+pub(crate) use pool::balance_scope;
 
 use crate::config::{Config, EgressProxy, Upstream};
 use std::time::Duration;

@@ -32,6 +32,15 @@ describe("live upstream egress pools", () => {
     expect(egressPoolLabel(pool)).toBe("不可用");
   });
 
+  it("keeps an administrative disable neutral instead of reporting a fault", () => {
+    const disabled = [member("a", { runtime_state: "disabled", effective: false })];
+    expect(egressPoolTone(disabled)).toBe("neutral");
+    expect(egressPoolLabel(disabled)).toBe("停用");
+    const pending = [member("b", { runtime_state: "pending", effective: false })];
+    expect(egressPoolTone(pending)).toBe("neutral");
+    expect(egressPoolLabel(pending)).toBe("待生效");
+  });
+
   it("keeps an unknown runtime state readable", () => {
     expect(egressPoolLabel([member("a", { runtime_state: null })])).toBe("未知");
     expect(egressPoolTone([])).toBe("neutral");

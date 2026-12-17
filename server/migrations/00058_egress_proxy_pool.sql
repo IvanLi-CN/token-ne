@@ -22,6 +22,20 @@ drop index if exists upstreams_egress_proxy;
 alter table upstreams drop column egress_proxy_id;
 
 -- +goose Down
+-- Rolling back folds a multi-member pool into its lowest proxy_id, which
+-- silently drops members and the selection policy. Refuse instead of losing
+-- bindings; reduce each pool to one member before downgrading.
+-- +goose StatementBegin
+do $$
+begin
+  if exists (
+    select 1 from upstream_egress_proxies
+    group by upstream_id having count(*) > 1
+  ) then
+    raise exception 'rollback would drop multi-member egress proxy pools; reduce each upstream to one member first';
+  end if;
+end $$;
+-- +goose StatementEnd
 alter table upstreams add column egress_proxy_id uuid references egress_proxies(id) on delete restrict;
 update upstreams u set egress_proxy_id = pick.proxy_id
   from (

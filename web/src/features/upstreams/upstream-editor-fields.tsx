@@ -408,6 +408,10 @@ export function UpstreamEgressSection({
     .map((id) => rows.find((proxy) => proxy.id === id))
     .filter((proxy): proxy is EgressProxy => proxy !== undefined);
   const unavailable = members.filter((proxy) => !egressAvailable(proxy));
+  // 退役成员不再出现在列表里，但连接行还保留着：必须让管理员看见它并
+  // 知道该成员已不再承接请求，而不是把它当成未知 id。
+  const missing = value.filter((id) => !rows.some((proxy) => proxy.id === id));
+  const allUnavailable = value.length > 0 && unavailable.length + missing.length >= value.length;
   return (
     <section className="grid gap-3" aria-label="出站代理池选择">
       <div>
@@ -460,10 +464,15 @@ export function UpstreamEgressSection({
           {unavailable.length > 0 && (
             <p role="status" className="text-sm text-[var(--warning)]">
               {`成员 ${unavailable.map((proxy) => `「${proxy.name}」`).join("、")} 当前不可用（${unavailable.map(egressUnavailableReason).join("；")}）。${
-                unavailable.length === members.length
+                allUnavailable
                   ? "该上游因此没有候选，不会回退直连。"
                   : "保存仍然允许，但只有其余成员承接请求。"
               }`}
+            </p>
+          )}
+          {missing.length > 0 && (
+            <p role="status" className="text-sm text-[var(--warning)]">
+              {`成员 ${missing.map((id) => `「${id}」`).join("、")} 已退役或不存在，绑定保留但不再承接请求。${allUnavailable ? "该上游因此没有候选，不会回退直连。" : ""}`}
             </p>
           )}
           <p className="muted text-sm">

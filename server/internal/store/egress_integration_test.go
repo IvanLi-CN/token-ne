@@ -509,6 +509,57 @@ func TestUpstreamEgressBindingIntegration(t *testing.T) {
 	}
 }
 
+// A retired member stays in the join table as the tombstone that makes the
+// snapshot fail closed, and the edit form round-trips it unchanged. Saving the
+// upstream again must therefore succeed while adding a retired member to a
+// different upstream stays a field error.
+func TestRetiredEgressMemberRoundTripIntegration(t *testing.T) {
+	f := newEgressFixture(t)
+	created, e := f.store.SaveEgressProxy(f.ctx, f.profile("egress-ret-"+uuid.NewString()[:8], nil), true, f.ports, f.audit)
+	if e != nil {
+		t.Fatal(e)
+	}
+	upstream := Upstream{ID: uuid.NewString(), Name: "egress-ret-upstream-" + uuid.NewString()[:8], Kind: "api_key", BaseURL: "https://example.test", AuthStyle: "bearer",
+		Hint: "hint", Enabled: true, Connect: 10000, FirstByte: 90000, Idle: 300000,
+		Ciphertext: []byte("cipher"), Nonce: make([]byte, 12), EgressProxyIDs: []string{created.ID}}
+	saved, e := f.store.SaveUpstreamWithPort(f.ctx, upstream, true, f.ports, f.audit, true)
+	if e != nil {
+		t.Fatal(e)
+	}
+	t.Cleanup(func() {
+		cleanup, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		_, _ = f.store.Pool.Exec(cleanup, "delete from upstreams where id=$1", saved.ID)
+	})
+	if _, e = f.store.RetireEgressProxy(f.ctx, created.ID, nil, f.audit); e != nil {
+		t.Fatalf("retire: %v", e)
+	}
+	read, e := f.store.Upstream(f.ctx, saved.ID)
+	if e != nil || len(read.EgressProxyIDs) != 1 || read.EgressProxyIDs[0] != created.ID {
+		t.Fatalf("retired member vanished from read: %+v %v", read, e)
+	}
+	var revision int64
+	if e = f.store.Pool.QueryRow(f.ctx, "select capabilities_revision from upstreams where id=$1", saved.ID).Scan(&revision); e != nil {
+		t.Fatal(e)
+	}
+	saved.EgressProxyIDs = read.EgressProxyIDs
+	if updated, _, e := f.store.SaveUpstreamPhaseTwo(f.ctx, saved, revision, f.audit, true); e != nil || len(updated.EgressProxyIDs) != 1 {
+		t.Fatalf("round-trip save: %+v %v", updated, e)
+	}
+	other := upstream
+	other.ID = uuid.NewString()
+	other.Name = "egress-ret-other-" + uuid.NewString()[:8]
+	t.Cleanup(func() {
+		cleanup, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		_, _ = f.store.Pool.Exec(cleanup, "delete from upstreams where id=$1", other.ID)
+	})
+	var field *FieldError
+	if _, e := f.store.SaveUpstreamWithPort(f.ctx, other, true, f.ports, f.audit, true); !errors.As(e, &field) || field.Path != "egress_proxy_ids" {
+		t.Fatalf("adding retired member = %v, want field error", e)
+	}
+}
+
 func TestEnsureEgressPortIsIdempotentIntegration(t *testing.T) {
 	f := newEgressFixture(t)
 	p := f.profile("egress-ensure-"+uuid.NewString()[:8], nil)
