@@ -4,10 +4,10 @@
 
 ## Decision
 
-- 新增连接表 `upstream_egress_proxies(upstream_id, proxy_id, used_at)`，迁移后删除 `upstreams.egress_proxy_id`。**出站代理池**为空表示直连；直连不是池成员；池非空的上游永不回退直连。
+- 新增连接表 `upstream_egress_proxies(upstream_id, proxy_id)`，迁移后删除 `upstreams.egress_proxy_id`。**出站代理池**为空表示直连；直连不是池成员；池非空的上游永不回退直连。
 - 上游新增 `egress_selection`，取值 `sticky`（默认）、`lru`、`load_balance`：
   - `sticky`：上游全局作用域，选定后一直使用，代理侧连续失败 2 次才换。
-  - `lru`：上游全局作用域，每条请求取最久未用的可用成员（按 `used_at`，并列按稳定 id）。
+  - `lru`：上游全局作用域，每条请求取最久未用的可用成员（按 core 本地的最近使用时间，并列按稳定 id）。
   - `load_balance`：会话作用域（**Affinity key**），新会话取最久未用成员后为该会话粘住，本会话连续失败 2 次才换。
 - 三者都以 LRU 时间戳挑起点。不引入手工顺序、权重或健康评分；「优先 A 再 B」是档位语义，不属于这一层。
 - 只有**代理侧失败**计入连续计数：SOCKS5 握手失败、`407`、建连超时、隧道重置，即发出任何上游请求字节之前可归因于代理的失败；上游返回的 `4xx`/`5xx` 不计。成功一次清零，阈值连续 2 次。

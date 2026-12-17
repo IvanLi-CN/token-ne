@@ -344,7 +344,7 @@ export interface LiveUpstreamCard {
 export interface LiveUpstreamEgressMember {
   id: string;
   name: string;
-  runtime_state: EgressRuntimeState;
+  runtime_state: EgressRuntimeState | null;
   effective: boolean;
 }
 

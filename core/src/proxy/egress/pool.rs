@@ -20,7 +20,7 @@ const STRIKES: u32 = 2;
 const STRIKES_MEMORY: Duration = MAX_COOLDOWN;
 /// 连续失败计数这么久没有新失败就作废，不能永久占位。
 const STRIKES_IDLE: Duration = Duration::from_secs(600);
-/// 亲和键作用域的上界；超过即整表清空，避免无界增长。
+/// 亲和键作用域的上界；超过后逐键淘汰最久未用的绑定，避免无界增长。
 const MAX_SCOPES: usize = 8192;
 
 #[derive(Clone, Copy)]
@@ -41,8 +41,8 @@ struct Inner {
     used: HashMap<String, Instant>,
     /// 上游 id → 粘住的成员。
     sticky: HashMap<String, String>,
-    /// 亲和键 → 粘住的成员。
-    balanced: HashMap<String, String>,
+    /// 亲和键 → 粘住的成员与最后一次使用时间（用于逐键淘汰）。
+    balanced: HashMap<String, (String, Instant)>,
     /// 作用域 → 成员 → 连续代理侧失败次数。
     strikes: HashMap<String, HashMap<String, Strikes>>,
     /// 成员 id → 冷却。
@@ -133,7 +133,9 @@ impl EgressSelector {
         inner.sweep(now);
         let remembered = match (selection, scope) {
             (EgressSelection::Sticky, Some(scope)) => inner.sticky.get(scope),
-            (EgressSelection::LoadBalance, Some(scope)) => inner.balanced.get(scope),
+            (EgressSelection::LoadBalance, Some(scope)) => {
+                inner.balanced.get(scope).map(|(id, _)| id)
+            }
             _ => None,
         }
         .and_then(|id| members.iter().position(|proxy| proxy.id == **id));
@@ -152,10 +154,20 @@ impl EgressSelector {
                 remember(scope, &picked.id, &mut inner.sticky)
             }
             (EgressSelection::LoadBalance, Some(scope)) => {
-                if inner.balanced.len() >= MAX_SCOPES {
-                    inner.balanced.clear();
+                if !inner.balanced.contains_key(scope) && inner.balanced.len() >= MAX_SCOPES {
+                    // 逐键淘汰最久未用的绑定：整表清空会让其他会话的出口一起漂移。
+                    if let Some(oldest) = inner
+                        .balanced
+                        .iter()
+                        .min_by_key(|(_, (_, last))| *last)
+                        .map(|(key, _)| key.clone())
+                    {
+                        inner.balanced.remove(&oldest);
+                    }
                 }
-                remember(scope, &picked.id, &mut inner.balanced);
+                inner
+                    .balanced
+                    .insert(scope.to_owned(), (picked.id.clone(), now));
             }
             _ => {}
         }
@@ -195,7 +207,10 @@ impl EgressSelector {
         true
     }
 
-    /// 一次完整成功清零该 (作用域, 成员) 的连续失败计数并退出冷却。
+    /// 一次完整成功清零该 (作用域, 成员) 的连续失败计数。
+    ///
+    /// 冷却交给计时到期：在途成功不得提前解冻或抹掉退避阶梯，否则持续坏掉的
+    /// 成员每逢并发请求成功就能重新从 60 秒开始。
     pub fn record_success(&self, scope: &str, proxy_id: &str) {
         let Ok(mut inner) = self.inner.lock() else {
             return;
@@ -210,7 +225,6 @@ impl EgressSelector {
         {
             inner.strikes.remove(scope);
         }
-        inner.cooldown.remove(proxy_id);
     }
 }
 
@@ -380,6 +394,36 @@ mod tests {
         assert!(!selector.record_failure("one", "a"));
         // 另一个作用域的首败不能借上一个作用域的计数触发冷却。
         assert!(!selector.record_failure("two", "a"));
+    }
+
+    #[test]
+    fn a_success_does_not_end_a_cooldown() {
+        let proxies = [proxy("a", true)];
+        let selector = EgressSelector::new();
+        assert!(!selector.record_failure("up", "a"));
+        assert!(selector.record_failure("up", "a"));
+        // 已发出请求的在途成功不能提前解冻成员，也不能抹掉退避阶梯。
+        selector.record_success("up", "a");
+        let inner = selector.inner.lock().unwrap();
+        assert!(inner.cooling("a", Instant::now()));
+        assert_eq!(inner.cooldown["a"].strikes, 1);
+        drop(inner);
+        assert!(selector.exhausted(&pool(&proxies)));
+    }
+
+    #[test]
+    fn load_balance_evicts_one_key_at_the_cap() {
+        let proxies = [proxy("a", true), proxy("b", true)];
+        let members = pool(&proxies);
+        let selector = EgressSelector::new();
+        for i in 0..MAX_SCOPES + 4 {
+            let key = format!("k{i}");
+            selector.pick(EgressSelection::LoadBalance, Some(&key), &members);
+        }
+        let inner = selector.inner.lock().unwrap();
+        // 超出上限只逐键淘汰，表大小受限且最新的键仍存在。
+        assert_eq!(inner.balanced.len(), MAX_SCOPES);
+        assert!(inner.balanced.contains_key(&format!("k{}", MAX_SCOPES + 3)));
     }
 
     #[test]

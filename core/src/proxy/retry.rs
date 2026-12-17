@@ -4,6 +4,7 @@ mod prepare;
 mod setup;
 
 use self::deliver::{AfterFailure, Delivery};
+use self::prepare::PrepareFailure;
 use self::setup::Session;
 use super::{
     attempt::{self, Failure, PROTOCOL_ERROR, UpstreamResponse},
@@ -95,7 +96,8 @@ impl<'a> Session<'a> {
             }
             let attempt = match self.prepare(candidate, &mut observation).await {
                 Ok(attempt) => attempt,
-                Err(response) => break *response,
+                Err(PrepareFailure::Respond(response)) => break *response,
+                Err(PrepareFailure::Skip) => continue,
             };
             let conversion = attempt.conversion;
             let (mut upstream, failure) = self.exchange(attempt, &mut observation).await;

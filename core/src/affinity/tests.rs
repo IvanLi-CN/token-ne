@@ -25,7 +25,7 @@ fn upstream(id: &str) -> Upstream {
         wire_protocol: None,
         egress_proxy_id: None,
         egress_proxy_ids: Vec::new(),
-        egress_selection: crate::config::EgressSelection::Sticky,
+        egress_selection: None,
         request_compression_algorithm: Default::default(),
         image_max_attempts: 1,
         compatibility: None,

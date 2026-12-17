@@ -845,7 +845,7 @@ func (a *API) testUpstream(w http.ResponseWriter, r *http.Request) {
 		req.Header.Set("x-api-key", key)
 	}
 	// The test must exercise the same egress the request path would use.
-	tr, trErr := a.upstreamTransport(r.Context(), u, policy.AllowInsecure)
+	tr, member, trErr := a.upstreamTransport(r.Context(), u, policy.AllowInsecure)
 	if trErr != nil {
 		fail(w, r, 503, "no_upstream_available", "bound egress proxy is unavailable", nil)
 		return
@@ -876,7 +876,11 @@ func (a *API) testUpstream(w http.ResponseWriter, r *http.Request) {
 		storageError(w, r, e, "")
 		return
 	}
-	writeJSON(w, 200, map[string]any{"ok": ok, "status": status, "duration_ms": time.Since(start).Milliseconds(), "error": summary})
+	payload := map[string]any{"ok": ok, "status": status, "duration_ms": time.Since(start).Milliseconds(), "error": summary}
+	if member != "" {
+		payload["egress_proxy_id"] = member
+	}
+	writeJSON(w, 200, payload)
 }
 
 // DNS is validated when storing a public upstream; the transport revalidates and pins each connection.

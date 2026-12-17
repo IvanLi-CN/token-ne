@@ -762,6 +762,12 @@ func TestUpstreamEgressBinding(t *testing.T) {
 		t.Fatalf("invalid uuid: %d %s", w.Code, w.Body.String())
 	}
 
+	// 同一成员不能在池里重复。
+	w = request(e.h, e.cfg, e.cookie, "PUT", "/api/upstreams/"+upstreamID, `{"name":"u"`+base+`,"egress_proxy_ids":["`+proxyID+`","`+proxyID+`"],"capabilities_revision":1,"image_max_attempts":1}`)
+	if w.Code != 422 || !strings.Contains(w.Body.String(), `"path":"egress_proxy_ids"`) {
+		t.Fatalf("duplicate member: %d %s", w.Code, w.Body.String())
+	}
+
 	// 未知策略带上自己的路径，不被静默改写成默认值。
 	w = request(e.h, e.cfg, e.cookie, "PUT", "/api/upstreams/"+upstreamID, `{"name":"u"`+base+`,"egress_proxy_ids":["`+proxyID+`"],"egress_selection":"round_robin","capabilities_revision":1,"image_max_attempts":1}`)
 	if w.Code != 422 || !strings.Contains(w.Body.String(), `"path":"egress_selection"`) {
@@ -1004,7 +1010,28 @@ func TestUpstreamTransportFailsClosedForRetiredProfile(t *testing.T) {
 		t.Fatalf("retire: %d %s", w.Code, w.Body.String())
 	}
 	a := newAPI(e.cfg, e.repo)
-	if _, err := a.upstreamTransport(context.Background(), store.Upstream{ID: uuid.NewString(), EgressProxyIDs: []string{id}}, false); !errors.Is(err, errEgressUnavailable) {
+	if _, _, err := a.upstreamTransport(context.Background(), store.Upstream{ID: uuid.NewString(), EgressProxyIDs: []string{id}}, false); !errors.Is(err, errEgressUnavailable) {
 		t.Fatalf("retired binding transport = %v, want errEgressUnavailable", err)
+	}
+}
+
+func TestUpstreamTransportPicksFirstUsableMemberByStableID(t *testing.T) {
+	e := newEgressHarness(t, EgressOptions{})
+	low, high := "0193f0c2-7b1a-7c3e-9f00-0000000000a1", "0193f0c2-7b1a-7c3e-9f00-0000000000a2"
+	e.repo.proxies[high] = store.EgressProxy{ID: high, Name: "high", Enabled: true, Effective: true, RuntimeState: "ready", InboundPort: 15002}
+	e.repo.proxies[low] = store.EgressProxy{ID: low, Name: "low", Enabled: true, Effective: true, RuntimeState: "ready", InboundPort: 15001}
+	a := newAPI(e.cfg, e.repo)
+	// 数组逆序给出成员：仍按稳定 ID 取最小的可用成员，数组顺序不是优先级。
+	_, member, err := a.upstreamTransport(context.Background(), store.Upstream{ID: uuid.NewString(), EgressProxyIDs: []string{high, low}}, false)
+	if err != nil || member != low {
+		t.Fatalf("member = %q err = %v, want %q", member, err, low)
+	}
+	// 最小成员不可用时退到下一个可用成员。
+	lowProxy := e.repo.proxies[low]
+	lowProxy.Effective = false
+	e.repo.proxies[low] = lowProxy
+	_, member, err = a.upstreamTransport(context.Background(), store.Upstream{ID: uuid.NewString(), EgressProxyIDs: []string{high, low}}, false)
+	if err != nil || member != high {
+		t.Fatalf("fallback member = %q err = %v, want %q", member, err, high)
 	}
 }

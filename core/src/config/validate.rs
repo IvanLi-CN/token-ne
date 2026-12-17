@@ -672,6 +672,12 @@ impl Config {
                 require(self.features.egress_proxy, &path)?;
                 require(self.egress_proxies.iter().any(|p| p.id == *id), &path)?;
             }
+            // 选择策略属于池形状；未声明池能力时不得携带，连显式 `sticky`
+            // 也不行，否则旧核心会忽略一个它无法执行的字段。
+            if upstream.egress_selection.is_some() {
+                let path = format!("upstreams[{i}].egress_selection");
+                require(self.features.egress_proxy_pool, &path)?;
+            }
             if upstream.egress_proxy_ids.is_empty() {
                 continue;
             }

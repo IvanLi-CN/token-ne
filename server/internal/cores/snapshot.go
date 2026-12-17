@@ -520,30 +520,24 @@ func (c *configBody) dropBound(removed map[string]bool) error {
 	return nil
 }
 
-// retiredBound reports the upstreams that still bind a retired profile. A
-// retired profile leaves the Xray desired state and releases its port, so it
-// cannot be referenced by a snapshot endpoint.
-func retiredBound(ctx context.Context, tx pgx.Tx, c *configBody, ids []string) (map[string]bool, error) {
+// retiredProfiles reports which of the given profiles are retired. A retired
+// profile leaves the Xray desired state and releases its port, so it cannot be
+// referenced by a snapshot endpoint.
+func retiredProfiles(ctx context.Context, tx pgx.Tx, ids []string) (map[string]bool, error) {
 	rows, e := tx.Query(ctx, `select id::text from egress_proxies where id = any($1::uuid[]) and retired_at is not null`, ids)
 	if e != nil {
 		return nil, e
 	}
 	defer rows.Close()
-	removed := map[string]bool{}
+	retired := map[string]bool{}
 	for rows.Next() {
 		var id string
 		if e = rows.Scan(&id); e != nil {
 			return nil, e
 		}
-		for _, u := range c.Upstreams {
-			for _, member := range poolMembers(u) {
-				if member == id {
-					removed[u.ID] = true
-				}
-			}
-		}
+		retired[id] = true
 	}
-	return removed, rows.Err()
+	return retired, rows.Err()
 }
 
 // egressSection projects the egress bindings into the snapshot. It is the
@@ -560,6 +554,13 @@ func retiredBound(ctx context.Context, tx pgx.Tx, c *configBody, ids []string) (
 //     and no entry for a profile nothing binds. A previous snapshot's entries
 //     are never carried over.
 func (s *Snapshots) egressSection(ctx context.Context, tx pgx.Tx, instance string, c *configBody) (bool, error) {
+	// 只有池非空的上游才需要选择策略：直连上游永远清空它，未声明池能力的 core
+	// 因此不会收到一个它无法执行的字段（schema 与发布前能力断言都禁止它）。
+	for i := range c.Upstreams {
+		if len(poolMembers(c.Upstreams[i])) == 0 {
+			c.Upstreams[i].EgressSelection = ""
+		}
+	}
 	bound := c.egressIDs()
 	if len(bound) == 0 {
 		// No binding: the array stays absent, so a deployment without bindings
@@ -568,16 +569,41 @@ func (s *Snapshots) egressSection(ctx context.Context, tx pgx.Tx, instance strin
 	}
 	boundIDs := sortedIDs(bound)
 	// A retired profile leaves the Xray desired state and releases its port, so
-	// it cannot be referenced by a snapshot endpoint. The upstream that still
-	// binds it fails closed: it is removed with its relations instead of being
-	// downgraded to direct egress or left dangling.
-	removed, e := retiredBound(ctx, tx, c, boundIDs)
+	// it cannot be referenced by a snapshot endpoint. A pool drops that member
+	// and keeps serving with the rest; an upstream whose whole pool is retired
+	// fails closed with its relations instead of being downgraded to direct.
+	retired, e := retiredProfiles(ctx, tx, boundIDs)
 	if e != nil {
 		return true, e
 	}
-	if len(removed) > 0 {
-		if e = c.dropBound(removed); e != nil {
-			return true, e
+	if len(retired) > 0 {
+		removed := map[string]bool{}
+		for i := range c.Upstreams {
+			u := &c.Upstreams[i]
+			if len(u.EgressProxyIDs) > 0 {
+				kept := make([]string, 0, len(u.EgressProxyIDs))
+				for _, id := range u.EgressProxyIDs {
+					if !retired[id] {
+						kept = append(kept, id)
+					}
+				}
+				if len(kept) == len(u.EgressProxyIDs) {
+					continue
+				}
+				if len(kept) == 0 {
+					// An empty pool would publish as direct egress; fail closed.
+					removed[u.ID] = true
+				} else {
+					u.EgressProxyIDs = kept
+				}
+			} else if u.EgressProxyID != nil && retired[*u.EgressProxyID] {
+				removed[u.ID] = true
+			}
+		}
+		if len(removed) > 0 {
+			if e = c.dropBound(removed); e != nil {
+				return true, e
+			}
 		}
 		if bound = c.egressIDs(); len(bound) == 0 {
 			return false, nil
@@ -589,7 +615,7 @@ func (s *Snapshots) egressSection(ctx context.Context, tx pgx.Tx, instance strin
 		return false, e
 	}
 	if !containsFeature(declared, FeatureEgressProxy) {
-		removed = map[string]bool{}
+		removed := map[string]bool{}
 		for _, u := range c.Upstreams {
 			if len(poolMembers(u)) > 0 {
 				removed[u.ID] = true

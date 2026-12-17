@@ -294,6 +294,11 @@ fn rejects_egress_configuration_with_contract_paths() {
     f["upstreams"][0]["egress_proxy_ids"] = json!([PROXY]);
     rejected(&f, "upstreams[0].egress_proxy_ids");
 
+    // 选择策略同属池形状：未声明池能力时连显式 sticky 也拒绝。
+    let mut f = base();
+    f["upstreams"][0]["egress_selection"] = json!("sticky");
+    rejected(&f, "upstreams[0].egress_selection");
+
     // 成员必须是规范小写 UUID。
     let mut f = base();
     f["features"]["egress_proxy_pool"] = true.into();
@@ -342,9 +347,10 @@ fn parses_pool_shape_and_gates_it_on_member_availability() {
     let config = parse(&f).expect("pool shape parses");
     assert_eq!(config.upstreams[0].egress_pool(), vec![PROXY, SECOND_PROXY]);
     assert_eq!(
-        config.upstreams[0].egress_selection,
+        config.upstreams[0].egress_selection(),
         EgressSelection::LoadBalance
     );
+
     assert_eq!(egress::members(&config, &config.upstreams[0]).len(), 2);
     assert!(egress::routable(&config, &config.upstreams[0]));
 
@@ -651,6 +657,37 @@ async fn sticky_member_cools_after_two_proxy_failures_and_the_pool_takes_over() 
             .iter()
             .all(|event| event.egress_mode.as_deref() == Some("proxy"))
     );
+}
+
+#[tokio::test]
+async fn legacy_single_member_pool_is_gated_before_forwarding() {
+    // 单值形状是一成员池：成员连续两次失败冷却后，第三次请求在转发前就被
+    // 移出候选并返回 503，不产生新的尝试，也不回退直连。
+    let hits = Arc::new(AtomicUsize::new(0));
+    let target = direct_upstream(hits.clone()).await;
+    let mut f = base();
+    f["upstreams"][0]["base_url"] = target.clone().into();
+    f["egress_proxies"] = json!([proxy(PROXY, "socks5h://127.0.0.1:15009", true)]);
+    f["upstreams"][0]["egress_proxy_id"] = json!(PROXY);
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let recorded = events.clone();
+    let app = core_router(
+        ServerState::new(state(&f), "control".into()).with_forwarding_observer(Arc::new(
+            move |facts| {
+                recorded
+                    .lock()
+                    .unwrap()
+                    .push(usage::assemble(facts, INSTANCE));
+            },
+        )),
+    );
+    for _ in 0..3 {
+        let response = app.clone().oneshot(downstream()).await.unwrap();
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+        let _ = to_bytes(response.into_body(), 4096).await.unwrap();
+    }
+    assert_eq!(events.lock().unwrap().len(), 2);
+    assert_eq!(hits.load(Ordering::SeqCst), 0);
 }
 
 #[test]

@@ -256,9 +256,13 @@ export function archiveUpstream(state: DemoState, id: string, reason?: string | 
   const current = state.upstreams.find((upstream) => upstream.id === id);
   if (!current) return state.archivedUpstreams.some((upstream) => upstream.id === id);
   const now = new Date().toISOString();
-  const egressNames = current.egress_proxy_ids.flatMap((id) =>
-    state.egressProxies.filter((proxy) => proxy.id === id).map((proxy) => proxy.name),
-  );
+  // 名称按成员 id 稳定排序，与服务端的 array_agg(... order by b.proxy_id) 一致。
+  const egressNames = [...current.egress_proxy_ids]
+    .sort()
+    .flatMap((memberId) =>
+      state.egressProxies.filter((proxy) => proxy.id === memberId).map((proxy) => proxy.name),
+    );
+
   const archived: UpstreamTrash = {
     ...current,
     archived_at: now,

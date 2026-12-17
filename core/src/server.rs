@@ -1127,10 +1127,9 @@ fn split_egress_exhausted<'a>(
     let mut retained = Vec::with_capacity(candidates.len());
     for candidate in candidates {
         let upstream = candidate.upstream;
-        // 空池即直连；单值形状只有一个成员，早已由候选资格挡住。
-        if upstream.egress_proxy_ids.is_empty()
-            || !egress.exhausted(&crate::proxy::egress::members(config, upstream))
-        {
+        // 空池即直连；单值形状是一成员池，必须与数组形状走同一门控。
+        let members = crate::proxy::egress::members(config, upstream);
+        if members.is_empty() || !egress.exhausted(&members) {
             retained.push(candidate);
         } else {
             excluded.push(candidate);

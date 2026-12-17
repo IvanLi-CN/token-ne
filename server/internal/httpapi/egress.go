@@ -694,14 +694,15 @@ func (a *API) egressProxyHost() string {
 	return egressProxyHostDefault
 }
 
-// upstreamTransport builds the HTTP transport for one upstream. A bound
-// upstream goes through its profile's internal SOCKS5 inbound with socks5h
-// semantics; an unbound one keeps the pinned-address direct dial. There is no
-// third branch: when the profile is unavailable this returns an error instead
-// of silently falling back to direct egress, which is what the contract
-// forbids. Both the catalog sync and the connection test use this, so neither
-// can bypass the binding.
-func (a *API) upstreamTransport(ctx context.Context, u store.Upstream, allowInsecure bool) (*http.Transport, error) {
+// upstreamTransport builds the HTTP transport for one upstream and reports the
+// member it picked (empty for direct egress). A bound upstream goes through its
+// profile's internal SOCKS5 inbound with socks5h semantics; an unbound one keeps
+// the pinned-address direct dial. There is no third branch: when the profile is
+// unavailable this returns an error instead of silently falling back to direct
+// egress, which is what the contract forbids. Both the catalog sync and the
+// connection test use this, so neither can bypass the binding, and both carry
+// the returned member into their result.
+func (a *API) upstreamTransport(ctx context.Context, u store.Upstream, allowInsecure bool) (*http.Transport, string, error) {
 	direct := func() *http.Transport {
 		dial := safeDial(allowInsecure)
 		return &http.Transport{Proxy: nil, DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
@@ -712,7 +713,7 @@ func (a *API) upstreamTransport(ctx context.Context, u store.Upstream, allowInse
 			ResponseHeaderTimeout: time.Duration(u.FirstByte) * time.Millisecond}
 	}
 	if len(u.EgressProxyIDs) == 0 {
-		return direct(), nil
+		return direct(), "", nil
 	}
 	// The control plane keeps its own egress deterministic: the first available
 	// member by stable id, never the data plane's selection or cooldown state.
@@ -733,11 +734,11 @@ func (a *API) upstreamTransport(ctx context.Context, u store.Upstream, allowInse
 		// while the upstream hostname travels inside the SOCKS5 tunnel and is
 		// resolved by the third-party proxy, never here.
 		return &http.Transport{Proxy: http.ProxyURL(proxyURL), TLSHandshakeTimeout: time.Duration(u.Connect) * time.Millisecond,
-			ResponseHeaderTimeout: time.Duration(u.FirstByte) * time.Millisecond}, nil
+			ResponseHeaderTimeout: time.Duration(u.FirstByte) * time.Millisecond}, id, nil
 	}
 	// No usable member: the upstream has no candidate, so the probe fails rather
 	// than going direct.
-	return nil, errEgressUnavailable
+	return nil, "", errEgressUnavailable
 }
 
 // errEgressUnavailable reports that a bound upstream cannot reach its profile.

@@ -605,6 +605,11 @@ func (s *Store) saveUpstreamPhaseTwo(ctx context.Context, u Upstream, expected i
 	if u.ImageMaxAttempts == 0 {
 		u.ImageMaxAttempts = 1
 	}
+	// The column is not-null with a check constraint; an unset policy is the
+	// contract default, exactly as on the create path.
+	if u.EgressSelection == "" {
+		u.EgressSelection = "sticky"
+	}
 	u.Compatibility = NormalizeCompatibility(u.Compatibility)
 	if len(u.Compatibility) == 0 {
 		u.Compatibility = json.RawMessage("{}")

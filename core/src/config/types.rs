@@ -280,9 +280,10 @@ pub struct Upstream {
     /// 退出选择窗口。控制面按核心能力在两种形状中选一个，二者互斥。
     #[serde(default)]
     pub egress_proxy_ids: Vec<String>,
-    /// 从池中挑成员的策略；对空池无意义。
+    /// 从池中挑成员的策略；缺失按 `sticky`。只有声明 `egress_proxy_pool` 的
+    /// 快照才允许携带，因此用 `Option` 区分「未携带」与显式的 `sticky`。
     #[serde(default)]
-    pub egress_selection: EgressSelection,
+    pub egress_selection: Option<EgressSelection>,
     #[serde(default)]
     pub request_compression_algorithm: RequestCompressionAlgorithm,
     /// 该上游允许图像端点对同一候选发起的最大尝试次数，含首次；1 表示不重试。
@@ -302,6 +303,11 @@ impl Upstream {
         } else {
             self.egress_proxy_id.as_deref().into_iter().collect()
         }
+    }
+
+    /// 未携带选择策略时按 `sticky` 执行。
+    pub fn egress_selection(&self) -> EgressSelection {
+        self.egress_selection.unwrap_or_default()
     }
 
     pub fn tier(&self) -> UpstreamTier {

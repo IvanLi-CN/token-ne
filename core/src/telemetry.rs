@@ -11,7 +11,7 @@ use std::{
 };
 use uuid::Uuid;
 
-pub const FEATURES: [&str; 22] = [
+pub const FEATURES: [&str; 23] = [
     "chat_completions",
     "responses",
     "embeddings",
@@ -20,6 +20,7 @@ pub const FEATURES: [&str; 22] = [
     "model_name_routing",
     "upstream_model_policy",
     "egress_proxy",
+    "egress_proxy_pool",
     "live_snapshot",
     "images",
     "conversation_affinity",

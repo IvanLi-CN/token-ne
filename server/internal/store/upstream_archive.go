@@ -61,7 +61,7 @@ select u.id::text,
  (select count(*) from upstream_models m where m.upstream_id=u.id),
  (select count(*) from model_route_rules r where r.upstream_id=u.id),
  (select count(*) from model_prices p where p.upstream_id=u.id),
- (select coalesce(array_agg(ep.name order by ep.name), '{}'::text[]) from upstream_egress_proxies b join egress_proxies ep on ep.id=b.proxy_id where b.upstream_id=u.id),
+	 (select coalesce(array_agg(ep.name order by b.proxy_id), '{}'::text[]) from upstream_egress_proxies b join egress_proxies ep on ep.id=b.proxy_id where b.upstream_id=u.id),
  (select count(*) from (
    select f.downstream_key_id,f.prompt_cache_key from conversation_affinity_fallbacks f where f.upstream_id=u.id
    union

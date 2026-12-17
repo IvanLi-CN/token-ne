@@ -18,6 +18,14 @@ use axum::{http::StatusCode, response::Response};
 use std::time::Duration;
 use tokio::time::Instant;
 
+#[derive(Debug)]
+pub(super) enum PrepareFailure {
+    /// 终态响应：直接交给下游（请求体或转换错误）。
+    Respond(Box<Response>),
+    /// 该候选本次没有可用出口：跳过它继续下一个候选，而不是终结请求。
+    Skip,
+}
+
 pub(super) struct Attempt<'a> {
     pub(super) candidate: Candidate<'a>,
     pub(super) conversion: Option<Direction>,
@@ -34,37 +42,31 @@ pub(super) struct Attempt<'a> {
 impl<'a> Session<'a> {
     /// 选路与记账共用的作用域：load_balance 用亲和键，其余与缺键时用上游 id。
     fn egress_scope<'b>(&'b self, upstream: &'b Upstream) -> Option<&'b str> {
-        match upstream.egress_selection {
+        match upstream.egress_selection() {
             EgressSelection::LoadBalance => self.egress_scope.as_deref(),
             _ => Some(upstream.id.as_str()),
         }
     }
 
-    /// 本次尝试的出口：空池是直连；池非空却没有可用成员时本地拒绝，绝不回退
+    /// 本次尝试的出口：空池是直连；池非空却没有可用成员时跳过该候选，既不回退
     /// 直连，也不借用其他候选的出口。
     fn egress_probe(
         &self,
         candidate: &Candidate<'_>,
-        observation: &mut Observation,
-    ) -> Result<Option<&'a EgressProxy>, Box<Response>> {
+    ) -> Result<Option<&'a EgressProxy>, PrepareFailure> {
         let upstream = candidate.upstream;
         let members = egress::members(self.config, upstream);
         if members.is_empty() {
             return Ok(None);
         }
         match self.egress.pick(
-            upstream.egress_selection,
+            upstream.egress_selection(),
             self.egress_scope(upstream),
             &members,
         ) {
             Some(proxy) => Ok(Some(proxy)),
-            None => {
-                observation.fail(ErrorClass::LocalValidationError);
-                Err(Box::new(api_error(
-                    StatusCode::SERVICE_UNAVAILABLE,
-                    "no_upstream_available",
-                )))
-            }
+            // 门控之后成员才被并发打冷：该候选本次没有可用出口，交由上层换候选。
+            None => Err(PrepareFailure::Skip),
         }
     }
 
@@ -72,7 +74,7 @@ impl<'a> Session<'a> {
         &mut self,
         candidate: Candidate<'a>,
         observation: &mut Observation,
-    ) -> Result<Attempt<'a>, Box<Response>> {
+    ) -> Result<Attempt<'a>, PrepareFailure> {
         // Upstream error detail belongs to the terminal attempt. Clear it
         // before any early return so a local conversion error cannot inherit
         // the previous attempt's upstream detail.
@@ -116,21 +118,23 @@ impl<'a> Session<'a> {
             Ok(prepared) => prepared,
             Err(BodyError::Conversion(param)) => {
                 observation.fail(ErrorClass::LocalValidationError);
-                return Err(Box::new(super::conversion_error(param)));
+                return Err(PrepareFailure::Respond(Box::new(super::conversion_error(
+                    param,
+                ))));
             }
             Err(BodyError::Compatibility) => {
                 observation.fail(ErrorClass::LocalValidationError);
-                return Err(Box::new(api_error(
+                return Err(PrepareFailure::Respond(Box::new(api_error(
                     StatusCode::INTERNAL_SERVER_ERROR,
                     "internal_error",
-                )));
+                ))));
             }
             Err(_) => {
                 observation.fail(ErrorClass::LocalValidationError);
-                return Err(Box::new(api_error(
+                return Err(PrepareFailure::Respond(Box::new(api_error(
                     StatusCode::BAD_REQUEST,
                     "invalid_request",
-                )));
+                ))));
             }
         };
         let target_path = prepared.path.clone();
@@ -181,7 +185,7 @@ impl<'a> Session<'a> {
         });
         observation.facts.upstream_id = Some(candidate.upstream.id.clone());
         // 出口归因在尝试开始时确定：终态只记录产生它的那次尝试的出口。
-        let probe = self.egress_probe(&candidate, observation)?;
+        let probe = self.egress_probe(&candidate)?;
         observation.facts.egress_proxy_id = probe.map(|binding| binding.id.clone());
         observation.facts.upstream_model = Some(mapped.to_owned());
         if self.config.features.route_trace {

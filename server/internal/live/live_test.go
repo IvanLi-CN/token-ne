@@ -957,6 +957,42 @@ func TestUpstreamCardsUseFullUsageAggregates(t *testing.T) {
 	}
 }
 
+func TestUpstreamCardCarriesEgressPoolMembers(t *testing.T) {
+	now := time.Now().UTC()
+	upstream := "0193f0c2-7b1a-7c3e-9f00-000000000041"
+	direct := "0193f0c2-7b1a-7c3e-9f00-000000000044"
+	first, second := "0193f0c2-7b1a-7c3e-9f00-000000000042", "0193f0c2-7b1a-7c3e-9f00-000000000043"
+	f := &fakeQueries{
+		proxies: []store.EgressProxy{
+			{ID: first, Name: "proxy-a", RuntimeState: "swapping", Effective: true},
+			{ID: second, Name: "proxy-b", RuntimeState: "degraded", Effective: false},
+		},
+		upstreams: []store.Upstream{
+			{ID: upstream, Name: "up", Enabled: true, Tier: store.TierStandard, EgressProxyIDs: []string{first, second}, Models: []store.Capability{{Tier: nil}}},
+			{ID: direct, Name: "direct", Enabled: true, Tier: store.TierStandard, Models: []store.Capability{{Tier: nil}}},
+		},
+	}
+	h := NewHub(Options{Queries: f, Now: func() time.Time { return now }})
+	payload, uerr := h.buildUpstreams(context.Background(), ActivePayload{})
+	if uerr != nil {
+		t.Fatal(uerr)
+	}
+	out := payload.(UpstreamsPayload)
+	if len(out.Upstreams) != 2 {
+		t.Fatalf("upstream cards = %+v", out.Upstreams)
+	}
+	members := out.Upstreams[0].EgressProxies
+	if len(members) != 2 || members[0].ID != first || members[0].Name != "proxy-a" || members[0].RuntimeState == nil || *members[0].RuntimeState != "swapping" || !members[0].Effective {
+		t.Fatalf("pool members = %+v", members)
+	}
+	if members[1].ID != second || members[1].Name != "proxy-b" || members[1].Effective {
+		t.Fatalf("degraded member = %+v", members[1])
+	}
+	if out.Upstreams[1].EgressProxies == nil || len(out.Upstreams[1].EgressProxies) != 0 {
+		t.Fatalf("direct upstream members = %#v, want empty non-nil slice", out.Upstreams[1].EgressProxies)
+	}
+}
+
 func TestRoutingCandidateStateDistinguishesInheritedUpstreamDisable(t *testing.T) {
 	bindingTier := "blocked"
 	for _, tc := range []struct {

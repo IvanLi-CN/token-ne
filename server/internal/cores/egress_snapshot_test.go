@@ -173,10 +173,8 @@ func egressSnapshotRows(world egressWorld) (keys, models, entries, capabilities 
 	if world.bound {
 		binding = `["` + world.proxyID + `"]`
 	}
-	selection := ""
-	if world.bound {
-		selection = `,"egress_selection":"sticky"`
-	}
+	// 选择策略列是 not-null default 'sticky'：每一行都带着它，无论是否绑定。
+	selection := `,"egress_selection":"sticky"`
 	entries = []byte(`[{"id":"` + egressUpstreamID + `","name":"mock","base_url":"https://mock.example.com","auth_style":"bearer","enabled":true,"connect_timeout_ms":10000,"first_byte_timeout_ms":90000,"idle_timeout_ms":300000,"egress_proxy_ids":` + binding + selection + `,"cipher":"` +
 		base64.StdEncoding.EncodeToString(ciphertext) + `","nonce":"` + base64.StdEncoding.EncodeToString(nonce) + `"}]`)
 	capabilities = json.RawMessage(`[{"upstream_id":"` + egressUpstreamID + `","upstream_model_id":"upstream-gpt-4o","model_id":"gpt-4o","enabled":true}]`)
@@ -295,6 +293,9 @@ func TestSnapshotEgressOmittedForNonDeclaringCore(t *testing.T) {
 	}
 	if strings.Contains(string(snapshot.Body), `"egress_proxy_id":`) || strings.Contains(string(snapshot.Body), `"egress_proxy_ids":`) {
 		t.Fatalf("non-declaring core received a binding: %s", snapshot.Body)
+	}
+	if strings.Contains(string(snapshot.Body), `"egress_selection"`) {
+		t.Fatalf("non-declaring core received a selection policy: %s", snapshot.Body)
 	}
 	if len(body.Upstreams) != 0 || len(body.Capabilities) != 0 {
 		t.Fatalf("bound upstream survived: upstreams=%+v capabilities=%+v", body.Upstreams, body.Capabilities)
@@ -548,6 +549,162 @@ func TestSnapshotFeaturesRequiresEgressProxy(t *testing.T) {
 	body := []byte(`{"features":{"egress_proxy":true},"upstreams":[{"id":"a","egress_proxy_id":"0193f0c2-7b1a-7c3e-9f00-0000000000e1"}],"egress_proxies":[{"id":"0193f0c2-7b1a-7c3e-9f00-0000000000e1","endpoint":"socks5h://xray:15001","enabled":true}]}`)
 	if err := RequireSnapshotFeatures(declared, body); !errors.Is(err, ErrFeature) {
 		t.Fatalf("non-declaring core accepted the snapshot: %v", err)
+	}
+}
+
+// A core that does not declare egress_proxy_pool must never see egress_selection,
+// not even for a direct upstream: the column is not-null with a sticky default,
+// so every row carries one until this gate strips it.
+func TestEgressSectionStripsSelectionForDirectUpstreams(t *testing.T) {
+	pooled := egressProfileID
+	direct := "0193f0c2-7b1a-7c3e-9f00-0000000000d1"
+	c := &configBody{
+		Features: map[string]bool{},
+		Upstreams: []boundUpstream{
+			{upstream: upstream{ID: egressUpstreamID}, EgressProxyIDs: []string{pooled}, EgressSelection: "lru"},
+			{upstream: upstream{ID: direct}, EgressSelection: "sticky"},
+		},
+		Capabilities: json.RawMessage(`[{"upstream_id":"` + egressUpstreamID + `"},{"upstream_id":"` + direct + `"}]`),
+	}
+	db := &fakeDB{}
+	db.row = func(q string, _ []any) fakeRow {
+		if strings.Contains(q, "control_status->'features'") {
+			return fakeRow{values: []any{json.RawMessage(`["egress_proxy"]`)}}
+		}
+		return fakeRow{err: pgx.ErrNoRows}
+	}
+	db.rows = func(q string, _ []any) [][]any {
+		switch {
+		case strings.Contains(q, "retired_at is not null"):
+			return nil
+		case strings.Contains(q, "from egress_proxies"):
+			return [][]any{{pooled, true, "ready", 15001}}
+		}
+		return nil
+	}
+	changed, err := (&Snapshots{}).egressSection(context.Background(), &fakeTx{db: db}, "instance", c)
+	if err != nil || !changed {
+		t.Fatalf("egressSection = %v %v", changed, err)
+	}
+	if len(c.Upstreams) != 2 {
+		t.Fatalf("upstreams = %+v", c.Upstreams)
+	}
+	// 单成员池对非池 core 降级为单值形状，且不携带策略。
+	if c.Upstreams[0].EgressProxyID == nil || *c.Upstreams[0].EgressProxyID != pooled || c.Upstreams[0].EgressSelection != "" {
+		t.Fatalf("single-member downgrade = %+v", c.Upstreams[0])
+	}
+	if c.Upstreams[1].EgressSelection != "" {
+		t.Fatalf("direct upstream kept a selection: %+v", c.Upstreams[1])
+	}
+}
+
+// Retiring one member of a pool drops only that member: the upstream keeps
+// serving through the remaining members (REQ-EGP-005).
+func TestEgressSectionFiltersRetiredMemberFromPool(t *testing.T) {
+	retired, live := "0193f0c2-7b1a-7c3e-9f00-0000000000f1", "0193f0c2-7b1a-7c3e-9f00-0000000000f2"
+	c := &configBody{
+		Features: map[string]bool{},
+		Upstreams: []boundUpstream{
+			{upstream: upstream{ID: egressUpstreamID}, EgressProxyIDs: []string{retired, live}, EgressSelection: "lru"},
+		},
+		Capabilities: json.RawMessage(`[{"upstream_id":"` + egressUpstreamID + `"}]`),
+	}
+	db := &fakeDB{}
+	db.row = func(q string, _ []any) fakeRow {
+		if strings.Contains(q, "control_status->'features'") {
+			return fakeRow{values: []any{json.RawMessage(`["egress_proxy","egress_proxy_pool"]`)}}
+		}
+		return fakeRow{err: pgx.ErrNoRows}
+	}
+	db.rows = func(q string, _ []any) [][]any {
+		switch {
+		case strings.Contains(q, "retired_at is not null"):
+			return [][]any{{retired}}
+		case strings.Contains(q, "from egress_proxies"):
+			return [][]any{{live, true, "ready", 15002}}
+		}
+		return nil
+	}
+	changed, err := (&Snapshots{}).egressSection(context.Background(), &fakeTx{db: db}, "instance", c)
+	if err != nil || !changed {
+		t.Fatalf("egressSection = %v %v", changed, err)
+	}
+	if len(c.Upstreams) != 1 || len(c.Upstreams[0].EgressProxyIDs) != 1 || c.Upstreams[0].EgressProxyIDs[0] != live || c.Upstreams[0].EgressSelection != "lru" {
+		t.Fatalf("pool after retirement = %+v", c.Upstreams)
+	}
+	if len(c.EgressProxies) != 1 || c.EgressProxies[0].ID != live {
+		t.Fatalf("proxies after retirement = %+v", c.EgressProxies)
+	}
+	if !c.Features[FeatureEgressProxy] || !c.Features[FeatureEgressProxyPool] {
+		t.Fatalf("features after retirement = %+v", c.Features)
+	}
+}
+
+// When every member of a pool is retired the upstream fails closed instead of
+// publishing an empty pool, which core would read as direct egress.
+func TestEgressSectionDropsPoolWhoseMembersAllRetired(t *testing.T) {
+	retired := "0193f0c2-7b1a-7c3e-9f00-0000000000f1"
+	c := &configBody{
+		Features:     map[string]bool{},
+		Upstreams:    []boundUpstream{{upstream: upstream{ID: egressUpstreamID}, EgressProxyIDs: []string{retired}, EgressSelection: "sticky"}},
+		Capabilities: json.RawMessage(`[{"upstream_id":"` + egressUpstreamID + `"}]`),
+	}
+	db := &fakeDB{}
+	db.row = func(q string, _ []any) fakeRow {
+		if strings.Contains(q, "control_status->'features'") {
+			return fakeRow{values: []any{json.RawMessage(`["egress_proxy","egress_proxy_pool"]`)}}
+		}
+		return fakeRow{err: pgx.ErrNoRows}
+	}
+	db.rows = func(q string, _ []any) [][]any {
+		if strings.Contains(q, "retired_at is not null") {
+			return [][]any{{retired}}
+		}
+		return nil
+	}
+	changed, err := (&Snapshots{}).egressSection(context.Background(), &fakeTx{db: db}, "instance", c)
+	// 与旧单值路径一致：没有任何代理绑定后，egress 段缺席且不再报告代理绑定。
+	if err != nil || changed {
+		t.Fatalf("egressSection = %v %v", changed, err)
+	}
+	if len(c.Upstreams) != 0 || strings.Contains(string(c.Capabilities), egressUpstreamID) {
+		t.Fatalf("fully retired pool survived: upstreams=%+v capabilities=%s", c.Upstreams, c.Capabilities)
+	}
+
+}
+
+// The pool shape and its selection policy both require egress_proxy_pool; an
+// empty array is direct egress and requires nothing.
+func TestSnapshotFeaturesRequiresEgressProxyPool(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		body string
+		want bool
+	}{
+		{"pool requires the capability", `{"features":{},"upstreams":[{"id":"a","egress_proxy_ids":["p"]}]}`, true},
+		{"selection requires the capability", `{"features":{},"upstreams":[{"id":"a","egress_selection":"sticky"}]}`, true},
+		{"empty pool requires nothing", `{"features":{},"upstreams":[{"id":"a","egress_proxy_ids":[]}]}`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			required, err := SnapshotFeatures([]byte(tc.body))
+			if err != nil {
+				t.Fatal(err)
+			}
+			found := false
+			for _, f := range required {
+				if f == FeatureEgressProxyPool {
+					found = true
+				}
+			}
+			if found != tc.want {
+				t.Fatalf("required = %v", required)
+			}
+		})
+	}
+	// 未声明池能力的 core 收到带策略的快照被拒。
+	declared := append(append([]string{}, coreFeaturesOnly...), FeatureEgressProxy)
+	if err := RequireSnapshotFeatures(declared, []byte(`{"features":{},"upstreams":[{"id":"a","egress_selection":"sticky"}]}`)); !errors.Is(err, ErrFeature) {
+		t.Fatalf("non-pool core accepted a selection: %v", err)
 	}
 }
 

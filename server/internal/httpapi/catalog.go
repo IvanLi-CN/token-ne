@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"strings"
@@ -314,9 +315,12 @@ func (a *API) applyCatalogSync(ctx context.Context, repo catalogRepository, u st
 	if err := repo.TouchCatalogSync(ctx, u.ID, runID); err != nil {
 		return store.CatalogSyncRun{}, err
 	}
-	models, err := a.fetchUpstreamModels(ctx, u, allowInsecure)
+	models, member, err := a.fetchUpstreamModels(ctx, u, allowInsecure)
 	if err != nil {
 		return repo.FailCatalogSync(ctx, u.ID, runID, err.Error())
+	}
+	if member != "" {
+		slog.Info("catalog sync picked egress proxy", "upstream_id", u.ID, "egress_proxy_id", member)
 	}
 	return repo.CompleteCatalogSync(ctx, u.ID, runID, models)
 }
@@ -511,7 +515,7 @@ func (a *API) fetchModelsFromInput(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, 422, "validation_failed", "invalid upstream request", d)
 		return
 	}
-	models, err := a.fetchUpstreamModels(r.Context(), u, policy.AllowInsecure)
+	models, member, err := a.fetchUpstreamModels(r.Context(), u, policy.AllowInsecure)
 	if err != nil {
 		// A bound profile that cannot be reached is not the address's fault, and
 		// the sibling connection test already calls it 503.
@@ -527,7 +531,11 @@ func (a *API) fetchModelsFromInput(w http.ResponseWriter, r *http.Request) {
 	for _, m := range models {
 		names = append(names, m.ID)
 	}
-	writeJSON(w, 200, map[string]any{"data": names})
+	payload := map[string]any{"data": names}
+	if member != "" {
+		payload["egress_proxy_id"] = member
+	}
+	writeJSON(w, 200, payload)
 }
 
 // upstreamByOrigin finds the saved upstream a blank-credential probe is asking
@@ -552,14 +560,14 @@ func (a *API) upstreamByOrigin(ctx context.Context, baseURL string) (store.Upstr
 // errors, non-2xx status and malformed JSON fail the sync. Providers may
 // advertise placeholder or duplicate entries (HUB does); those entries are
 // skipped so one bad row cannot hide an otherwise usable catalog.
-func (a *API) fetchUpstreamModels(ctx context.Context, u store.Upstream, allowInsecure bool) ([]store.CatalogModel, error) {
+func (a *API) fetchUpstreamModels(ctx context.Context, u store.Upstream, allowInsecure bool) ([]store.CatalogModel, string, error) {
 	key, err := auth.Decrypt(a.cfg.MasterKey, u.Ciphertext, u.Nonce)
 	if err != nil {
-		return nil, errors.New("upstream API key decryption failed")
+		return nil, "", errors.New("upstream API key decryption failed")
 	}
 	base, err := url.Parse(normalizeUpstreamBaseURL(u.BaseURL))
 	if err != nil || base.Hostname() == "" {
-		return nil, errors.New("upstream base URL is invalid")
+		return nil, "", errors.New("upstream base URL is invalid")
 	}
 	base.Path = strings.TrimRight(base.Path, "/") + "/v1/models"
 
@@ -567,7 +575,7 @@ func (a *API) fetchUpstreamModels(ctx context.Context, u store.Upstream, allowIn
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, "GET", base.String(), nil)
 	if err != nil {
-		return nil, errors.New("catalog request could not be built")
+		return nil, "", errors.New("catalog request could not be built")
 	}
 	if u.AuthStyle == "bearer" {
 		req.Header.Set("Authorization", "Bearer "+key)
@@ -575,35 +583,35 @@ func (a *API) fetchUpstreamModels(ctx context.Context, u store.Upstream, allowIn
 		req.Header.Set("x-api-key", key)
 	}
 	// A bound upstream must reach its proxy; there is no direct fallback.
-	transport, err := a.upstreamTransport(ctx, u, allowInsecure)
+	transport, member, err := a.upstreamTransport(ctx, u, allowInsecure)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	defer transport.CloseIdleConnections()
 	client := &http.Client{Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	response, err := client.Do(req)
 	if err != nil {
-		return nil, errors.New("upstream catalog request failed or timed out")
+		return nil, member, errors.New("upstream catalog request failed or timed out")
 	}
 	defer response.Body.Close()
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
-		return nil, fmt.Errorf("upstream returned HTTP %d for /v1/models", response.StatusCode)
+		return nil, member, fmt.Errorf("upstream returned HTTP %d for /v1/models", response.StatusCode)
 	}
 	body, err := io.ReadAll(io.LimitReader(response.Body, maxCatalogBody+1))
 	if err != nil {
-		return nil, errors.New("upstream catalog response could not be read")
+		return nil, member, errors.New("upstream catalog response could not be read")
 	}
 	if len(body) > maxCatalogBody {
-		return nil, fmt.Errorf("upstream catalog response exceeds %d bytes", maxCatalogBody)
+		return nil, member, fmt.Errorf("upstream catalog response exceeds %d bytes", maxCatalogBody)
 	}
 	var payload struct {
 		Data []providerModel `json:"data"`
 	}
 	if err = json.Unmarshal(body, &payload); err != nil {
-		return nil, errors.New("upstream catalog response is not valid JSON")
+		return nil, member, errors.New("upstream catalog response is not valid JSON")
 	}
 	if payload.Data == nil {
-		return nil, errors.New("upstream catalog response has no data array")
+		return nil, member, errors.New("upstream catalog response has no data array")
 	}
 	models := make([]store.CatalogModel, 0, len(payload.Data))
 	seen := make(map[string]bool, len(payload.Data))
@@ -615,7 +623,7 @@ func (a *API) fetchUpstreamModels(ctx context.Context, u store.Upstream, allowIn
 		models = append(models, store.CatalogModel{ID: item.ID, Object: item.Object, OwnedBy: item.OwnedBy, ProviderCreated: item.Created})
 	}
 	if len(payload.Data) > 0 && len(models) == 0 {
-		return nil, fmt.Errorf("upstream catalog response has no usable model id")
+		return nil, member, fmt.Errorf("upstream catalog response has no usable model id")
 	}
-	return models, nil
+	return models, member, nil
 }

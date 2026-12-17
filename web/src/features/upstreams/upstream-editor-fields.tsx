@@ -459,7 +459,11 @@ export function UpstreamEgressSection({
           </SegmentedField>
           {unavailable.length > 0 && (
             <p role="status" className="text-sm text-[var(--warning)]">
-              {`成员 ${unavailable.map((proxy) => `「${proxy.name}」`).join("、")} 当前不可用（${unavailable.map(egressUnavailableReason).join("；")}）。保存仍然允许，但只有其余成员承接请求。`}
+              {`成员 ${unavailable.map((proxy) => `「${proxy.name}」`).join("、")} 当前不可用（${unavailable.map(egressUnavailableReason).join("；")}）。${
+                unavailable.length === members.length
+                  ? "该上游因此没有候选，不会回退直连。"
+                  : "保存仍然允许，但只有其余成员承接请求。"
+              }`}
             </p>
           )}
           <p className="muted text-sm">

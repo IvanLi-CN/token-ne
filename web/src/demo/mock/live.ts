@@ -314,12 +314,16 @@ function makeUpstreams(state: DemoState, now: number, preset: string): LiveUpstr
       id: upstream.id,
       name: upstream.name,
       enabled: upstream.enabled,
-      egress_proxies: members.map((member, position) => ({
-        id: member.id,
-        name: member.name,
-        runtime_state: degraded && position === 0 ? "degraded" : member.runtime_state,
-        effective: member.enabled && member.effective_enabled,
-      })),
+      egress_proxies: members.map((member, position) => {
+        // degraded 预设把首个成员打坏：运行态与有效资格必须同时翻转。
+        const failing = degraded && position === 0;
+        return {
+          id: member.id,
+          name: member.name,
+          runtime_state: failing ? "degraded" : member.runtime_state,
+          effective: !failing && member.enabled && member.effective_enabled,
+        };
+      }),
       bound_models: upstream.models.filter((model) =>
         tierRoutable(bindingTier(upstreamTier(upstream), model.tier)),
       ).length,

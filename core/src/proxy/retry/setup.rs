@@ -274,8 +274,8 @@ impl<'a> Session<'a> {
             .as_ref()
             .filter(|_| {
                 candidates.iter().any(|candidate| {
-                    candidate.upstream.egress_selection == EgressSelection::LoadBalance
-                        && !candidate.upstream.egress_proxy_ids.is_empty()
+                    candidate.upstream.egress_selection() == EgressSelection::LoadBalance
+                        && !candidate.upstream.egress_pool().is_empty()
                 })
             })
             .map(|key| {

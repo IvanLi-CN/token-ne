@@ -158,7 +158,7 @@ Chat、Responses 和 Embeddings 只解释 `model`、`stream`、`stream_options`�
 - 凭据创建和更新时接收一次明文，之后只写不读；API 响应、日志、审计和 core 配置都不出现代理凭据（明文或密文）。core 配置只包含 `socks5h` 端点、出站代理 ID 和有效启用状态。
 - 来源为 `subscription` 的出站代理，`PUT` 必须回传未修改的 `protocol`、`server`、`port`（沿用当前值），仅本地显示名和 `enabled` 可改；提交不同的连接字段返回 `422 egress_profile_read_only`，单条退役活动订阅节点返回 `409 egress_profile_managed`。`source_state=missing` 且未被上游绑定的节点可单条退役并释放端口；`source_state=missing` 时启用返回 `409 egress_profile_missing`；连接字段由订阅刷新写入。
 - 上游写入接受可选 `egress_proxy_ids` 与 `egress_selection`：空数组表示直连；非空时下游请求经按 `sticky`（缺省）/`lru`/`load_balance` 选出的一个成员发送，目录同步与测试固定使用池内第一个可用成员。成员不可用只让它退出选择窗口，池内没有可用成员时上游没有候选，禁止回退直连或池外代理。
-- 退役允许存在上游绑定；Purge 时仍被上游引用返回 `409`，`details[]` 列出 blocker。禁用出站代理不解除绑定，只让该成员不可用。Purge 不重写历史用量中的 `egress_proxy_id`。
+- 退役不删除连接表行：快照生成时该成员从每个池中摘除，池内其余成员继续服务，全员退役时上游 fail-closed，受影响上游写入退役审计；Purge 时仍被上游引用返回 `409`，`details[]` 列出 blocker。禁用出站代理不解除绑定，只让该成员不可用。Purge 不重写历史用量中的 `egress_proxy_id`。
 - 创建或改名时名称重复返回 `409`；手工出站代理的规范化身份重复返回 `409 egress_profile_duplicate`。首次启用或绑定时分配端口；端口范围耗尽返回 `409 egress_port_exhausted`，且不得留下半启用出站代理。从未启用或绑定过、从未分配端口的出站代理 `inbound_port` 为 `null`；端口一旦分配，停用或解绑后仍保留，只有退役或绑定失败补偿释放才释放。这是 `inbound_port` 由必填整数变为可空、并新增必填来源/运行态字段的破坏性 API 变更；`openapi.yaml` 因此提升到 `3.0.0`，归档动作提升到 `4.0.0`，上游绑定改为代理池提升到 `5.0.0`。
 - 启用出站代理前控制面必须确认目标实例已加入 `egress` 网络；未加入时返回 `409` 并拒绝启用。出站代理运行态由控制面对账 Xray 得到，控制面是 Xray 的唯一常规写入者；API 无认证，`egress` 内任何容器都可调用。
 

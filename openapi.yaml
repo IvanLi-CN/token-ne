@@ -1903,6 +1903,10 @@ paths:
                     type: array
                     items:
                       type: string
+                  egress_proxy_id:
+                    type: [string, "null"]
+                    format: uuid
+                    description: 本次读取实际使用的出站代理成员；直连时省略。
         "400":
           $ref: "#/components/responses/AdminBadRequest"
         "413":
@@ -8230,6 +8234,10 @@ components:
           minimum: 0
         error:
           type: [string, "null"]
+        egress_proxy_id:
+          type: [string, "null"]
+          format: uuid
+          description: 本次测试实际使用的出站代理成员；直连时省略。
     EgressProxy:
       type: object
       required: [id, name, source, source_state, protocol, server, port, enabled, effective_enabled, runtime_state, inbound_port, has_credentials, created_at, updated_at]
