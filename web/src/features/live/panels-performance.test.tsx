@@ -137,18 +137,23 @@ function renderWorkSet(
   );
 }
 
-async function openUpstreamGrid(live: MockLive) {
-  setLiveTransport(live.open);
-  render(
-    <MemoryRouter>
-      <LiveProvider topics={topics}>
-        <UpstreamLiveSection />
-      </LiveProvider>
-    </MemoryRouter>,
-  );
-  const list = await screen.findByRole("list", { name: "上游" });
-  vi.spyOn(list, "clientWidth", "get").mockReturnValue(960);
-  return list;
+async function openUpstreamGrid(live: MockLive, width = 960) {
+  // The grid measures its host in useLayoutEffect during the initial render,
+  // so the width stub has to exist before render, not after the list appears.
+  const widthSpy = vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(width);
+  try {
+    setLiveTransport(live.open);
+    render(
+      <MemoryRouter>
+        <LiveProvider topics={topics}>
+          <UpstreamLiveSection />
+        </LiveProvider>
+      </MemoryRouter>,
+    );
+    return await screen.findByRole("list", { name: "上游" });
+  } finally {
+    widthSpy.mockRestore();
+  }
 }
 
 afterEach(() => {
@@ -203,7 +208,7 @@ describe("upstream card usage", () => {
               ttft_ms: 120,
               duration_ms: 900,
               prompt_cache_key: "cache-1",
-              total_tokens: 300,
+              total_tokens: 400,
               input_tokens: 320,
               cached_input_tokens: 176,
               cost_usd: 0.01,
@@ -305,6 +310,30 @@ describe("conversation card structure", () => {
 });
 
 describe("upstream grid windowing", () => {
+  it("lays out four upstreams as two rows of two at the two-column width", async () => {
+    const upstreams = Array.from({ length: 4 }, (_, index) =>
+      upstream({ id: `up-${index}`, name: `上游 ${index}` }),
+    );
+    await openUpstreamGrid(
+      mockLive({
+        "live.conversations": {
+          conversations: [conversation()],
+          has_more: false,
+          captured_at: TICK,
+        },
+        "live.upstreams": { upstreams, captured_at: TICK },
+      }),
+      1600,
+    );
+    const list = await screen.findByRole("list", { name: "上游" });
+    const rows = within(list).getAllByRole("listitem");
+    expect(rows).toHaveLength(2);
+    for (const row of rows) {
+      expect(row.getAttribute("aria-setsize")).toBe("2");
+      expect(within(row).getAllByRole("button", { name: /^打开上游 / })).toHaveLength(2);
+    }
+  });
+
   it("mounts only the rows in view instead of every upstream", async () => {
     // REQ-LIVE-030: a grid that can hold more rows than the viewport must not
     // mount them all.

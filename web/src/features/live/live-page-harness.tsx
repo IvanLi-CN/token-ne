@@ -257,7 +257,7 @@ export function basePayloads(): Partial<Record<LiveTopicName, unknown>> {
               prompt_cache_key: "demo-scene-cache-1",
               downstream_key_id: "demo-key-1",
               downstream_key_name: "演示 Key",
-              total_tokens: 300,
+              total_tokens: 400,
               input_tokens: 320,
               cached_input_tokens: 176,
               cost_usd: 0.01,

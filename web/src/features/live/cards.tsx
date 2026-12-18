@@ -558,7 +558,7 @@ export function UpstreamCard({ upstream }: { upstream: LiveUpstreamCard }) {
                 : "在途记录未知"
             }
           >
-            <span className="live-metric-inline is-secondary">
+            <span className="live-metric-inline is-secondary relative z-10">
               <Gauge size={17} aria-hidden="true" />
               <strong className="live-mono">{inflight ? inflight.total : "—"}</strong>
               <span className="live-metric-unit">在途</span>

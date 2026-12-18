@@ -386,27 +386,30 @@
 .live-sort-button[aria-pressed="true"] {
   color: var(--primary);
 }
+.live-conversation-facts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 14px;
+  margin: 0;
+}
+.live-conversation-facts dt {
+  color: var(--muted);
+  font-size: 11px;
+}
+.live-conversation-facts dd {
+  margin: 2px 0 0;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+/* Working-set preview grid: intrinsic columns at the same ~460px card minimum
+   as the virtualized list, so both views pick the same column count at every
+   width (the shell caps content near 1596px, so a viewport breakpoint can
+   disagree with the measured list). */
 .live-conversation-grid {
   display: grid;
-  grid-template-columns: minmax(0, 1fr);
+  grid-template-columns: repeat(auto-fill, minmax(min(460px, 100%), 1fr));
   gap: 16px;
-}
-/* Working-set card grid: never narrower than ~460px per card so keys, models,
-   costs and affinity chips stay fully visible. */
-@media (min-width: 1280px) {
-  .live-conversation-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
-@media (min-width: 1536px) {
-  .live-conversation-grid {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-}
-@media (min-width: 2014px) {
-  .live-conversation-grid {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-  }
 }
 .live-conversation-virtual {
   position: relative;

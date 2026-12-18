@@ -36,6 +36,11 @@ type fakeQueries struct {
 	upstreamStats  []store.LiveUpstreamStat
 	upstreamUsage  []store.LiveUpstreamUsage
 	upstreamRecent []store.LiveEvent
+	usageNow       time.Time
+	usageDayStart  time.Time
+	recentFrom     time.Time
+	recentTo       time.Time
+	recentLimit    int
 	candidates     map[string][]store.LiveCandidate
 	recordedRoutes map[string]store.RecordedRoute
 	affinity       map[store.AffinityKey]store.AffinitySnapshotKey
@@ -126,10 +131,16 @@ func (f *fakeQueries) LiveTimeseries(context.Context, store.UsageRange, string) 
 func (f *fakeQueries) LiveUpstreamStats(context.Context, time.Time) ([]store.LiveUpstreamStat, error) {
 	return append([]store.LiveUpstreamStat{}, f.upstreamStats...), f.err
 }
-func (f *fakeQueries) LiveUpstreamUsage(context.Context, time.Time, time.Time) ([]store.LiveUpstreamUsage, error) {
+func (f *fakeQueries) LiveUpstreamUsage(_ context.Context, now, dayStart time.Time) ([]store.LiveUpstreamUsage, error) {
+	f.mu.Lock()
+	f.usageNow, f.usageDayStart = now, dayStart
+	f.mu.Unlock()
 	return append([]store.LiveUpstreamUsage{}, f.upstreamUsage...), f.err
 }
-func (f *fakeQueries) LiveUpstreamRecent(_ context.Context, _, _ time.Time, _ int) ([]store.LiveEvent, error) {
+func (f *fakeQueries) LiveUpstreamRecent(_ context.Context, from, to time.Time, limit int) ([]store.LiveEvent, error) {
+	f.mu.Lock()
+	f.recentFrom, f.recentTo, f.recentLimit = from, to, limit
+	f.mu.Unlock()
 	return append([]store.LiveEvent{}, f.upstreamRecent...), f.err
 }
 func (f *fakeQueries) LiveRoutingCandidates(context.Context, []string) (map[string][]store.LiveCandidate, error) {
@@ -1031,6 +1042,15 @@ func TestUpstreamCardsUseFullUsageAggregates(t *testing.T) {
 	}
 	if out.Upstreams[1].Recent != nil {
 		t.Fatalf("card without recent rows must keep a nil slice: %+v", out.Upstreams[1].Recent)
+	}
+	dayStart := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if !f.usageNow.Equal(now) || !f.usageDayStart.Equal(dayStart) {
+		t.Fatalf("usage window = (%v, %v), want (%v, %v)", f.usageNow, f.usageDayStart, now, dayStart)
+	}
+	if !f.recentFrom.Equal(now.Add(-5*time.Minute)) || !f.recentTo.Equal(now) || f.recentLimit != maxUpstreamRecent {
+		t.Fatalf("recent window = (%v, %v, %d), want (%v, %v, %d)", f.recentFrom, f.recentTo, f.recentLimit, now.Add(-5*time.Minute), now, maxUpstreamRecent)
 	}
 }
 

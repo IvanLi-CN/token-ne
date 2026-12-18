@@ -319,8 +319,9 @@ type LiveUpstreamUsage struct {
 }
 
 // LiveUpstreamUsage aggregates every upstream over the business day and the
-// last five minutes in one scan. $2 is the business-day start and $3 the
-// request time, matching liveUpstreamUsageColumns.
+// last five minutes in one scan. $1 is always nil (all upstreams) so the shared
+// columns keep their $2/$3 placeholders typed; $2 is the business-day start
+// and $3 the request time, matching liveUpstreamUsageColumns.
 func (s *Store) LiveUpstreamUsage(ctx context.Context, now, dayStart time.Time) ([]LiveUpstreamUsage, error) {
 	rows, err := s.Pool.Query(ctx, `select upstream_id::text, `+liveUpstreamUsageColumns+`,
  coalesce(sum(input_tokens) filter (where occurred_at >= $2::timestamptz),0),
@@ -330,8 +331,11 @@ func (s *Store) LiveUpstreamUsage(ctx context.Context, now, dayStart time.Time) 
  coalesce(sum(total_tokens) filter (where occurred_at >= $3::timestamptz - interval '5 minutes'),0),
  (sum(cost_usd) filter (where occurred_at >= $3::timestamptz - interval '5 minutes'))::float8
  from usage_events
- where upstream_id is not null and occurred_at >= least($2::timestamptz,$3::timestamptz - interval '5 minutes') and occurred_at < $3::timestamptz
- group by upstream_id`, dayStart, now)
+ where ($1::uuid is null or upstream_id = $1::uuid)
+   and upstream_id is not null
+   and occurred_at >= least($2::timestamptz,$3::timestamptz - interval '5 minutes')
+   and occurred_at < $3::timestamptz
+ group by upstream_id`, nil, dayStart, now)
 	if err != nil {
 		return nil, err
 	}
