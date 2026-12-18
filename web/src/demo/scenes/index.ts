@@ -497,7 +497,11 @@ export function presetFor(scene: SceneId, id: string): PresetDefinition {
  * the page it names instead of snapping back to the default scene.
  */
 function sceneTarget(scene: SceneId): { pattern: string; hash?: string } {
-  const [pattern, hash] = (scenes[scene].match ?? scenes[scene].path).split("#");
+  const [beforeHash, hash] = (scenes[scene].match ?? scenes[scene].path).split("#");
+  // A scene path may carry a default query (上游列表, 记录历史); the route
+  // pattern matches the pathname only so deep links with other query state
+  // (e.g. /upstreams?presentation=live) stay in the same scene family.
+  const [pattern] = beforeHash.split("?");
   return { pattern, hash };
 }
 

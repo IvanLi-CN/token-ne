@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"math"
 	"net/http"
 	"net/http/httptest"
@@ -33,6 +34,8 @@ type fakeQueries struct {
 	upstreams      []store.Upstream
 	series         []store.LiveSeriesPoint
 	upstreamStats  []store.LiveUpstreamStat
+	upstreamUsage  []store.LiveUpstreamUsage
+	upstreamRecent []store.LiveEvent
 	candidates     map[string][]store.LiveCandidate
 	recordedRoutes map[string]store.RecordedRoute
 	affinity       map[store.AffinityKey]store.AffinitySnapshotKey
@@ -122,6 +125,12 @@ func (f *fakeQueries) LiveTimeseries(context.Context, store.UsageRange, string) 
 }
 func (f *fakeQueries) LiveUpstreamStats(context.Context, time.Time) ([]store.LiveUpstreamStat, error) {
 	return append([]store.LiveUpstreamStat{}, f.upstreamStats...), f.err
+}
+func (f *fakeQueries) LiveUpstreamUsage(context.Context, time.Time, time.Time) ([]store.LiveUpstreamUsage, error) {
+	return append([]store.LiveUpstreamUsage{}, f.upstreamUsage...), f.err
+}
+func (f *fakeQueries) LiveUpstreamRecent(_ context.Context, _, _ time.Time, _ int) ([]store.LiveEvent, error) {
+	return append([]store.LiveEvent{}, f.upstreamRecent...), f.err
 }
 func (f *fakeQueries) LiveRoutingCandidates(context.Context, []string) (map[string][]store.LiveCandidate, error) {
 	return f.candidates, f.err
@@ -951,25 +960,118 @@ func TestEgressProbeAndAffectedUpstreams(t *testing.T) {
 func TestUpstreamCardsUseFullUsageAggregates(t *testing.T) {
 	now := time.Now().UTC()
 	upstream := "0193f0c2-7b1a-7c3e-9f00-000000000031"
+	other := "0193f0c2-7b1a-7c3e-9f00-000000000032"
 	f := &fakeQueries{
-		upstreams: []store.Upstream{{ID: upstream, Name: "up-a", Enabled: true, Tier: store.TierStandard, Models: []store.Capability{{Tier: nil}, {Tier: new(store.TierDisabled)}}}},
+		upstreams: []store.Upstream{
+			{ID: upstream, Name: "up-a", Enabled: true, Tier: store.TierStandard, Models: []store.Capability{{Tier: nil}, {Tier: new(store.TierDisabled)}}},
+			// up-b has no usage row at all: its block stays nil instead of reading as zero.
+			{ID: other, Name: "up-b", Enabled: false, Tier: store.TierStandard},
+		},
 		upstreamStats: []store.LiveUpstreamStat{{
 			UpstreamID: upstream, M5Requests: 12, M5Success: 11, M5Failure: 1,
 			H1Requests: 140, H1Success: 131, H1Failure: 9, LastError: new("upstream_http_error"),
 		}},
+		upstreamUsage: []store.LiveUpstreamUsage{{
+			UpstreamID: upstream,
+			LiveUpstreamUsageTotals: store.LiveUpstreamUsageTotals{
+				Requests: 1620, SuccessRequests: 1563, FailureRequests: 57,
+				TotalTokens: 180_000_000, CachedInputTokens: 146_000_000, CostUSD: new(75.0), LastAt: &now,
+				M5: store.LiveUpstreamLatency{TTFTAvgMS: new(720.0), TTFBAvgMS: new(198.0)},
+			},
+			InputTokens: 179_000_000, OutputTokens: 1_000_000, FailureCostUSD: new(2.40),
+			M5Requests: 12, M5TotalTokens: 30_000, M5CostUSD: new(0.02),
+		}},
+		upstreamRecent: []store.LiveEvent{
+			{RequestSummary: store.RequestSummary{
+				EventID: "evt-1", RequestID: "req-1", OccurredAt: now.Add(-time.Second), Outcome: "success",
+				UpstreamID: &upstream, ResolvedModel: new("m-1"), PromptCacheKey: new("cache-1"),
+				TotalTokens: new(int64(1200)), CostUSD: new(0.014),
+			}},
+			// An event without an upstream belongs to no card.
+			{RequestSummary: store.RequestSummary{EventID: "evt-orphan", RequestID: "req-orphan", OccurredAt: now}},
+		},
 	}
 	h := NewHub(Options{Queries: f, Now: func() time.Time { return now }})
 	h.RecordProbe("upstream", upstream, true, now, nil)
-	payload, uerr := h.buildUpstreams(context.Background(), ActivePayload{})
+	active := ActivePayload{Records: []cores.ActiveRecord{
+		{RequestID: "req-q", UpstreamID: &upstream, Phase: "queued"},
+		{RequestID: "req-r", UpstreamID: &upstream, Phase: "responding"},
+		// A record the hub no longer trusts is unknown, never active (REQ-LIVE-022).
+		{RequestID: "req-x", UpstreamID: &upstream, Phase: "responding", Unknown: true},
+	}}
+	payload, uerr := h.buildUpstreams(context.Background(), active)
 	if uerr != nil {
 		t.Fatal(uerr)
 	}
 	out := payload.(UpstreamsPayload)
-	if len(out.Upstreams) != 1 || out.Upstreams[0].Windows.M5.Requests != 12 || out.Upstreams[0].Windows.H1.Failure != 9 {
+	if len(out.Upstreams) != 2 || out.Upstreams[0].Windows.M5.Requests != 12 || out.Upstreams[0].Windows.H1.Failure != 9 {
 		t.Fatalf("upstream windows = %+v", out.Upstreams)
 	}
 	if out.Upstreams[0].BoundModels != 1 || out.Upstreams[0].LastTest == nil || !out.Upstreams[0].LastTest.OK {
 		t.Fatalf("upstream card = %+v", out.Upstreams[0])
+	}
+	usage := out.Upstreams[0].Usage
+	if usage == nil || usage.Requests != 1620 || usage.Success != 1563 || usage.Failure != 57 ||
+		usage.TotalTokens != 180_000_000 || usage.CachedInputTokens != 146_000_000 ||
+		usage.InputTokens != 179_000_000 || usage.OutputTokens != 1_000_000 ||
+		usage.CostUSD == nil || *usage.CostUSD != 75 || usage.FailureCostUSD == nil || *usage.FailureCostUSD != 2.40 ||
+		usage.M5TotalTokens != 30_000 || usage.M5CostUSD == nil || *usage.M5CostUSD != 0.02 ||
+		usage.TTFTAvgMS == nil || *usage.TTFTAvgMS != 720 || usage.TTFBAvgMS == nil || *usage.TTFBAvgMS != 198 {
+		t.Fatalf("usage = %+v", usage)
+	}
+	if out.Upstreams[1].Usage != nil {
+		t.Fatalf("upstream without a call must stay unknown: %+v", out.Upstreams[1].Usage)
+	}
+	if got := out.Upstreams[0].Inflight; got.Queued != 1 || got.Requesting != 0 || got.Responding != 1 || got.Total != 2 || got.Unknown != 1 {
+		t.Fatalf("inflight = %+v", got)
+	}
+	recent := out.Upstreams[0].Recent
+	if len(recent) != 1 || recent[0].EventID != "evt-1" || recent[0].RequestID != "req-1" || recent[0].Outcome != "success" {
+		t.Fatalf("recent = %+v", recent)
+	}
+	if out.Upstreams[1].Recent != nil {
+		t.Fatalf("card without recent rows must keep a nil slice: %+v", out.Upstreams[1].Recent)
+	}
+}
+
+// The frame budget is a hard cap: recent-call rows are dropped before the
+// affinity breakdowns and before any card, and the payload reports the loss
+// instead of letting the hub drop the whole topic.
+func TestUpstreamsDropRecentRowsBeforeCardsAtFrameBudget(t *testing.T) {
+	now := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
+	upstreams := make([]store.Upstream, 0, maxUpstreams)
+	recent := make([]store.LiveEvent, 0, maxUpstreams*maxUpstreamRecent)
+	for i := range maxUpstreams {
+		id := fmt.Sprintf("0193f0c2-7b1a-7c3e-9f00-%012d", i)
+		upstreams = append(upstreams, store.Upstream{ID: id, Name: "up-" + id, Enabled: true, Tier: store.TierStandard})
+		for j := range maxUpstreamRecent {
+			upstreamID := id
+			recent = append(recent, store.LiveEvent{RequestSummary: store.RequestSummary{
+				EventID: fmt.Sprintf("evt-%d-%d", i, j), RequestID: fmt.Sprintf("req-%d-%d", i, j),
+				OccurredAt: now.Add(-time.Duration(j) * time.Second), Outcome: "success", UpstreamID: &upstreamID,
+				PromptCacheKey: new(strings.Repeat("k", 400)),
+			}})
+		}
+	}
+	f := &fakeQueries{upstreams: upstreams, upstreamRecent: recent}
+	h := NewHub(Options{Queries: f, Now: func() time.Time { return now }})
+	payload, err := h.buildUpstreams(context.Background(), ActivePayload{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := payload.(UpstreamsPayload)
+	if !out.RecentTruncated {
+		t.Fatalf("recent truncation not reported: cards=%d", len(out.Upstreams))
+	}
+	if len(out.Upstreams) != maxUpstreams {
+		t.Fatalf("cards dropped before recent rows: %d of %d", len(out.Upstreams), maxUpstreams)
+	}
+	raw, err := json.Marshal(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(raw) > maxUpstreamsFrameBytes {
+		t.Fatalf("frame = %d bytes, budget = %d", len(raw), maxUpstreamsFrameBytes)
 	}
 }
 

@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+
+import { cleanup, render, screen, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { LiveProvider } from "./context";
@@ -19,7 +20,6 @@ import {
 
 /** The hub tick both topics publish in the same frame (REQ-LIVE-026). */
 const TICK = "2026-12-07T10:00:00.000Z";
-const NEXT_TICK = "2026-12-07T10:00:05.000Z";
 
 const topics: LiveTopicSpec[] = [
   { name: "live.conversations", params: { limit: 20, sort: "last_invocation" } },
@@ -137,11 +137,6 @@ function renderWorkSet(
   );
 }
 
-/** The fact row reads whole: its label and the counter are separate nodes. */
-function affinityFact() {
-  return screen.getByText("亲和对话").parentElement?.textContent;
-}
-
 async function openUpstreamGrid(live: MockLive) {
   setLiveTransport(live.open);
   render(
@@ -162,55 +157,94 @@ afterEach(() => {
   window.history.replaceState(null, "", "/");
 });
 
-describe("working-set affinity ticks", () => {
-  it("renders 未知 while the two topics publish different ticks", async () => {
-    await openUpstreamGrid(mockLive(workingSet(TICK, NEXT_TICK)));
-    expect(affinityFact()).toBe("亲和对话未知");
+describe("upstream card usage", () => {
+  const usage: NonNullable<LiveUpstreamCard["usage"]> = {
+    requests: 1_620,
+    success: 1_563,
+    failure: 57,
+    total_tokens: 180_000_000,
+    input_tokens: 179_000_000,
+    cached_input_tokens: 146_000_000,
+    output_tokens: 1_000_000,
+    cost_usd: 75,
+    failure_cost_usd: 2.4,
+    m5_requests: 12,
+    m5_total_tokens: 30_000,
+    m5_cost_usd: 0.6,
+    ttft_avg_ms: 720,
+    ttfb_avg_ms: 198,
+  };
+
+  function cardLive(card: LiveUpstreamCard): MockLive {
+    return mockLive({
+      "live.conversations": {
+        conversations: [conversation()],
+        has_more: false,
+        captured_at: TICK,
+      },
+      "live.upstreams": { upstreams: [card], captured_at: TICK },
+    });
+  }
+
+  it("renders today's tiles, in-flight counts and the newest calls", async () => {
+    await openUpstreamGrid(
+      cardLive(
+        upstream({
+          usage,
+          inflight: { queued: 1, requesting: 0, responding: 1, unknown: 0, total: 2 },
+          recent: [
+            {
+              event_id: "evt-1",
+              request_id: "req-1",
+              occurred_at: TICK,
+              endpoint: "/v1/chat/completions",
+              resolved_model: "atlas-1",
+              outcome: "success",
+              ttft_ms: 120,
+              duration_ms: 900,
+              prompt_cache_key: "cache-1",
+              total_tokens: 300,
+              input_tokens: 320,
+              cached_input_tokens: 176,
+              cost_usd: 0.01,
+              error_code: null,
+            },
+          ],
+        }),
+      ),
+    );
+    // The KPI tiles read the day totals; the header rates come from the 5m window.
+    expect(await screen.findByText("720ms")).toBeTruthy();
+    expect(screen.getByText("1,620")).toBeTruthy();
+    expect(screen.getByText("180.0M")).toBeTruthy();
+    expect(screen.getByText("81.6%")).toBeTruthy();
+    expect(screen.getByTitle("缓存命中率")).toBeTruthy();
+    expect(screen.getByText("在途")).toBeTruthy();
+    expect(screen.getByText("tpm")).toBeTruthy();
+    expect(screen.getByText("/分")).toBeTruthy();
+    // The recent row reads its conversation, request, endpoint and rates.
+    expect(screen.getByText("req-1")).toBeTruthy();
+    expect(screen.getByText("Chat")).toBeTruthy();
+    expect(screen.getByText("cache-1")).toBeTruthy();
   });
 
-  it("renders 未知 when only one side publishes a tick", async () => {
-    // A missing tick is not agreement: the counter cannot be tied to the tick
-    // the cards beside it came from (REQ-LIVE-026).
-    await openUpstreamGrid(mockLive(workingSet(TICK, null)));
-    expect(affinityFact()).toBe("亲和对话未知");
-  });
-
-  it("renders the counter once both topics carry the same tick, and withdraws it when they part", async () => {
-    const live = mockLive(workingSet(TICK, TICK));
-    await openUpstreamGrid(live);
-    expect(affinityFact()).toBe("亲和对话3 · atlas-1");
-    act(() => live.frame("live.upstreams", { upstreams: [upstream()], captured_at: NEXT_TICK }));
-    expect(affinityFact()).toBe("亲和对话未知");
+  it("reads unknown without inventing zeros when the payload carries no usage", async () => {
+    await openUpstreamGrid(mockLive(workingSet(TICK, TICK)));
+    expect(await screen.findByText("今日用量未知")).toBeTruthy();
+    expect(screen.getByText("最近调用不可用")).toBeTruthy();
+    expect(screen.queryByText("最近 5 分钟没有调用")).toBeNull();
   });
 });
 
-describe("upstream card affordances", () => {
-  it("opens the affinity panel on hover instead of nesting it in the card control", async () => {
+describe("upstream card scope", () => {
+  it("keeps the live card to status, usage and recent calls", async () => {
     await openUpstreamGrid(mockLive(workingSet(TICK, TICK)));
-    const openCard = screen.getByRole("button", { name: "打开上游 上游一号 详情" });
-    const trigger = screen.getByRole("button", { name: "亲和对话 3 个；查看各模型的有效目标" });
-    // The card's own control and the trigger are separate stops: a control
-    // never contains another one (REQ-LIVE-018).
-    expect(openCard.contains(trigger)).toBe(false);
-
-    // The large per-model panel uses the popover surface, but keeps the
-    // original hover affordance (REQ-LIVE-025).
-    fireEvent.pointerOver(trigger, { pointerType: "mouse" });
-    const panel = await screen.findByRole("dialog", { name: "各模型的有效目标" });
-    expect(within(panel).getByText("atlas-1")).toBeTruthy();
-    expect(within(panel).getByText("上游一号")).toBeTruthy();
-    expect(within(panel).getByText("3 个会话")).toBeTruthy();
-  });
-
-  it("opens the affinity panel from keyboard activation", async () => {
-    await openUpstreamGrid(mockLive(workingSet(TICK, TICK)));
-    const trigger = screen.getByRole("button", { name: "亲和对话 3 个；查看各模型的有效目标" });
-
-    trigger.focus();
-    // Enter/Space on a native button produce the click that opens the panel.
-    fireEvent.click(trigger);
-    const panel = await screen.findByRole("dialog", { name: "各模型的有效目标" });
-    expect(within(panel).getByText("3 个会话")).toBeTruthy();
+    // The card's own control is the only stop: no nested or sibling trigger.
+    expect(screen.getByRole("button", { name: "打开上游 上游一号 详情" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /亲和对话/ })).toBeNull();
+    for (const label of ["绑定模型", "最近 5m", "最近 1h", "最后错误", "最近测试"]) {
+      expect(screen.queryByText(label)).toBeNull();
+    }
   });
 });
 
@@ -223,7 +257,7 @@ describe("conversation card structure", () => {
     );
   }
 
-  it("exposes exactly one link and keeps the chips row, 更多 and 展开 outside it", () => {
+  it("exposes exactly one link and keeps the chips row and 更多 outside it", () => {
     const { container } = renderCard(conversation());
     const card = container.querySelector(".live-conversation");
     expect(card).not.toBeNull();
@@ -236,10 +270,10 @@ describe("conversation card structure", () => {
     expect(link.className).toContain("inset-0");
     // The card itself is what the stretched link is positioned against.
     expect((link.parentElement as HTMLElement).className).toContain("relative");
-    // … and it carries no interactive content: a link role must not. The three
+    // … and it carries no interactive content: a link role must not. The two
     // controls live in the card's other branches, each its own focus stop.
     expect(link.querySelector("button, a, input, select, textarea, [role='menu']")).toBeNull();
-    for (const name of ["各模型的有效亲和目标", "更多会话操作", /展开最近调用/]) {
+    for (const name of ["各模型的有效亲和目标", "更多会话操作"]) {
       const control = within(card as HTMLElement).getByRole("button", { name });
       expect(link.contains(control)).toBe(false);
       expect(card?.contains(control)).toBe(true);
@@ -294,28 +328,5 @@ describe("upstream grid windowing", () => {
     // Every mounted row still reports the full row count, and the host reserves
     // the space for all of them while holding only the window (REQ-LIVE-030).
     for (const item of mounted) expect(item.getAttribute("aria-setsize")).toBe("60");
-  });
-});
-
-describe("working-set truncation", () => {
-  it("renders 未知 while the read of the window was cut", async () => {
-    // A truncated read means the counters cover part of the window: they are
-    // unknown, not a smaller true number (REQ-LIVE-025, REQ-LIVE-026).
-    await openUpstreamGrid(
-      mockLive({
-        "live.conversations": {
-          conversations: [conversation()],
-          has_more: false,
-          captured_at: TICK,
-        },
-        "live.upstreams": {
-          upstreams: [upstream({ affinity_conversations: 3 })],
-          captured_at: TICK,
-          working_set_truncated: true,
-        },
-      }),
-    );
-    expect(await screen.findByRole("list", { name: "上游" })).toBeTruthy();
-    expect(affinityFact()).toBe("亲和对话未知");
   });
 });

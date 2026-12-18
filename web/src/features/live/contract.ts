@@ -338,6 +338,14 @@ export interface LiveUpstreamCard {
   /** One row per (model, effective target) among those conversations. `null`
    * means the snapshot was unavailable and MUST render as unknown, never 0. */
   affinity_targets?: LiveUpstreamAffinityTarget[] | null;
+  /** Today's totals and the five-minute rates; absent on an older control
+   * plane, which the card renders as unknown. */
+  usage?: LiveUpstreamUsage | null;
+  /** This tick's in-flight records; absent when the tick carried none. */
+  inflight?: LiveUpstreamInflight | null;
+  /** Newest terminal calls, capped by the frame budget. `null`/absent means the
+   * rows were unavailable or dropped, never "this upstream had no calls". */
+  recent?: LiveUpstreamRecentInvocation[] | null;
 }
 
 /** 上游池成员：`effective` 是控制面计算的有效路由资格。 */
@@ -355,11 +363,68 @@ export interface LiveUpstreamAffinityTarget {
   conversation_count: number;
 }
 
+/**
+ * The card's usage block: business-day totals for the KPI tiles and the
+ * five-minute figures its header rates read. A null cost means no priced call
+ * in the window, and a null latency means no sample; neither renders as zero.
+ */
+export interface LiveUpstreamUsage {
+  requests: number;
+  success: number;
+  failure: number;
+  total_tokens: number;
+  input_tokens: number;
+  cached_input_tokens: number;
+  output_tokens: number;
+  cost_usd?: number | null;
+  failure_cost_usd?: number | null;
+  m5_requests: number;
+  m5_total_tokens: number;
+  m5_cost_usd?: number | null;
+  ttft_avg_ms?: number | null;
+  ttfb_avg_ms?: number | null;
+}
+
+/** In-flight records of this upstream at the same tick, one count per phase. */
+export interface LiveUpstreamInflight {
+  queued: number;
+  requesting: number;
+  responding: number;
+  unknown: number;
+  total: number;
+}
+
+/** One compact terminal call on the upstream card. */
+export interface LiveUpstreamRecentInvocation {
+  event_id: string;
+  request_id: string;
+  occurred_at: string;
+  endpoint?: string | null;
+  requested_model?: string | null;
+  resolved_model?: string | null;
+  upstream_model?: string | null;
+  outcome: string;
+  http_status?: number | null;
+  ttft_ms?: number | null;
+  duration_ms?: number | null;
+  prompt_cache_key?: string | null;
+  downstream_key_id?: string | null;
+  downstream_key_name?: string | null;
+  total_tokens?: number | null;
+  input_tokens?: number | null;
+  cached_input_tokens?: number | null;
+  cost_usd?: number | null;
+  error_class?: string | null;
+  error_code?: string | null;
+}
+
 export interface LiveUpstreamsPayload {
   upstreams: LiveUpstreamCard[];
   captured_at?: string | null;
   /** The tick's five-minute read was cut, so the counters cover part of it. */
   working_set_truncated?: boolean;
+  /** Recent-call rows were dropped to keep the frame inside the byte budget. */
+  recent_truncated?: boolean;
 }
 
 /** Latency block of one upstream-detail row; every value may be unknown. */

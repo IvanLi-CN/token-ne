@@ -2,7 +2,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { createMemoryRouter, type RouteObject, RouterProvider, useParams } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { LiveConversation } from "./contract";
+import type { LiveConversation, LiveRecord } from "./contract";
 import { decodePromptCacheKeySegment } from "./detail-paths";
 import { ConversationCard } from "./panels-performance";
 
@@ -31,6 +31,33 @@ function conversation(
     last_at: new Date().toISOString(),
     recent: [],
     sparkline: [],
+    ...overrides,
+  };
+}
+
+/** One completed call, newest first when seeded in order. */
+function record(index: number, overrides: Partial<LiveRecord> = {}): LiveRecord {
+  return {
+    event_id: `demo-event-${index}`,
+    request_id: `demo-record-${index}`,
+    occurred_at: new Date(Date.now() - index * 1_000).toISOString(),
+    requested_model: "atlas-1",
+    resolved_model: "atlas-1",
+    upstream_id: "up-1",
+    upstream_name: "上游一号",
+    downstream_key_id: "demo-key-1",
+    downstream_key_name: "演示 Key",
+    prompt_cache_key: "demo-cache-7",
+    source: "demo-core-1",
+    http_status: 200,
+    outcome: "success",
+    attempt_count: 1,
+    ttft_ms: 120,
+    duration_ms: 900,
+    total_tokens: 300,
+    input_tokens: 320,
+    cached_input_tokens: 176,
+    cost_usd: 0.0006,
     ...overrides,
   };
 }
@@ -96,7 +123,7 @@ describe("ConversationCard affinity", () => {
         generation: null,
       },
     ]);
-    const facts = container.querySelector(".live-conversation-facts");
+    const facts = container.querySelector(".live-conv-figures");
     expect(facts?.textContent).not.toContain("下游 Key");
     expect(container.textContent).not.toContain("demo-key-1");
     expect(container.textContent).not.toContain("模型 atlas-1");
@@ -175,6 +202,40 @@ describe("ConversationCard affinity", () => {
   });
 });
 
+describe("ConversationCard call slots", () => {
+  afterEach(cleanup);
+
+  it("renders the current, previous and earlier calls in order with the rest as placeholders", () => {
+    const current = record(1);
+    const previous = record(2, { outcome: "upstream_error" });
+    const { container } = mount(conversation([], { recent: [current, previous] }));
+    const slots = [...container.querySelectorAll(".live-conv-slot")];
+    expect(slots).toHaveLength(3);
+    // The server sends the newest call first; the card must not reorder it.
+    expect(slots[0].querySelector("time")?.getAttribute("dateTime")).toBe(current.occurred_at);
+    expect(slots[1].querySelector("time")?.getAttribute("dateTime")).toBe(previous.occurred_at);
+    // Each slot reads its own call: upstream, hit rate, tokens and cost.
+    expect(slots[0].textContent).toContain("上游一号");
+    expect(slots[0].textContent).toContain("Hit 55.0%");
+    expect(slots[0].textContent).toContain("Token 300");
+    expect(slots[0].textContent).toContain("耗时 0.9s");
+    expect(slots[0].textContent).toContain("成功");
+    expect(slots[1].textContent).toContain("上游错误");
+    expect(slots[2].textContent).toContain("暂无更早调用");
+  });
+
+  it("states an unknown rate rather than inventing one when a side is missing", () => {
+    const { container } = mount(
+      conversation([], {
+        recent: [record(1, { input_tokens: null, cached_input_tokens: null, cost_usd: null })],
+      }),
+    );
+    const slot = container.querySelector(".live-conv-slot");
+    expect(slot?.textContent).not.toContain("Hit");
+    expect(slot?.textContent).toContain("Token 300");
+  });
+});
+
 describe("ConversationCard navigation", () => {
   afterEach(() => {
     cleanup();
@@ -222,10 +283,6 @@ describe("ConversationCard navigation", () => {
     );
     fireEvent.click(screen.getByRole("button", { name: "各模型的有效亲和目标" }));
     expect(router.state.location.pathname).toBe("/");
-
-    fireEvent.click(screen.getByRole("button", { name: /展开最近调用/ }));
-    expect(router.state.location.pathname).toBe("/");
-    expect(screen.getByRole("button", { name: /收起最近调用/ })).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: "更多会话操作" }));
     fireEvent.click(await screen.findByRole("button", { name: "复制会话键" }));

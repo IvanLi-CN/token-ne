@@ -337,12 +337,9 @@ describe("live page", () => {
       await router.navigate("/upstreams");
     });
     expect(await screen.findByText("演示上游")).toBeTruthy();
-    expect(screen.getByText(/12 次 · 成功 11 · 失败 1/)).toBeTruthy();
-    // The affinity counter names the conversations and their models; the value
-    // and its model list sit in separate nodes, so read the fact row whole.
-    expect(screen.getByText("亲和对话").parentElement?.textContent).toContain("3 · atlas-1");
-    expect(screen.getByText(/140 次 · 成功 131 · 失败 9/)).toBeTruthy();
-    expect(screen.getAllByText(/通过/).length).toBeGreaterThan(0);
+    expect(screen.getByText("620ms")).toBeTruthy();
+    expect(screen.getByText("$12.40")).toBeTruthy();
+    expect(screen.getByText("demo-call-request-1")).toBeTruthy();
     // The card opens the upstream detail page instead of filtering records in
     // place, so its label names the destination (REQ-LIVE-025).
     fireEvent.click(screen.getByRole("button", { name: "打开上游 演示上游 详情" }));
@@ -368,14 +365,14 @@ describe("live page", () => {
     ).toBe("/live/records?mode=history&request=demo-record-0");
   });
 
-  it("shows an unavailable affinity counter as unknown instead of zero", async () => {
+  it("shows unknown usage and calls instead of zeros when the payload carries none", async () => {
     const payloads = basePayloads();
     const upstreams = payloads["live.upstreams"] as { upstreams: Array<Record<string, unknown>> };
     upstreams.upstreams[0] = {
       ...upstreams.upstreams[0],
-      affinity_conversations: null,
-      affinity_models: null,
-      affinity_targets: null,
+      usage: null,
+      inflight: null,
+      recent: null,
     };
     const { router } = renderLivePage(mockTransport(payloads));
     await screen.findByText("1,840");
@@ -383,9 +380,9 @@ describe("live page", () => {
       await router.navigate("/upstreams");
     });
     expect(await screen.findByText("演示上游")).toBeTruthy();
-    const facts = screen.getByText("亲和对话").parentElement;
-    expect(facts?.textContent).toContain("未知");
-    expect(screen.queryByText(/^0 · /)).toBeNull();
+    expect(screen.getByText("今日用量未知")).toBeTruthy();
+    expect(screen.getByText("最近调用不可用")).toBeTruthy();
+    expect(screen.queryByText(/成功 0/)).toBeNull();
   });
 
   it("shows unknown inflight for cores the hub cannot poll", async () => {

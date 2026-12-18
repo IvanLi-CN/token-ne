@@ -310,6 +310,35 @@ function makeUpstreams(state: DemoState, now: number, preset: string): LiveUpstr
       state.egressProxies.filter((row) => row.id === id),
     );
     const degraded = preset === "egress-degraded" && index === 0;
+    const models = state.models.map((model) => model.model_id);
+    const model = upstream.models[0]?.upstream_model_id ?? models[0] ?? "demo-scene-model-1";
+    const calls = 120 + index * 37;
+    const failures = 8 + index * 4;
+    const recent = [0, 1, 2].map((row) => {
+      const failed = index % 4 === 3 && row === 2;
+      return {
+        event_id: fixtureId("live-upstream-call", index * 10 + row),
+        request_id: fixtureId("live-upstream-request", index * 10 + row),
+        occurred_at: iso(now - (row * 37 + 5) * 1000),
+        endpoint: "/v1/chat/completions",
+        requested_model: model,
+        resolved_model: model,
+        upstream_model: model,
+        outcome: failed ? "upstream_error" : "success",
+        http_status: failed ? 502 : 200,
+        ttft_ms: 180 + row * 40,
+        duration_ms: 900 + row * 300,
+        prompt_cache_key: `demo-scene-cache-${(index * 3 + row) % 80}`,
+        downstream_key_id: state.keys[0]?.id ?? null,
+        downstream_key_name: state.keys[0]?.name ?? null,
+        total_tokens: 1_200 + row * 300,
+        input_tokens: 800 + row * 120,
+        cached_input_tokens: 640 + row * 90,
+        cost_usd: 0.003 + row * 0.001,
+        error_class: failed ? "upstream_http_error" : null,
+        error_code: failed ? "upstream_rate_limited" : null,
+      };
+    });
     return {
       id: upstream.id,
       name: upstream.name,
@@ -331,6 +360,27 @@ function makeUpstreams(state: DemoState, now: number, preset: string): LiveUpstr
         m5: { requests: 12 + index * 3, success: 11 + index * 3, failure: 1 },
         h1: { requests: 140 + index * 21, success: 132 + index * 21, failure: 8 },
       },
+      usage: {
+        requests: calls,
+        success: calls - failures,
+        failure: failures,
+        total_tokens: 2_400_000 + index * 650_000,
+        input_tokens: 1_600_000 + index * 410_000,
+        cached_input_tokens: 1_100_000 + index * 300_000,
+        output_tokens: 800_000 + index * 240_000,
+        cost_usd: degraded ? null : 12.4 + index * 3.1,
+        failure_cost_usd: degraded ? null : 0.42 + index * 0.11,
+        m5_requests: 12 + index * 3,
+        m5_total_tokens: 38_000 + index * 5_400,
+        m5_cost_usd: degraded ? null : 0.21 + index * 0.05,
+        ttft_avg_ms: degraded ? null : 620 + index * 35,
+        ttfb_avg_ms: degraded ? null : 140 + index * 9,
+      },
+      inflight:
+        upstream.enabled && !degraded
+          ? { queued: 1, requesting: 1, responding: 2, unknown: 0, total: 4 }
+          : { queued: 0, requesting: 0, responding: 0, unknown: 0, total: 0 },
+      recent,
       last_error: degraded
         ? "outbound proxy is unavailable"
         : index % 3 === 0

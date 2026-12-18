@@ -101,6 +101,10 @@ describe("demo share state", () => {
     expect(readUrlState("https://demo.invalid/upstreams/new").preset).toBe("model-fetch");
     expect(readUrlState("https://demo.invalid/upstreams/trash").scene).toBe("upstreams");
     expect(scenePathMatches("upstreams", "/upstreams/trash")).toBe(true);
+    expect(scenePathMatches("upstreams", "/upstreams")).toBe(true);
+    expect(readUrlState("https://demo.invalid/upstreams?presentation=live").scene).toBe(
+      "upstreams",
+    );
     expect(readUrlState("https://demo.invalid/upstreams/demo-scene-upstream-1/edit").scene).toBe(
       "upstreams-edit",
     );
