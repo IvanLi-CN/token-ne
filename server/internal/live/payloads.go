@@ -224,23 +224,17 @@ type RecordsPayload struct {
 	NextCursor *string                `json:"next_cursor"`
 }
 
-func one(value *string) []string {
-	if value == nil {
-		return nil
-	}
-	return []string{*value}
-}
-
 func (h *Hub) buildRecords(ctx context.Context, p RecordsParams) (any, error) {
 	now := h.now()
 	f := store.RequestFilter{
-		UsageRange:    store.UsageRange{From: now.Add(-5 * time.Minute), To: now, Source: p.Filters.Source},
-		Models:        one(p.Filters.Model),
-		ResolvedModel: p.Filters.ResolvedModel,
-		Upstreams:     one(p.Filters.Upstream),
-		DownstreamKey: p.Filters.DownstreamKey,
-		Outcome:       p.Filters.Status,
-		Limit:         p.Limit + 1,
+		UsageRange:     store.UsageRange{From: now.Add(-5 * time.Minute), To: now, Source: p.Filters.Source},
+		Models:         []string(p.Filters.Model),
+		ResolvedModel:  p.Filters.ResolvedModel,
+		Upstreams:      []string(p.Filters.Upstream),
+		DownstreamKeys: []string(p.Filters.DownstreamKey),
+		Statuses:       []int(p.Filters.HTTPStatus),
+		Outcomes:       []string(p.Filters.Status),
+		Limit:          p.Limit + 1,
 	}
 	rows, err := h.q.UsageRequests(ctx, f)
 	if err != nil {

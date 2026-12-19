@@ -46,6 +46,7 @@
 | `attempts` | 尝试 | 两表 | 可见 |
 | `ttft` | TTFT | 两表 | 可见 |
 | `duration` | 总耗时 | 两表 | 可见 |
+| `output_speed` | 输出速度 | 两表 | 隐藏 |
 | `tokens` | Token | 两表 | 可见 |
 | `cache_rate` | 缓存命中率 | 两表 | 隐藏 |
 | `input_tokens` | 输入 Token | 两表 | 隐藏 |
@@ -137,6 +138,13 @@
 
 - `DataTable`、`Column<T>` 与其既有 props MUST 保持向后兼容；本主题对 `DataTable`/`Column<T>` 只新增列注册表、偏好模块与设置面板（载荷扩展见 REQ-RTC-008/REQ-RTC-011）。
 
+### REQ-RTC-013
+
+- 注册表 MUST 提供 `output_speed` 列（标题「输出速度」，分组「性能」，两表可用，首次访问默认隐藏）；其值由列表载荷的 `output_tokens`、`duration_ms`、`ttft_ms` 计算，MUST NOT 新增 API 字段或回填历史行。
+- 分母 MUST 是 **Response time**（`duration_ms - ttft_ms`，只覆盖产生终态的最后一个尝试）：`output_tokens / (response_time / 1000)`，保留 1 位小数并带 `tok/s`；MUST NOT 以总耗时或尝试级上游耗时替代。
+- `output_tokens`、`duration_ms` 或 `ttft_ms` 缺失、或 `duration_ms <= ttft_ms` 时 MUST 显示 `—`；非流式请求按协议 `ttft_ms` 为 `null`，同样显示 `—`；在途行 MUST 显示 `—`。
+- 请求详情抽屉的「输出速度」MUST 使用同一函数与同一口径（见 `../request-detail/SPEC.md`），MUST NOT 保留第二份公式。
+
 ## Verification
 
 ### VER-RTC-001
@@ -187,6 +195,12 @@
 - covers: `REQ-RTC-012`
 - Pass condition: 既有 `DataTable` 契约测试无需修改即通过；两张记录表仍按 `columns` 数组渲染表头与单元格。
 
+### VER-RTC-009
+
+- Method: 单元测试 `web/src/features/records/output-speed.test.ts` 与列注册表测试 `web/src/features/requests/column-preference.test.ts`；抽屉测试复用同一函数。
+- covers: `REQ-RTC-013`
+- Pass condition: 正常样本等于 `output_tokens / ((duration_ms - ttft_ms) / 1000)` 并保留 1 位小数；缺 TTFT（非流式）、窗口不为正或输出缺失时返回 `—`；`output_speed` 在两表注册且默认隐藏。
+
 ## Related ADRs
 
 - [ADR 0043: 记录表列偏好保存在浏览器侧并由共享列注册表服务](../../adr/0043-record-table-column-preferences.md)
@@ -196,6 +210,7 @@
 ![请求记录的列设置面板：可见性勾选、拖拽与键盘排序、恢复默认](./assets/requests-panel.png)
 ![请求记录：隐藏出站并启用缓存命中率、请求/响应压缩比与错误分类](./assets/requests-configured.png)
 ![实时记录的列设置面板：同一注册表服务的第二张表](./assets/live-panel.png)
+![请求记录：启用「输出速度」列，tok/s 单位弱化显示](./assets/output-speed-column.png)
 
 ## References
 

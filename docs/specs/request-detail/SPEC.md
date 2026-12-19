@@ -113,7 +113,8 @@
 
 - 视口宽度 ≥1024px 时，抽屉宽度 MUST 为 `min(1600px, calc(100vw - 64px))`，<1024px MUST 全屏。在 1440×900 视口下，全部内容 MUST 可见，抽屉 MUST NOT 出现纵向滚动。
 - 单请求详情 MUST 按「结论条 / 失败链或路由轨迹 / 关键指标 / 传输 / 明细」分区，顺序固定；当 `routing.route_trace` 启用且该请求有轨迹事实时，路由轨迹 MUST 取代失败链分区，失败链只作为终态 **Attempt** 的展开内容出现；**Imported usage bucket** MUST 改用 REQ-RD-011 的紧凑布局，不受本节分区约束。
-- 关键指标 MUST 以等宽 readout 展示总耗时、总 Token、费用、请求体、响应体、尝试次数、缓存命中率与输出速率，字号 MUST 大于明细值。
+- 关键指标 MUST 以等宽 readout 展示总耗时、总 Token、费用、请求体、响应体、尝试次数、缓存命中率与输出速度，字号 MUST 大于明细值。
+- 输出速度 MUST 使用 **Response time**（`duration_ms - ttft_ms`，只覆盖产生终态的最后一个尝试）作分母：`output_tokens / (response_time / 1000)`，保留 1 位小数并带 `tok/s`；`ttft_ms` 或 `output_tokens` 缺失、`duration_ms <= ttft_ms` 时 MUST 显示 `—`，MUST NOT 回退到总耗时。
 - 时间轴 MUST 在总耗时、终态尝试的首字节耗时与上游耗时三项都存在时渲染：阶段条按等待首字节、上游生成与回传收尾分段，图例给出等待首字节、上游生成、下游首个增量与总计。任一前提缺失时 MUST 不渲染该分区。
 - 明细 MUST 使用两栏对齐的「标签-值」列表：请求与路由一栏，上游与会话亲和一栏；标签列固定宽度，值左对齐。
 - 用量与费用 MUST 以两条比例条展示 Token 构成与成本构成，按分量聚合且不渲染零值分量，条下列出缓存节省；比例条的分母取该组自己渲染出的分量之和，因此图例百分比合计为 100%。
@@ -233,6 +234,7 @@
 ![请求筛选支持搜索与多选](./assets/request-filters-multiselect.png)
 ![请求列表分页器支持每页 1000 条与虚拟滚动](./assets/request-page-size-1000.png)
 ![请求列表批量操作悬浮面板](./assets/request-batch-action-bar.png)
+![请求详情：输出速度按 Response time 计算，tok/s 单位弱化为次级信息](./assets/output-speed.png)
 
 ## References
 

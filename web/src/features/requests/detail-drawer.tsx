@@ -14,6 +14,7 @@ import {
 import { queryKeys } from "../../lib/query-client";
 import { displayBytes } from "../live/format";
 import { displayMoney, displayMs, displayNumber, displayTime } from "../overview/usage";
+import { OutputSpeed } from "../records/output-speed";
 import { RouteTraceList, traceFromDetail } from "../route-trace/route-trace";
 import { type CostPart, outcomeLabel, outcomeTone, type RequestDetail, requestsApi } from "./api";
 import { requestDetailPath } from "./detail-path";
@@ -246,16 +247,6 @@ function cacheSavingLabel(row: RequestDetail) {
   const saved = inputRate * cachedTokens - Number(parts.cached_input.usd);
   if (saved <= 0) return "—";
   return displayUSD(saved);
-}
-
-/**
- * Generation rate, not total throughput. A cached prompt of 197k tokens that
- * yields 587 reads as 16k tok/s if the prompt is counted as produced work; the
- * only rate an operator can compare across requests is output per second.
- */
-function throughputLabel(output?: number | null, durationMs?: number | null) {
-  if (output == null || durationMs == null || durationMs <= 0) return "—";
-  return `${(output / (durationMs / 1000)).toFixed(1)} tok/s`;
 }
 
 /** Cached input is part of input, so the rate is cached / input. */
@@ -729,8 +720,12 @@ function DetailBody({ row, rollup }: { row: RequestDetail; rollup: boolean }) {
         <Metric label="缓存命中率" hue="--series-2">
           {cacheHitLabel(row.input_tokens, row.cached_input_tokens)}
         </Metric>
-        <Metric label="输出速率" hue="--series-4">
-          {throughputLabel(row.output_tokens, row.duration_ms)}
+        <Metric label="输出速度" hue="--series-4">
+          <OutputSpeed
+            outputTokens={row.output_tokens}
+            durationMs={row.duration_ms}
+            ttftMs={row.ttft_ms}
+          />
         </Metric>
       </dl>
       <div className="request-detail-flow">

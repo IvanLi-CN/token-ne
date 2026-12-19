@@ -671,7 +671,8 @@ func TestUsageRequestListAcceptsRepeatedFilters(t *testing.T) {
 	_, repo, cfg, cookie := testAPI(t)
 	h := NewRouterWithUsage(cfg, repo, metrics.New())
 	upstreamA, upstreamB := uuid.NewString(), uuid.NewString()
-	w := request(h, cfg, cookie, "GET", "/api/requests?model=a&model=b&upstream="+upstreamA+"&upstream="+upstreamB+"&status=200&status=503", "")
+	keyA, keyB := uuid.NewString(), uuid.NewString()
+	w := request(h, cfg, cookie, "GET", "/api/requests?model=a&model=b&upstream="+upstreamA+"&upstream="+upstreamB+"&status=200&status=503&downstream_key="+keyA+"&downstream_key="+keyB+"&outcome=success&outcome=upstream_error", "")
 	if w.Code != 200 {
 		t.Fatalf("request list: %d %s", w.Code, w.Body.String())
 	}
@@ -684,6 +685,12 @@ func TestUsageRequestListAcceptsRepeatedFilters(t *testing.T) {
 	}
 	if len(q.Statuses) != 2 || q.Statuses[0] != 200 || q.Statuses[1] != 503 {
 		t.Fatalf("statuses = %#v", q.Statuses)
+	}
+	if len(q.DownstreamKeys) != 2 || q.DownstreamKeys[0] != keyA || q.DownstreamKeys[1] != keyB {
+		t.Fatalf("downstream keys = %#v", q.DownstreamKeys)
+	}
+	if len(q.Outcomes) != 2 || q.Outcomes[0] != "success" || q.Outcomes[1] != "upstream_error" {
+		t.Fatalf("outcomes = %#v", q.Outcomes)
 	}
 }
 

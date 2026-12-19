@@ -186,4 +186,17 @@ describe("demo share state", () => {
     expect(window.location.href.startsWith("http")).toBe(true);
     expect(before).not.toBe(window.location.href);
   });
+
+  it("does not restore a seeded key that the page removed on the same path", () => {
+    seedForeignParams("/live/records?mode=history&demo=records");
+    window.history.replaceState(null, "", "/live/records?model=atlas-1");
+    mirrorUrlState({
+      scene: "records",
+      preset: "default",
+      share: { persona: "operator", network: "instant", data: "full" },
+    });
+    const params = new URLSearchParams(window.location.search);
+    expect(params.get("mode")).toBeNull();
+    expect(params.get("model")).toBe("atlas-1");
+  });
 });

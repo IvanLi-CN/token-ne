@@ -136,15 +136,16 @@ describe("live page", () => {
     // terminal-only view, and it alone hides in-flight rows (REQ-LIVE-031).
     expect(screen.queryByRole("button", { name: "仅终态" })).toBeNull();
 
-    fireEvent.click(await screen.findByRole("combobox", { name: "状态筛选" }));
+    fireEvent.click(await screen.findByRole("combobox", { name: "结果分类" }));
     fireEvent.click(await screen.findByRole("option", { name: "成功" }));
-    fireEvent.click(screen.getByRole("button", { name: "应用筛选" }));
     await waitFor(() =>
-      expect(new URLSearchParams(router.state.location.search).get("status")).not.toBeNull(),
+      expect(new URLSearchParams(router.state.location.search).get("status")).toBe("success"),
     );
     expect(screen.queryByLabelText("查看在途请求 demo-active-1")).toBeNull();
     expect(await screen.findByLabelText("查看实时记录 demo-event-0")).toBeTruthy();
-    expect(screen.getByText("状态筛选只匹配终态记录，在途行暂时隐藏。")).toBeTruthy();
+    expect(
+      screen.getByText("结果分类或 HTTP 状态筛选只匹配终态记录，在途行暂时隐藏。"),
+    ).toBeTruthy();
   });
 
   it("restores the in-flight rows when the status filter is cleared", async () => {
@@ -153,7 +154,7 @@ describe("live page", () => {
 
     expect(await screen.findByLabelText("查看实时记录 demo-event-0")).toBeTruthy();
     expect(screen.queryByLabelText("查看在途请求 demo-active-1")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "清空" }));
+    fireEvent.click(screen.getByRole("button", { name: "清空筛选" }));
     expect(await screen.findByLabelText("查看在途请求 demo-active-1")).toBeTruthy();
   });
 
@@ -169,14 +170,13 @@ describe("live page", () => {
     // 模型筛选也是带面板内搜索的下拉。
     fireEvent.click(await screen.findByRole("combobox", { name: "模型" }));
     fireEvent.click(await screen.findByRole("option", { name: "atlas-1" }));
-    fireEvent.click(screen.getByRole("button", { name: "应用筛选" }));
     await waitFor(() => expect(transport.calls.length).toBeGreaterThan(1));
     const latest = transport.calls[transport.calls.length - 1];
     const records = latest.topics.find((topic) => topic.name === "live.records");
     expect(records?.params).toEqual(
       expect.objectContaining({
         limit: 50,
-        filters: expect.objectContaining({ model: "atlas-1" }),
+        filters: expect.objectContaining({ model: ["atlas-1"] }),
       }),
     );
   });
@@ -228,26 +228,27 @@ describe("live page", () => {
     // 选项来自 /api/downstream-keys：等两份 key 都加载出来再搜，
     // 空值项（全部 Key）从一开始就在，不能拿它当加载完成的信号。
     await screen.findByRole("option", { name: /demo-scene-other/ });
-    expect(screen.getAllByRole("option")).toHaveLength(3);
+    expect(screen.getAllByRole("option")).toHaveLength(2);
     fireEvent.change(screen.getByLabelText("搜索名称、ID 或 key 值"), {
       target: { value: "tne_demo_scene_rev" },
     });
     expect(screen.getAllByRole("option")).toHaveLength(1);
     fireEvent.click(await screen.findByRole("option", { name: /demo-scene-review/ }));
     expect(keyField.textContent).toBe("demo-scene-review");
+    fireEvent.click(keyField);
     const upstreamField = screen.getByRole("combobox", { name: "上游" });
     fireEvent.click(upstreamField);
     fireEvent.click(await screen.findByRole("option", { name: /Orion 备用上游/ }));
     expect(upstreamField.textContent).toBe("Orion 备用上游");
-    fireEvent.click(screen.getByRole("button", { name: "应用筛选" }));
+    fireEvent.click(upstreamField);
     await waitFor(() => expect(transport.calls.length).toBeGreaterThan(1));
     const latest = transport.calls[transport.calls.length - 1];
     const records = latest.topics.find((topic) => topic.name === "live.records");
     expect(records?.params).toEqual(
       expect.objectContaining({
         filters: expect.objectContaining({
-          downstream_key: "demo-scene-key-2",
-          upstream: "demo-scene-upstream-2",
+          downstream_key: ["demo-scene-key-2"],
+          upstream: ["demo-scene-upstream-2"],
         }),
       }),
     );
@@ -515,7 +516,7 @@ describe("live page", () => {
     const transport = mockTransport(basePayloads());
     const { router } = renderLivePage(
       transport,
-      "/live/records?status=failed&upstream=demo-upstream-1&sort=cost&kpi_range=yesterday&error_scope=client&routing_window=6h",
+      "/live/records?status=upstream_error&upstream=demo-upstream-1&sort=cost&kpi_range=yesterday&error_scope=client&routing_window=6h",
       { upstreams: [demoUpstream("demo-upstream-1", "演示上游")] },
     );
     // A copied link must open the same filtered list, not just the same tab.
@@ -524,7 +525,10 @@ describe("live page", () => {
     expect(topics.find((topic) => topic.name === "live.records")?.params).toEqual(
       expect.objectContaining({
         limit: 50,
-        filters: expect.objectContaining({ status: "failed", upstream: "demo-upstream-1" }),
+        filters: expect.objectContaining({
+          status: ["upstream_error"],
+          upstream: ["demo-upstream-1"],
+        }),
       }),
     );
     expect(topics.find((topic) => topic.name === "live.conversations")?.params).toEqual(
@@ -543,9 +547,7 @@ describe("live page", () => {
     await waitFor(() =>
       expect(screen.getByRole("combobox", { name: "上游" }).textContent).toContain("演示上游"),
     );
-    expect(
-      document.querySelector<HTMLInputElement>('input[type="hidden"][name="status"]')?.value,
-    ).toBe("failed");
+    expect(screen.getByRole("combobox", { name: "结果分类" }).textContent).toContain("上游错误");
 
     // A default value is written as absent, so the URL stays clean.
     await act(async () => {
@@ -568,12 +570,11 @@ describe("live page", () => {
 
     // Applying a filter writes it back, keeping the rest of the shared state.
     fireEvent.change(screen.getByLabelText("来源"), { target: { value: "gateway" } });
-    fireEvent.click(screen.getByRole("button", { name: "应用筛选" }));
     await waitFor(() =>
       expect(new URLSearchParams(router.state.location.search).get("source")).toBe("gateway"),
     );
     const applied = new URLSearchParams(router.state.location.search);
-    expect(applied.get("status")).toBe("failed");
+    expect(applied.get("status")).toBe("upstream_error");
     expect(applied.get("upstream")).toBe("demo-upstream-1");
     expect(applied.get("sort")).toBe("cost");
     await waitFor(() => {
@@ -584,12 +585,20 @@ describe("live page", () => {
     });
 
     // Clearing the form drops every filter key from the URL.
-    fireEvent.click(screen.getByRole("button", { name: "清空" }));
+    fireEvent.click(screen.getByRole("button", { name: "清空筛选" }));
     await waitFor(() =>
       expect(new URLSearchParams(router.state.location.search).get("status")).toBeNull(),
     );
     const cleared = new URLSearchParams(router.state.location.search);
-    for (const key of ["model", "resolved_model", "upstream", "status", "downstream_key", "source"])
+    for (const key of [
+      "model",
+      "resolved_model",
+      "upstream",
+      "status",
+      "http_status",
+      "downstream_key",
+      "source",
+    ])
       expect(cleared.get(key), key).toBeNull();
   });
 
@@ -597,7 +606,7 @@ describe("live page", () => {
     const transport = mockTransport(basePayloads());
     const { router } = renderLivePage(
       transport,
-      ["/live/records?status=failed&upstream=demo-upstream-1", "/live"],
+      ["/live/records?status=upstream_error&upstream=demo-upstream-1", "/live"],
       { upstreams: [demoUpstream("demo-upstream-1", "演示上游")] },
     );
     expect(await screen.findByText("1,840")).toBeTruthy();
@@ -615,7 +624,10 @@ describe("live page", () => {
       const records = transport.calls.at(-1)?.topics.find((topic) => topic.name === "live.records");
       expect(records?.params).toEqual(
         expect.objectContaining({
-          filters: expect.objectContaining({ status: "failed", upstream: "demo-upstream-1" }),
+          filters: expect.objectContaining({
+            status: ["upstream_error"],
+            upstream: ["demo-upstream-1"],
+          }),
         }),
       );
     });
@@ -628,7 +640,7 @@ describe("live page", () => {
     await waitFor(() => {
       const records = transport.calls.at(-1)?.topics.find((topic) => topic.name === "live.records");
       expect(records?.params).toEqual(
-        expect.objectContaining({ filters: expect.objectContaining({ status: "", upstream: "" }) }),
+        expect.objectContaining({ filters: expect.objectContaining({ status: [], upstream: [] }) }),
       );
     });
   });

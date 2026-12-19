@@ -4,9 +4,10 @@ import { act, cleanup, render, screen, waitFor, within } from "@testing-library/
 import { MemoryRouter } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createQueryClient } from "../../lib/query-client";
+import { emptyRecordFilters, type RecordFilterState } from "../records/filters";
 import { LiveProvider } from "./context";
 import type { ActiveRecord, LiveFrame, LiveRecord } from "./contract";
-import { emptyRecordFilters, type RecordsFilterState, RecordsSection } from "./panels-records";
+import { RecordsSection } from "./panels-records";
 import type { LiveStreamOptions, OpenLiveStream } from "./transport";
 import { resetLiveTransport, setLiveTransport } from "./transport";
 
@@ -138,11 +139,11 @@ function splitTransport(records: LiveRecord[], active: ActiveRecord[]): MockTran
 }
 
 interface RecordsRenderOptions {
-  /** A status filter only matches terminal outcomes, so it hides in-flight rows. */
-  status?: string;
+  /** Outcome or HTTP status filters only match terminal rows, so they hide in-flight rows. */
+  outcome?: string[];
 }
 
-function RecordsHarness({ filters }: { filters: RecordsFilterState }) {
+function RecordsHarness({ filters }: { filters: RecordFilterState }) {
   return (
     <MemoryRouter>
       <QueryClientProvider client={createQueryClient()}>
@@ -160,7 +161,10 @@ function renderRecords(transport: MockTransport, options?: RecordsRenderOptions)
     "fetch",
     vi.fn(async () => Response.json({ error: { code: "not_found" } }, { status: 404 })),
   );
-  const filters: RecordsFilterState = { ...emptyRecordFilters, status: options?.status ?? "" };
+  const filters: RecordFilterState = {
+    ...emptyRecordFilters,
+    outcome: options?.outcome ?? [],
+  };
   return render(<RecordsHarness filters={filters} />);
 }
 
@@ -326,15 +330,17 @@ describe("in-flight rows", () => {
     expect(screen.getByText("1 在途 · 1 终态")).toBeTruthy();
   });
 
-  it("renders only terminal rows when a status filter is active", async () => {
-    // Every terminal status filter implies working-set terminal rows only; the
+  it("renders only terminal rows when an outcome filter is active", async () => {
+    // Every terminal filter implies working-set terminal rows only; the
     // removed switch had no other effect (REQ-LIVE-031).
     const transport = mockTransport([record(0)], [activeRecord("demo-active-1")]);
-    renderRecords(transport, { status: "success" });
+    renderRecords(transport, { outcome: ["success"] });
 
     expect(await screen.findByLabelText("查看实时记录 demo-event-0")).toBeTruthy();
     expect(screen.queryByLabelText("查看在途请求 demo-active-1")).toBeNull();
-    expect(screen.getByText("状态筛选只匹配终态记录，在途行暂时隐藏。")).toBeTruthy();
+    expect(
+      screen.getByText("结果分类或 HTTP 状态筛选只匹配终态记录，在途行暂时隐藏。"),
+    ).toBeTruthy();
   });
 
   it("keeps paused in-flight rows frozen while a terminal row arrives", async () => {

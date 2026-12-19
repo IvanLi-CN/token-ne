@@ -1,27 +1,18 @@
 import { useQuery } from "@tanstack/react-query";
 import { Pause, Play } from "lucide-react";
-import {
-  type FormEvent,
-  type ReactNode,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
+import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ColumnSettings } from "../../components/column-settings";
 import { type Column, DataTable } from "../../components/data-table";
-import { Button, Input, StatusBadge } from "../../components/primitives";
-import { SearchSelect } from "../../components/search-select";
+import { Button, StatusBadge } from "../../components/primitives";
 import { SegmentedSwitch } from "../../components/segmented";
-import { Select } from "../../components/select";
 import { StepTrend } from "../../components/time-series-chart";
 import { queryKeys } from "../../lib/query-client";
 import { keysApi } from "../keys/api";
-import { modelsApi } from "../models/api";
 import { displayMoney, displayMs, displayNumber, displayTime } from "../overview/usage";
+import { outcomeLabels, type RecordFilterState, recordFiltersKey } from "../records/filters";
+import { RecordFilterBar } from "../records/record-filter-bar";
 import { outcomeTone, type RequestDetail } from "../requests/api";
-import { type ColumnPreferenceControls, useColumnPreference } from "../requests/column-preference";
+import { useColumnPreference } from "../requests/column-preference";
 import { RequestDrawer } from "../requests/detail-drawer";
 import { egressLabel } from "../requests/presentation";
 import {
@@ -33,17 +24,15 @@ import { upstreamsApi } from "../upstreams/api";
 import { type LiveTopicView, useLive, useLiveTopic } from "./context";
 import type { ActiveRecord, LiveRecord } from "./contract";
 import { recordsTrend, type TrendPoint } from "./derive";
-import { displayBytes, outcomeLabels, phaseMeta } from "./format";
+import { displayBytes, phaseMeta } from "./format";
 import { InflightRecordDrawer } from "./inflight-drawer";
 import { useInsertionMotion, useRecordInsertion } from "./records-insertion";
 import {
   activeElapsedMs,
   activeRow,
-  emptyRecordFilters,
   type FrozenStream,
   freezeStream,
   mergeStreamRows,
-  type RecordsFilterState,
   recordReceivedAtIso,
   type StreamRow,
   terminalRow,
@@ -60,13 +49,6 @@ const recordTrendHues: Record<TrendMetric, string> = {
   tokens: "var(--series-2, var(--primary))",
   cost: "var(--series-3, var(--accent))",
 };
-
-const statusOptions = [
-  { value: "", label: "全部状态" },
-  ...Object.entries(outcomeLabels).map(([value, label]) => ({ value, label })),
-];
-
-export { emptyRecordFilters, type RecordsFilterState } from "./records-stream";
 
 /**
  * Row definition of a call record, shared by the live records table and every
@@ -130,8 +112,6 @@ export function liveRecordColumns(
     },
   ];
 }
-
-type FilterOption = { value: string; label: string; keywords?: string; note?: string };
 
 interface InflightCellContext {
   now: number;
@@ -228,7 +208,7 @@ function RecordsControls({
   onLimit,
   paused,
   onTogglePause,
-  statusFiltered,
+  terminalFiltered,
   inflightTotal,
   terminalCount,
   inflightHidden,
@@ -240,8 +220,8 @@ function RecordsControls({
   onLimit: (next: 20 | 50 | 100) => void;
   paused: boolean;
   onTogglePause: () => void;
-  /** A status filter only matches terminal rows, so it implies the terminal count. */
-  statusFiltered: boolean;
+  /** Outcome or HTTP status filters only match terminal rows, so they imply the terminal count. */
+  terminalFiltered: boolean;
   inflightTotal: number;
   terminalCount: number;
   inflightHidden: number;
@@ -270,124 +250,14 @@ function RecordsControls({
       <StatusBadge tone={paused ? "warning" : "neutral"}>
         {paused
           ? `已暂停 · 新增 ${newCount}`
-          : statusFiltered
+          : terminalFiltered
             ? `${terminalCount} 终态`
             : `${inflightTotal} 在途 · ${terminalCount} 终态`}
       </StatusBadge>
-      {!paused && !statusFiltered && inflightHidden > 0 ? (
+      {!paused && !terminalFiltered && inflightHidden > 0 ? (
         <span className="muted text-xs">另有 {inflightHidden} 条未显示</span>
       ) : null}
     </div>
-  );
-}
-
-function RecordsFilters({
-  draft,
-  onDraft,
-  onSubmit,
-  onReset,
-  modelOptions,
-  upstreamOptions,
-  keyOptions,
-  columnPreference,
-}: {
-  draft: RecordsFilterState;
-  onDraft: (next: RecordsFilterState) => void;
-  onSubmit: (event: FormEvent<HTMLFormElement>) => void;
-  onReset: () => void;
-  modelOptions: FilterOption[];
-  upstreamOptions: FilterOption[];
-  keyOptions: FilterOption[];
-  columnPreference: ColumnPreferenceControls;
-}) {
-  return (
-    <form className="live-filter-bar" onSubmit={onSubmit} onReset={onReset}>
-      <label className="grid gap-1 text-xs" htmlFor="live-filter-model">
-        模型
-        <SearchSelect
-          id="live-filter-model"
-          label="模型"
-          value={draft.model}
-          options={modelOptions}
-          onChange={(value) => onDraft({ ...draft, model: value })}
-          placeholder="全部模型"
-          searchPlaceholder="搜索模型"
-          emptyText="没有匹配的模型"
-        />
-      </label>
-      <label className="grid gap-1 text-xs" htmlFor="live-filter-resolved">
-        解析后模型
-        <SearchSelect
-          id="live-filter-resolved"
-          label="解析后模型"
-          value={draft.resolved_model}
-          options={modelOptions}
-          onChange={(value) => onDraft({ ...draft, resolved_model: value })}
-          placeholder="全部模型"
-          searchPlaceholder="搜索模型"
-          emptyText="没有匹配的模型"
-        />
-      </label>
-      <label className="grid gap-1 text-xs" htmlFor="live-filter-upstream">
-        上游
-        <SearchSelect
-          id="live-filter-upstream"
-          label="上游"
-          value={draft.upstream}
-          options={upstreamOptions}
-          onChange={(value) => onDraft({ ...draft, upstream: value })}
-          placeholder="全部上游"
-          searchPlaceholder="搜索名称或 ID"
-          emptyText="没有匹配的上游"
-        />
-      </label>
-      <div className="grid gap-1 text-xs">
-        <span>状态</span>
-        <Select
-          name="status"
-          label="状态筛选"
-          value={draft.status}
-          options={statusOptions}
-          onValueChange={(value) => onDraft({ ...draft, status: value })}
-        />
-      </div>
-      <label className="grid gap-1 text-xs" htmlFor="live-filter-key">
-        下游 Key
-        <SearchSelect
-          id="live-filter-key"
-          label="下游 Key"
-          value={draft.downstream_key}
-          options={keyOptions}
-          onChange={(value) => onDraft({ ...draft, downstream_key: value })}
-          placeholder="全部 Key"
-          searchPlaceholder="搜索名称、ID 或 key 值"
-          emptyText="没有匹配的 Key"
-        />
-      </label>
-      <label className="grid gap-1 text-xs" htmlFor="live-filter-source">
-        来源
-        <Input
-          id="live-filter-source"
-          name="source"
-          defaultValue={draft.source}
-          placeholder="实例或来源"
-        />
-      </label>
-      <Button type="submit">应用筛选</Button>
-      <Button type="reset" variant="secondary">
-        清空
-      </Button>
-      <div className="ml-auto">
-        <ColumnSettings
-          label="实时记录 列设置"
-          items={recordColumnSettingsItems("live.records", columnPreference.preference)}
-          hidden={columnPreference.preference.hidden}
-          onToggle={columnPreference.toggle}
-          onReorder={columnPreference.reorder}
-          onReset={columnPreference.reset}
-        />
-      </div>
-    </form>
   );
 }
 
@@ -468,13 +338,12 @@ export function RecordsSection({
 }: {
   limit: number;
   onLimit: (next: 20 | 50 | 100) => void;
-  filters: RecordsFilterState;
-  onFilters: (next: RecordsFilterState) => void;
+  filters: RecordFilterState;
+  onFilters: (next: RecordFilterState) => void;
 }) {
   const state = useLive();
   const topic = useLiveTopic("live.records");
   const activeTopic = useLiveTopic("live.active");
-  const [draft, setDraft] = useState(filters);
   const [paused, setPaused] = useState(false);
   const frozenRef = useRef<FrozenStream | null>(null);
   const [selected, setSelected] = useState<StreamRow | null>(null);
@@ -490,10 +359,6 @@ export function RecordsSection({
     queryKey: queryKeys.keys,
     queryFn: ({ signal }) => keysApi.list(signal),
   });
-  const models = useQuery({
-    queryKey: queryKeys.models,
-    queryFn: ({ signal }) => modelsApi.list(signal),
-  });
   const keyNames = useMemo(
     () => new Map((keys.data ?? []).map((key) => [key.id, key.name])),
     [keys.data],
@@ -502,33 +367,6 @@ export function RecordsSection({
     () => new Map((upstreams.data ?? []).map((upstream) => [upstream.id, upstream.name])),
     [upstreams.data],
   );
-  // 名称是展示值；记录 ID 只参与搜索，key_prefix 作为可读的 key 值展示。
-  // 每个列表都以空值项开头，单项筛选才可以单独清掉（与「全部状态」同一形态）。
-  const upstreamOptions = [
-    { value: "", label: "全部上游" },
-    ...(upstreams.data ?? []).map((upstream) => ({
-      value: upstream.id,
-      label: upstream.name,
-      keywords: upstream.id,
-    })),
-  ];
-  const keyOptions = [
-    { value: "", label: "全部 Key" },
-    ...(keys.data ?? []).map((key) => ({
-      value: key.id,
-      label: key.name,
-      note: key.key_prefix,
-      keywords: key.id,
-    })),
-  ];
-  // 请求模型与解析后模型都从系统模型列表里选。
-  const modelOptions = [
-    { value: "", label: "全部模型" },
-    ...(models.data ?? []).map((model) => ({
-      value: model.model_id,
-      label: model.model_id,
-    })),
-  ];
   const scrollHostRef = useRef<HTMLDivElement | null>(null);
   const headRef = useRef<string | null>(null);
   const terminalRecords = useMemo(() => topic.payload?.records ?? [], [topic.payload?.records]);
@@ -547,16 +385,17 @@ export function RecordsSection({
     for (const record of terminalRecords) identities.add(record.request_id || record.event_id);
     return identities;
   }, [activeRecords, terminalRecords]);
-  // A status filter only matches terminal outcomes, so it hides in-flight rows
-  // exactly the way the removed "terminal only" switch did (REQ-LIVE-031).
-  const statusFiltered = filters.status !== "";
+  // Outcome and HTTP status only describe terminal rows, so either filter
+  // hides in-flight rows exactly the way the removed "terminal only" switch
+  // did (REQ-LIVE-031).
+  const terminalFiltered = filters.outcome.length > 0 || filters.http_status.length > 0;
   const merged = useMemo(
     () =>
       mergeStreamRows(activeRecords, terminalRecords, filters, {
-        terminalOnly: statusFiltered,
+        terminalOnly: terminalFiltered,
         overflow,
       }),
-    [activeRecords, terminalRecords, filters, statusFiltered, overflow],
+    [activeRecords, terminalRecords, filters, terminalFiltered, overflow],
   );
   const streamRows = merged.rows;
   // Wait for both topics before the first adoption: the records and active
@@ -565,14 +404,9 @@ export function RecordsSection({
   const topicsLoading = topic.loading || activeTopic.loading;
   const hasAnyPayload = topic.payload !== undefined || activeTopic.payload !== undefined;
   const resetKey = [
-    statusFiltered ? "terminal" : "all",
+    terminalFiltered ? "terminal" : "all",
     limit,
-    filters.model,
-    filters.resolved_model,
-    filters.upstream,
-    filters.status,
-    filters.downstream_key,
-    filters.source,
+    recordFiltersKey(filters),
     // A reconnect snapshot adopts immediately. `attempts` only changes on a
     // retry, so the initial open keeps the insertion damping for new rows.
     state.attempts,
@@ -586,12 +420,12 @@ export function RecordsSection({
     () =>
       paused && frozenRef.current
         ? updateFrozenStream(frozenRef.current, streamRows, {
-            dropInflight: statusFiltered,
+            dropInflight: terminalFiltered,
             liveActiveIds: activeIds,
             allIdentities,
           })
         : null,
-    [paused, streamRows, statusFiltered, activeIds, allIdentities],
+    [paused, streamRows, terminalFiltered, activeIds, allIdentities],
   );
   const visible = pausedView ? pausedView.rows : insertion.rows;
   const newCount = pausedView?.newCount ?? 0;
@@ -624,23 +458,6 @@ export function RecordsSection({
     knownIds.current = new Set(allIdentities);
     if (added > 0 && !paused) setAnnouncement(`新增 ${added} 条实时请求`);
   }, [allIdentities, paused, topic.payload, activeTopic.payload]);
-
-  const submit = (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    const form = new FormData(event.currentTarget);
-    const next: RecordsFilterState = {
-      // 模型、解析后模型、上游与下游 Key 都是可搜索下拉：提交选中的值，
-      // 上游与下游 Key 提交的是记录 ID，不是输入框文本。
-      model: draft.model,
-      resolved_model: draft.resolved_model,
-      upstream: draft.upstream,
-      status: String(form.get("status") ?? ""),
-      downstream_key: draft.downstream_key,
-      source: String(form.get("source") ?? "").trim(),
-    };
-    setDraft(next);
-    onFilters(next);
-  };
 
   const columnPreference = useColumnPreference("live.records");
   const restoreFocus = () => {
@@ -755,7 +572,7 @@ export function RecordsSection({
                 setPaused(true);
               }
             }}
-            statusFiltered={statusFiltered}
+            terminalFiltered={terminalFiltered}
             inflightTotal={merged.inflightTotal}
             terminalCount={merged.terminalCount}
             inflightHidden={merged.inflightHidden}
@@ -767,21 +584,24 @@ export function RecordsSection({
           <p className="visually-hidden" aria-live="polite" aria-atomic="true">
             {announcement}
           </p>
-          <RecordsFilters
-            draft={draft}
-            onDraft={setDraft}
-            onSubmit={submit}
-            onReset={() => {
-              setDraft(emptyRecordFilters);
-              onFilters(emptyRecordFilters);
-            }}
-            modelOptions={modelOptions}
-            upstreamOptions={upstreamOptions}
-            keyOptions={keyOptions}
-            columnPreference={columnPreference}
+          <RecordFilterBar
+            filters={filters}
+            onFilters={onFilters}
+            columnSettings={
+              <ColumnSettings
+                label="实时记录 列设置"
+                items={recordColumnSettingsItems("live.records", columnPreference.preference)}
+                hidden={columnPreference.preference.hidden}
+                onToggle={columnPreference.toggle}
+                onReorder={columnPreference.reorder}
+                onReset={columnPreference.reset}
+              />
+            }
           />
-          {statusFiltered ? (
-            <p className="muted text-xs">状态筛选只匹配终态记录，在途行暂时隐藏。</p>
+          {terminalFiltered ? (
+            <p className="muted text-xs">
+              结果分类或 HTTP 状态筛选只匹配终态记录，在途行暂时隐藏。
+            </p>
           ) : null}
           <RecordsTrend trend={trend} metric={trendMetric} onMetric={setTrendMetric} />
           {paused && (

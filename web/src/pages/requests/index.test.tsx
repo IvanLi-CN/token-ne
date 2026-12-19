@@ -59,7 +59,6 @@ it("submits a valid upstream UUID in canonical lowercase", async () => {
   const upstreamSelect = await screen.findByRole("combobox", { name: "上游" });
   fireEvent.click(upstreamSelect);
   fireEvent.click(await screen.findByRole("option", { name: "Primary" }));
-  fireEvent.click(screen.getByRole("button", { name: "应用筛选" }));
   await waitFor(() =>
     expect(
       fetch.mock.calls.some(([url]) => url.includes(`upstream=${upstream.toLowerCase()}`)),
@@ -175,7 +174,6 @@ it("supports multi-select and search for request filters", async () => {
   fireEvent.click(await screen.findByRole("combobox", { name: "HTTP 状态" }));
   fireEvent.click(await screen.findByRole("option", { name: /200/ }));
   fireEvent.click(await screen.findByRole("option", { name: /503/ }));
-  fireEvent.click(screen.getByRole("button", { name: "应用筛选" }));
 
   await waitFor(() => {
     const calls = fetch.mock.calls

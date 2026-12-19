@@ -1,4 +1,5 @@
 import { Outlet } from "react-router";
+import { liveRecordTopicFilters } from "../records/filters";
 import { LiveProvider } from "./context";
 import type { LiveTopicSpec } from "./contract";
 import { type LiveParams, LiveParamsProvider, useLiveParams } from "./params";
@@ -9,7 +10,7 @@ function topicsFor(params: LiveParams): LiveTopicSpec[] {
     { name: "live.active" },
     {
       name: "live.records",
-      params: { limit: params.recordsLimit, filters: { ...params.filters } },
+      params: { limit: params.recordsLimit, filters: liveRecordTopicFilters(params.filters) },
     },
     {
       name: "live.conversations",

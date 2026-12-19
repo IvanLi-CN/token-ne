@@ -99,7 +99,7 @@ export function ModelsSection() {
         },
         {
           key: "response",
-          header: header("avg_response_ms", "平均响应"),
+          header: header("avg_response_ms", "平均总耗时"),
           cell: (row) => displayMs(row.avg_response_ms),
         },
         {
@@ -132,7 +132,7 @@ export function ModelsSection() {
         { key: "tpm", header: header("tpm", "TPM"), cell: (row) => displayNumber(row.tpm) },
         {
           key: "response",
-          header: header("avg_response_ms", "平均响应"),
+          header: header("avg_response_ms", "平均总耗时"),
           cell: (row) => displayMs(row.avg_response_ms),
         },
         {
@@ -790,9 +790,7 @@ function UpstreamGrid({
 }
 
 export {
-  emptyRecordFilters,
   LiveRecordDrawer,
-  type RecordsFilterState,
   RecordsPreview,
   RecordsSection,
 } from "./panels-records";

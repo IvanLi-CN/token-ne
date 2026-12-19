@@ -107,15 +107,19 @@ func TestUsageRequestsMultiValueFiltersIntegration(t *testing.T) {
 	upA := addUpstream(t, ctx, s, "multi-a-"+suffix)
 	upB := addUpstream(t, ctx, s, "multi-b-"+suffix)
 	modelA, modelB := "multi-a-"+suffix, "multi-b-"+suffix
+	keyA, keyB := uuid.NewString(), uuid.NewString()
 
 	// Use a future window so other tests' events cannot leak into the
 	// empty-filter assertion when the integration database is shared.
 	future := time.Now().UTC().Add(72 * time.Hour)
 	eventA := testEvent(instance, version, modelA, &upA, 10, 0, 10)
 	eventA.HTTPStatus = intPtr(200)
+	eventA.DownstreamKeyID = &keyA
 	eventA.OccurredAt = future
 	eventB := testEvent(instance, version, modelB, &upB, 10, 0, 10)
 	eventB.HTTPStatus = intPtr(503)
+	eventB.Outcome = "upstream_error"
+	eventB.DownstreamKeyID = &keyB
 	eventB.OccurredAt = future
 	ingestOne(t, ctx, s, instance, eventA)
 	ingestOne(t, ctx, s, instance, eventB)
@@ -139,6 +143,12 @@ func TestUsageRequestsMultiValueFiltersIntegration(t *testing.T) {
 	}
 	if rows := query(RequestFilter{Statuses: []int{200, 503}}); len(rows) != 2 {
 		t.Fatalf("statuses OR = %d rows", len(rows))
+	}
+	if rows := query(RequestFilter{DownstreamKeys: []string{keyA, keyB}}); len(rows) != 2 {
+		t.Fatalf("downstream keys OR = %d rows", len(rows))
+	}
+	if rows := query(RequestFilter{Outcomes: []string{"success", "upstream_error"}}); len(rows) != 2 {
+		t.Fatalf("outcomes OR = %d rows", len(rows))
 	}
 	if rows := query(RequestFilter{Models: []string{modelA}, Statuses: []int{503}}); len(rows) != 0 {
 		t.Fatalf("models AND statuses = %d rows", len(rows))

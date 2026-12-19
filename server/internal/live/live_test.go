@@ -740,17 +740,18 @@ func TestSummaryCarriesKPIReadoutsAndRelativeComparisons(t *testing.T) {
 }
 
 // Blank form filters mean "no filter"; status filters the terminal outcome,
-// not the HTTP status of the historical request list.
+// not the HTTP status of the historical request list. Legacy scalar params
+// still decode, while arrays map to OR filters.
 func TestRecordsFiltersNormalizeAndMapOutcome(t *testing.T) {
-	s := parseSpec("live.records", json.RawMessage(`{"limit":50,"filters":{"model":"","resolved_model":"","upstream":"","status":"success","downstream_key":"","source":""}}`))
+	s := parseSpec("live.records", json.RawMessage(`{"limit":50,"filters":{"model":"","resolved_model":"","upstream":[""],"status":["success","aborted"],"http_status":[200,503],"downstream_key":"","source":""}}`))
 	if s.paramErr != nil {
 		t.Fatalf("blank filters rejected: %+v", s.paramErr)
 	}
 	p := s.value.(RecordsParams)
-	if p.Filters.Model != nil || p.Filters.Upstream != nil || p.Filters.Source != nil {
+	if p.Filters.Model != nil || p.Filters.Upstream != nil || p.Filters.Source != nil || p.Filters.DownstreamKey != nil {
 		t.Fatalf("blank filters were not normalized: %+v", p.Filters)
 	}
-	if p.Filters.Status == nil || *p.Filters.Status != "success" {
+	if len(p.Filters.Status) != 2 || p.Filters.Status[0] != "success" || p.Filters.Status[1] != "aborted" {
 		t.Fatalf("status filter lost: %+v", p.Filters.Status)
 	}
 	f := &fakeQueries{}
@@ -758,8 +759,19 @@ func TestRecordsFiltersNormalizeAndMapOutcome(t *testing.T) {
 	if _, err := h.buildRecords(context.Background(), p); err != nil {
 		t.Fatal(err)
 	}
-	if f.filter.Outcome == nil || *f.filter.Outcome != "success" || len(f.filter.Statuses) != 0 {
-		t.Fatalf("outcome filter not applied: %+v", f.filter)
+	if len(f.filter.Outcomes) != 2 || f.filter.Outcomes[0] != "success" || f.filter.Outcomes[1] != "aborted" {
+		t.Fatalf("outcome filter not applied: %+v", f.filter.Outcomes)
+	}
+	if len(f.filter.Statuses) != 2 || f.filter.Statuses[0] != 200 || f.filter.Statuses[1] != 503 {
+		t.Fatalf("http status filter not applied: %+v", f.filter.Statuses)
+	}
+	legacy := parseSpec("live.records", json.RawMessage(`{"limit":50,"filters":{"status":"success"}}`))
+	if legacy.paramErr != nil {
+		t.Fatalf("legacy scalar filter rejected: %+v", legacy.paramErr)
+	}
+	lp := legacy.value.(RecordsParams)
+	if len(lp.Filters.Status) != 1 || lp.Filters.Status[0] != "success" {
+		t.Fatalf("legacy status not preserved: %+v", lp.Filters.Status)
 	}
 }
 

@@ -39,6 +39,8 @@ export function buildRequests(now: number, variant: ShareState["data"]): Request
     const upstream = index % 8 === 5 ? auroraUpstream : upstreamCatalogue[index % 2];
     const failed = index % 4 === 2;
     const limited = index % 7 === 3;
+    const keyIndex = index % 2;
+    const key = keyIndex === 0 ? "demo-scene-cli" : "demo-scene-review";
     // The gateway rewrites upstream failures to 503; the limited sample keeps
     // the upstream 429 for the failure chain and records the rewrite code.
     const httpStatus = failed ? 503 : limited ? 503 : 200;
@@ -56,6 +58,10 @@ export function buildRequests(now: number, variant: ShareState["data"]): Request
       requested_model: models[index % models.length],
       resolved_model: models[index % models.length],
       source: "gateway",
+      downstream_key_id: fixtureId("key", keyIndex),
+      downstream_key_name: key,
+      downstream_key_archived: false,
+      prompt_cache_key: fixtureId("cache", Math.floor(index / 2)),
       upstream_model: models[index % models.length].replace("demo-scene-", ""),
       upstream_id: upstream.id,
       upstream_name: upstream.name,

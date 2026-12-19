@@ -59,3 +59,4 @@
 |upstream-tier-board|active|已实现；CI 通过，视觉证据已确认|`upstream-tier-board/SPEC.md`|-|档位下移到绑定（上游 × 系统模型），上游档位为缺省；上游界面新增“模型”档位看板与窄写入接口|
 |usage-rollup|active|后端小时汇总、延迟直方图、断点续跑、迟到小时重算、可配置汇总保留、汇总读面与思考等级统计区已实现；长区间保留期外自动切汇总已验证，PostgreSQL 19 全量通过|`usage-rollup/SPEC.md`|-|网关小时汇总、思考等级维度、幂等重算、清理前保护与长期查询|
 |egress-proxy-pool|active|已实现迁移、控制面、快照门禁、core 选路与冷却、Web 表单与 demo；真实 XP/Xray/Compose 端到端验证待部署环境|`egress-proxy-pool/SPEC.md`|-|上游绑定出站代理池、`sticky`/`lru`/`load_balance` 成员选择、代理侧失败计数与冷却|
+|record-filters|active|已实现；Web 共享筛选栏与 URL 状态、服务端请求/话题参数扩展，本地检查通过|`record-filters/SPEC.md`|-|实时/历史共享筛选条件、结果分类与 HTTP 状态拆分、即时生效与在途过滤|

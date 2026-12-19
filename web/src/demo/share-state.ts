@@ -101,9 +101,11 @@ export function mergeUrlState(href: string, state: UrlState): string {
  * router adds later (login `returnTo`) are not demo state and never travel on.
  */
 let seededForeign: Array<[string, string]> = [];
+let lastMirroredPath: string | null = null;
 
 export function seedForeignParams(href: string): void {
   seededForeign = foreignParams(href);
+  lastMirroredPath = new URL(href, "https://demo.invalid").pathname;
 }
 
 /** Non-demo query keys carried by an address bar, in order. */
@@ -128,8 +130,14 @@ export function mirrorUrlState(state: UrlState, href = window.location.href): vo
   // entry when the router's subscriber runs, and carrying its query keys would
   // leak e.g. the login `returnTo` onto the next page.
   const merged = new URL(mergeUrlState(href, state), window.location.origin);
-  for (const [key, value] of seededForeign)
-    if (!merged.searchParams.has(key)) merged.searchParams.set(key, value);
+  // Only carry the arrival query keys across a path change (the production
+  // Link drops the search). A same-path query change is the page itself
+  // updating its own state, including deliberately removing a key.
+  if (merged.pathname !== lastMirroredPath) {
+    for (const [key, value] of seededForeign)
+      if (!merged.searchParams.has(key)) merged.searchParams.set(key, value);
+  }
+  lastMirroredPath = merged.pathname;
   const target = `${merged.pathname}${merged.search}${merged.hash}`;
   const current = `${window.location.pathname}${window.location.search}${window.location.hash}`;
   if (target === current) return;

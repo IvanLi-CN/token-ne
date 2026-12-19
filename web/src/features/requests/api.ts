@@ -205,8 +205,13 @@ export type RequestDetail = RequestSummary & {
 };
 export type RequestFilters = Window & {
   model?: string[];
+  resolved_model?: string;
   upstream?: string[];
+  downstream_key?: string[];
+  /** HTTP status codes, kept under the API's historical `status` name. */
   status?: string[];
+  outcome?: string[];
+  source?: string;
 };
 
 export type ModelAttributionCorrectionItem = {
@@ -270,8 +275,12 @@ export const requestsApi = {
     if (filters.from) params.set("from", filters.from);
     if (filters.to) params.set("to", filters.to);
     for (const value of filters.model ?? []) params.append("model", value);
+    if (filters.resolved_model) params.set("resolved_model", filters.resolved_model);
     for (const value of filters.upstream ?? []) params.append("upstream", value);
+    for (const value of filters.downstream_key ?? []) params.append("downstream_key", value);
     for (const value of filters.status ?? []) params.append("status", value);
+    for (const value of filters.outcome ?? []) params.append("outcome", value);
+    if (filters.source) params.set("source", filters.source);
     if (cursor) params.set("cursor", cursor);
     const result = await apiRequest<ListResponse<RequestSummary>>(`/requests?${params}`, {
       signal,

@@ -299,8 +299,12 @@ export const usageRoutes: Route[] = [
     handler: (state, call) => {
       const { from, to } = rangeParams(call.url);
       const models = call.url.searchParams.getAll("model");
+      const resolvedModel = call.url.searchParams.get("resolved_model");
       const upstreams = call.url.searchParams.getAll("upstream");
+      const downstreamKeys = call.url.searchParams.getAll("downstream_key");
       const statuses = call.url.searchParams.getAll("status").map((value) => Number(value));
+      const outcomes = call.url.searchParams.getAll("outcome");
+      const source = call.url.searchParams.get("source");
       const limit = asNumber(call.url.searchParams.get("limit")) ?? 50;
       const cursor = call.url.searchParams.get("cursor");
       const offset = asNumber(cursor?.match(/-(\d+)$/)?.[1] ?? null) ?? 0;
@@ -312,9 +316,15 @@ export const usageRoutes: Route[] = [
           (Number.isNaN(start) || at >= start) &&
           (Number.isNaN(end) || at <= end) &&
           (models.length === 0 || models.includes(row.requested_model ?? "")) &&
+          (resolvedModel == null || row.resolved_model === resolvedModel) &&
           (upstreams.length === 0 ||
             (row.upstream_id != null && upstreams.includes(row.upstream_id))) &&
-          (statuses.length === 0 || (row.http_status != null && statuses.includes(row.http_status)))
+          (downstreamKeys.length === 0 ||
+            (row.downstream_key_id != null && downstreamKeys.includes(row.downstream_key_id))) &&
+          (statuses.length === 0 ||
+            (row.http_status != null && statuses.includes(row.http_status))) &&
+          (outcomes.length === 0 || outcomes.includes(row.outcome)) &&
+          (source == null || row.source === source)
         );
       });
       const page = filtered.slice(offset, offset + limit);

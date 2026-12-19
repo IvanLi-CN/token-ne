@@ -33,13 +33,65 @@ type SummaryParams struct {
 	Range string `json:"range"`
 }
 
+// stringList accepts both the legacy scalar form and a JSON array so an old
+// page's open subscription keeps working after a control-plane upgrade.
+type stringList []string
+
+func (l *stringList) UnmarshalJSON(data []byte) error {
+	if string(data) == "null" {
+		*l = nil
+		return nil
+	}
+	var single string
+	if err := json.Unmarshal(data, &single); err == nil {
+		*l = stringList{single}
+		return nil
+	}
+	var many []string
+	if err := json.Unmarshal(data, &many); err != nil {
+		return err
+	}
+	*l = stringList(many)
+	return nil
+}
+
+func (l stringList) MarshalJSON() ([]byte, error) {
+	return json.Marshal([]string(l))
+}
+
+// intList accepts a scalar or an array for the same compatibility reason.
+type intList []int
+
+func (l *intList) UnmarshalJSON(data []byte) error {
+	if string(data) == "null" {
+		*l = nil
+		return nil
+	}
+	var single int
+	if err := json.Unmarshal(data, &single); err == nil {
+		*l = intList{single}
+		return nil
+	}
+	var many []int
+	if err := json.Unmarshal(data, &many); err != nil {
+		return err
+	}
+	*l = intList(many)
+	return nil
+}
+
+func (l intList) MarshalJSON() ([]byte, error) {
+	return json.Marshal([]int(l))
+}
+
 type RecordFilters struct {
-	Model         *string `json:"model"`
-	ResolvedModel *string `json:"resolved_model"`
-	Upstream      *string `json:"upstream"`
-	Status        *string `json:"status"`
-	DownstreamKey *string `json:"downstream_key"`
-	Source        *string `json:"source"`
+	Model         stringList `json:"model"`
+	ResolvedModel *string    `json:"resolved_model"`
+	Upstream      stringList `json:"upstream"`
+	Status        stringList `json:"status"`
+	HTTPStatus    intList    `json:"http_status"`
+	DownstreamKey stringList `json:"downstream_key"`
+	Source        *string    `json:"source"`
 }
 
 type RecordsParams struct {
@@ -128,27 +180,41 @@ func parseParams(name string, raw json.RawMessage) (any, []byte, *Unavailable) {
 			return invalid("limit must be 20, 50 or 100")
 		}
 		// Empty form fields mean "no filter"; they must not fail the topic.
-		p.Filters.Model = omitEmpty(p.Filters.Model)
+		p.Filters.Model = omitEmptyList(p.Filters.Model)
 		p.Filters.ResolvedModel = omitEmpty(p.Filters.ResolvedModel)
-		p.Filters.Upstream = omitEmpty(p.Filters.Upstream)
-		p.Filters.Status = omitEmpty(p.Filters.Status)
-		p.Filters.DownstreamKey = omitEmpty(p.Filters.DownstreamKey)
+		p.Filters.Upstream = omitEmptyList(p.Filters.Upstream)
+		p.Filters.Status = omitEmptyList(p.Filters.Status)
+		p.Filters.HTTPStatus = omitEmptyInts(p.Filters.HTTPStatus)
+		p.Filters.DownstreamKey = omitEmptyList(p.Filters.DownstreamKey)
 		p.Filters.Source = omitEmpty(p.Filters.Source)
-		if p.Filters.Status != nil {
-			switch *p.Filters.Status {
+		for _, outcome := range p.Filters.Status {
+			switch outcome {
 			case "success", "upstream_error", "local_error", "client_disconnected", "aborted":
 			default:
-				return invalid("filters.status must be a terminal outcome")
+				return invalid("filters.status must be terminal outcomes")
 			}
 		}
-		for _, name := range []*string{p.Filters.Model, p.Filters.ResolvedModel} {
-			if name != nil && !validFilterName(*name) {
-				return invalid("filters.model and filters.resolved_model must contain 1 to 256 characters")
+		for _, name := range p.Filters.Model {
+			if !validFilterName(name) {
+				return invalid("filters.model must contain 1 to 256 characters")
 			}
 		}
-		for _, id := range []*string{p.Filters.Upstream, p.Filters.DownstreamKey} {
-			if id != nil && !validUUID(*id) {
-				return invalid("filters.upstream and filters.downstream_key must be canonical UUIDs")
+		if p.Filters.ResolvedModel != nil && !validFilterName(*p.Filters.ResolvedModel) {
+			return invalid("filters.resolved_model must contain 1 to 256 characters")
+		}
+		for _, id := range p.Filters.Upstream {
+			if !validUUID(id) {
+				return invalid("filters.upstream must be canonical UUIDs")
+			}
+		}
+		for _, id := range p.Filters.DownstreamKey {
+			if !validUUID(id) {
+				return invalid("filters.downstream_key must be canonical UUIDs")
+			}
+		}
+		for _, code := range p.Filters.HTTPStatus {
+			if code < 100 || code > 599 {
+				return invalid("filters.http_status must be between 100 and 599")
 			}
 		}
 		if p.Filters.Source != nil && !validSource(*p.Filters.Source) {
@@ -263,6 +329,41 @@ func omitEmpty(v *string) *string {
 		return nil
 	}
 	return v
+}
+
+func omitEmptyList(values []string) []string {
+	out := make([]string, 0, len(values))
+	seen := map[string]struct{}{}
+	for _, value := range values {
+		if value == "" {
+			continue
+		}
+		if _, ok := seen[value]; ok {
+			continue
+		}
+		seen[value] = struct{}{}
+		out = append(out, value)
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+func omitEmptyInts(values []int) []int {
+	if len(values) == 0 {
+		return nil
+	}
+	out := make([]int, 0, len(values))
+	seen := map[int]struct{}{}
+	for _, value := range values {
+		if _, ok := seen[value]; ok {
+			continue
+		}
+		seen[value] = struct{}{}
+		out = append(out, value)
+	}
+	return out
 }
 
 func validFilterName(s string) bool {

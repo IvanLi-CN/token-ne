@@ -5114,6 +5114,15 @@ paths:
             items:
               type: string
           explode: true
+        - name: downstream_key
+          in: query
+          description: 按下游 Key ID 匹配；可重复传递，同一字段内为 OR
+          schema:
+            type: array
+            items:
+              type: string
+              format: uuid
+          explode: true
         - name: status
           in: query
           description: 按 HTTP 状态匹配；可重复传递，同一字段内为 OR
@@ -5121,6 +5130,15 @@ paths:
             type: array
             items:
               type: integer
+          explode: true
+        - name: outcome
+          in: query
+          description: 按终态结果分类匹配；可重复传递，同一字段内为 OR
+          schema:
+            type: array
+            items:
+              type: string
+              enum: [success, upstream_error, local_error, client_disconnected, aborted]
           explode: true
         - name: cursor
           in: query
