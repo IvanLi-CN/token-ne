@@ -123,6 +123,10 @@ it("shares record filters across live and history modes", async () => {
     { timeout: 1_500 },
   );
   expect(new URLSearchParams(router.state.location.search).get("mode")).toBe("history");
+  await waitFor(() => {
+    const last = requestURLs[requestURLs.length - 1];
+    expect(new URLSearchParams(last?.split("?")[1]).get("source")).toBe("imported-history");
+  });
 
   fireEvent.click(screen.getByRole("button", { name: "实时" }));
   await waitFor(() => {

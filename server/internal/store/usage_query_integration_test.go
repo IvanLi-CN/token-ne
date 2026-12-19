@@ -1,6 +1,8 @@
 package store
 
 import (
+	"context"
+	"crypto/sha256"
 	"testing"
 	"time"
 
@@ -108,6 +110,23 @@ func TestUsageRequestsMultiValueFiltersIntegration(t *testing.T) {
 	upB := addUpstream(t, ctx, s, "multi-b-"+suffix)
 	modelA, modelB := "multi-a-"+suffix, "multi-b-"+suffix
 	keyA, keyB := uuid.NewString(), uuid.NewString()
+	for _, key := range []struct {
+		id   string
+		name string
+	}{{keyA, "multi-a-" + suffix}, {keyB, "multi-b-" + suffix}} {
+		hash := sha256.Sum256([]byte(key.id))
+		if _, err := s.Pool.Exec(ctx, `
+insert into downstream_api_keys(id,name,key_prefix,enabled,allowed_models,max_inflight,key_sha256)
+values($1,$2,'multi',true,'{}'::text[],1,$3)`,
+			key.id, key.name, hash[:]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Cleanup(func() {
+		cleanupCtx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		_, _ = s.Pool.Exec(cleanupCtx, `delete from downstream_api_keys where id=any($1::uuid[])`, []string{keyA, keyB})
+	})
 
 	// Use a future window so other tests' events cannot leak into the
 	// empty-filter assertion when the integration database is shared.
