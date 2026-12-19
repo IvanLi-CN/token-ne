@@ -298,13 +298,18 @@ export const usageRoutes: Route[] = [
     pattern: /^\/requests$/,
     handler: (state, call) => {
       const { from, to } = rangeParams(call.url);
-      const models = call.url.searchParams.getAll("model");
-      const resolvedModel = call.url.searchParams.get("resolved_model");
-      const upstreams = call.url.searchParams.getAll("upstream");
-      const downstreamKeys = call.url.searchParams.getAll("downstream_key");
-      const statuses = call.url.searchParams.getAll("status").map((value) => Number(value));
-      const outcomes = call.url.searchParams.getAll("outcome");
-      const source = call.url.searchParams.get("source");
+      const models = call.url.searchParams.getAll("model").filter(Boolean);
+      const resolvedModelRaw = call.url.searchParams.get("resolved_model");
+      const resolvedModel = resolvedModelRaw === "" ? null : resolvedModelRaw;
+      const upstreams = call.url.searchParams.getAll("upstream").filter(Boolean);
+      const downstreamKeys = call.url.searchParams.getAll("downstream_key").filter(Boolean);
+      const statuses = call.url.searchParams
+        .getAll("status")
+        .filter(Boolean)
+        .map((value) => Number(value));
+      const outcomes = call.url.searchParams.getAll("outcome").filter(Boolean);
+      const sourceRaw = call.url.searchParams.get("source");
+      const source = sourceRaw === "" ? null : sourceRaw;
       const limit = asNumber(call.url.searchParams.get("limit")) ?? 50;
       const cursor = call.url.searchParams.get("cursor");
       const offset = asNumber(cursor?.match(/-(\d+)$/)?.[1] ?? null) ?? 0;

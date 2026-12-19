@@ -63,21 +63,65 @@ func (l stringList) MarshalJSON() ([]byte, error) {
 type intList []int
 
 func (l *intList) UnmarshalJSON(data []byte) error {
-	if string(data) == "null" {
+	trimmed := bytes.TrimSpace(data)
+	if bytes.Equal(trimmed, []byte("null")) {
 		*l = nil
 		return nil
 	}
-	var single int
-	if err := json.Unmarshal(data, &single); err == nil {
-		*l = intList{single}
+	if len(trimmed) > 0 && trimmed[0] == '[' {
+		var items []json.RawMessage
+		if err := json.Unmarshal(trimmed, &items); err != nil {
+			return err
+		}
+		out := make(intList, 0, len(items))
+		for _, item := range items {
+			value, ok, err := parseIntListElement(item)
+			if err != nil {
+				return err
+			}
+			if ok {
+				out = append(out, value)
+			}
+		}
+		if len(out) == 0 {
+			*l = nil
+		} else {
+			*l = out
+		}
 		return nil
 	}
-	var many []int
-	if err := json.Unmarshal(data, &many); err != nil {
+	value, ok, err := parseIntListElement(trimmed)
+	if err != nil {
 		return err
 	}
-	*l = intList(many)
+	if !ok {
+		*l = nil
+		return nil
+	}
+	*l = intList{value}
 	return nil
+}
+
+func parseIntListElement(raw json.RawMessage) (int, bool, error) {
+	item := bytes.TrimSpace(raw)
+	if len(item) == 0 || bytes.Equal(item, []byte("null")) {
+		return 0, false, nil
+	}
+	if item[0] == '"' {
+		var text string
+		if err := json.Unmarshal(item, &text); err != nil {
+			return 0, false, err
+		}
+		if text == "" {
+			return 0, false, nil
+		}
+		return 0, false, errors.New("http_status must be an integer or integer array")
+	}
+	var value int
+	if err := json.Unmarshal(item, &value); err != nil {
+		return 0, false, err
+	}
+	return value, true, nil
 }
 
 func (l intList) MarshalJSON() ([]byte, error) {

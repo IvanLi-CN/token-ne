@@ -34,6 +34,20 @@ export const outcomeLabels: Record<string, string> = {
   aborted: "已中止",
 };
 
+const outcomeValues = new Set(Object.keys(outcomeLabels));
+const canonicalUUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+// Demo fixtures keep readable `demo-...` identifiers instead of UUIDs.
+const demoIdentifier = /^demo-[a-z0-9][a-z0-9-]{0,63}$/;
+export const sourceFilterPattern = /^[a-z0-9._-]{1,64}$/;
+
+export function isValidSourceFilter(value: string): boolean {
+  return value === "" || sourceFilterPattern.test(value);
+}
+
+function isFilterIdentifier(value: string): boolean {
+  return canonicalUUID.test(value) || demoIdentifier.test(value);
+}
+
 export const outcomeFilterOptions = Object.entries(outcomeLabels).map(([value, label]) => ({
   value,
   label,
@@ -82,18 +96,23 @@ function uniqueStrings(values: string[]): string[] {
 }
 
 export function readRecordFilters(params: URLSearchParams): RecordFilterState {
+  const source = (params.get(PARAM.source) ?? "").trim();
   return {
     model: uniqueStrings(params.getAll(PARAM.model)),
     resolved_model: params.get(PARAM.resolved_model) ?? "",
-    upstream: uniqueStrings(params.getAll(PARAM.upstream).map((value) => value.toLowerCase())),
+    upstream: uniqueStrings(
+      params.getAll(PARAM.upstream).map((value) => value.toLowerCase()),
+    ).filter(isFilterIdentifier),
     downstream_key: uniqueStrings(
       params.getAll(PARAM.downstream_key).map((value) => value.toLowerCase()),
+    ).filter(isFilterIdentifier),
+    outcome: uniqueStrings(params.getAll(PARAM.outcome)).filter((value) =>
+      outcomeValues.has(value),
     ),
-    outcome: uniqueStrings(params.getAll(PARAM.outcome)).filter((value) => value in outcomeLabels),
     http_status: uniqueStrings(params.getAll(PARAM.http_status)).filter(
       (value) => /^\d{3}$/.test(value) && Number(value) >= 100 && Number(value) <= 599,
     ),
-    source: params.get(PARAM.source) ?? "",
+    source: isValidSourceFilter(source) ? source : "",
   };
 }
 
@@ -114,17 +133,17 @@ export function writeRecordFilters(
   writeList(
     params,
     PARAM.upstream,
-    next.upstream.map((value) => value.toLowerCase()),
+    next.upstream.map((value) => value.toLowerCase()).filter(isFilterIdentifier),
   );
   writeList(
     params,
     PARAM.downstream_key,
-    next.downstream_key.map((value) => value.toLowerCase()),
+    next.downstream_key.map((value) => value.toLowerCase()).filter(isFilterIdentifier),
   );
   writeList(params, PARAM.outcome, next.outcome);
   writeList(params, PARAM.http_status, next.http_status);
   const source = next.source.trim();
-  if (source === "") params.delete(PARAM.source);
+  if (!isValidSourceFilter(source) || source === "") params.delete(PARAM.source);
   else params.set(PARAM.source, source);
   return params;
 }

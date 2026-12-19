@@ -7,7 +7,9 @@ it("applies the shared request filters to the demo request list", async () => {
   const state = createDemoState("requests");
   const restore = installMockTransport(state);
   try {
-    const query = "from=2026-01-01T00:00:00Z&to=2027-01-01T00:00:00Z";
+    const from = new Date(Date.now() - 86_400_000).toISOString();
+    const to = new Date(Date.now() + 86_400_000).toISOString();
+    const query = `from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`;
     const sample = state.requests.find(
       (row) =>
         row.outcome === "success" &&
@@ -45,6 +47,23 @@ it("applies the shared request filters to the demo request list", async () => {
     expect(
       failures.data.every((row: { outcome: string }) => row.outcome === "upstream_error"),
     ).toBe(true);
+    const blankParams = new URLSearchParams(query);
+    blankParams.set("limit", "100");
+    blankParams.set("resolved_model", "");
+    blankParams.set("source", "");
+    blankParams.append("downstream_key", "");
+    blankParams.append("outcome", "");
+    blankParams.append("status", "");
+    blankParams.append("model", "");
+    blankParams.append("upstream", "");
+    const blank = await (await fetch(`/api/requests?${blankParams}`)).json();
+    const baseline = await (
+      await fetch(
+        `/api/requests?${new URLSearchParams({ ...Object.fromEntries(new URLSearchParams(query)), limit: "100" })}`,
+      )
+    ).json();
+    expect(blank.data.length).toBe(baseline.data.length);
+    expect(blank.data.length).toBeGreaterThan(0);
   } finally {
     restore();
   }

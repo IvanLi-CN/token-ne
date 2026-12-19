@@ -198,5 +198,12 @@ describe("demo share state", () => {
     const params = new URLSearchParams(window.location.search);
     expect(params.get("mode")).toBeNull();
     expect(params.get("model")).toBe("atlas-1");
+    window.history.replaceState(null, "", "/system/cores");
+    mirrorUrlState({
+      scene: "cores",
+      preset: "default",
+      share: { persona: "operator", network: "instant", data: "full" },
+    });
+    expect(new URLSearchParams(window.location.search).get("mode")).toBeNull();
   });
 });

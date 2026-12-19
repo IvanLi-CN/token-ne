@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   emptyRecordFilters,
+  isValidSourceFilter,
   liveRecordTopicFilters,
   readRecordFilters,
   recordFiltersKey,
@@ -36,12 +37,30 @@ describe("shared record filter URL state", () => {
     });
   });
 
-  it("drops unknown outcome and HTTP status values from shared links", () => {
+  it("drops unknown outcome, prototype keys, malformed UUIDs and invalid source values", () => {
     const state = readRecordFilters(
-      new URLSearchParams("status=failed&http_status=abc&http_status=999&http_status=200"),
+      new URLSearchParams(
+        "status=toString&status=constructor&status=__proto__&status=success&http_status=abc&http_status=999&http_status=200&upstream=not-a-uuid&downstream_key=zzzz&source=Gateway",
+      ),
     );
-    expect(state.outcome).toEqual([]);
+    expect(state.outcome).toEqual(["success"]);
     expect(state.http_status).toEqual(["200"]);
+    expect(state.upstream).toEqual([]);
+    expect(state.downstream_key).toEqual([]);
+    expect(state.source).toBe("");
+    expect(readRecordFilters(new URLSearchParams("source=%20gateway%20")).source).toBe("gateway");
+    const written = writeRecordFilters(new URLSearchParams("source=old"), {
+      ...emptyRecordFilters,
+      source: "Gateway",
+      upstream: ["not-a-uuid"],
+      downstream_key: ["zzzz"],
+    });
+    expect(written.get("source")).toBeNull();
+    expect(written.getAll("upstream")).toEqual([]);
+    expect(written.getAll("downstream_key")).toEqual([]);
+    expect(isValidSourceFilter("imported-history")).toBe(true);
+    expect(isValidSourceFilter("Gateway")).toBe(false);
+    expect(isValidSourceFilter("a".repeat(65))).toBe(false);
   });
 
   it("produces a stable key and maps the live topic contract", () => {

@@ -743,7 +743,7 @@ func TestSummaryCarriesKPIReadoutsAndRelativeComparisons(t *testing.T) {
 // not the HTTP status of the historical request list. Legacy scalar params
 // still decode, while arrays map to OR filters.
 func TestRecordsFiltersNormalizeAndMapOutcome(t *testing.T) {
-	s := parseSpec("live.records", json.RawMessage(`{"limit":50,"filters":{"model":"","resolved_model":"","upstream":[""],"status":["success","aborted"],"http_status":[200,503],"downstream_key":"","source":""}}`))
+	s := parseSpec("live.records", json.RawMessage(`{"limit":50,"filters":{"model":"","resolved_model":"","upstream":[""],"status":["success","aborted"],"http_status":["",200,503],"downstream_key":"","source":""}}`))
 	if s.paramErr != nil {
 		t.Fatalf("blank filters rejected: %+v", s.paramErr)
 	}
@@ -765,13 +765,50 @@ func TestRecordsFiltersNormalizeAndMapOutcome(t *testing.T) {
 	if len(f.filter.Statuses) != 2 || f.filter.Statuses[0] != 200 || f.filter.Statuses[1] != 503 {
 		t.Fatalf("http status filter not applied: %+v", f.filter.Statuses)
 	}
-	legacy := parseSpec("live.records", json.RawMessage(`{"limit":50,"filters":{"status":"success"}}`))
+	upstream := "0193f0c2-7b1a-7c3e-9f00-000000000011"
+	downstreamKey := "0193f0c2-7b1a-7c3e-9f00-000000000012"
+	arrayCase := parseSpec("live.records", json.RawMessage(`{"limit":50,"filters":{"model":["model-a","model-b"],"upstream":["`+upstream+`"],"downstream_key":["`+downstreamKey+`"],"status":["success","aborted"],"http_status":[200,503]}}`))
+	if arrayCase.paramErr != nil {
+		t.Fatalf("array filters rejected: %+v", arrayCase.paramErr)
+	}
+	ap := arrayCase.value.(RecordsParams)
+	if _, err := h.buildRecords(context.Background(), ap); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(f.filter.Models, []string{"model-a", "model-b"}) || !reflect.DeepEqual(f.filter.Upstreams, []string{upstream}) || !reflect.DeepEqual(f.filter.DownstreamKeys, []string{downstreamKey}) || !reflect.DeepEqual(f.filter.Outcomes, []string{"success", "aborted"}) || !reflect.DeepEqual(f.filter.Statuses, []int{200, 503}) {
+		t.Fatalf("array filters not mapped: %+v", f.filter)
+	}
+	legacy := parseSpec("live.records", json.RawMessage(`{"limit":50,"filters":{"model":"model-a","upstream":"`+upstream+`","downstream_key":"`+downstreamKey+`","status":"success","http_status":200}}`))
 	if legacy.paramErr != nil {
 		t.Fatalf("legacy scalar filter rejected: %+v", legacy.paramErr)
 	}
 	lp := legacy.value.(RecordsParams)
+	if len(lp.Filters.Model) != 1 || lp.Filters.Model[0] != "model-a" || len(lp.Filters.Upstream) != 1 || lp.Filters.Upstream[0] != upstream || len(lp.Filters.DownstreamKey) != 1 || lp.Filters.DownstreamKey[0] != downstreamKey {
+		t.Fatalf("legacy scalar filters not preserved: %+v", lp.Filters)
+	}
 	if len(lp.Filters.Status) != 1 || lp.Filters.Status[0] != "success" {
 		t.Fatalf("legacy status not preserved: %+v", lp.Filters.Status)
+	}
+	if len(lp.Filters.HTTPStatus) != 1 || lp.Filters.HTTPStatus[0] != 200 {
+		t.Fatalf("legacy http status not preserved: %+v", lp.Filters.HTTPStatus)
+	}
+	if _, err := h.buildRecords(context.Background(), lp); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(f.filter.Models, []string{"model-a"}) || !reflect.DeepEqual(f.filter.Upstreams, []string{upstream}) || !reflect.DeepEqual(f.filter.DownstreamKeys, []string{downstreamKey}) {
+		t.Fatalf("legacy scalar filters not mapped: %+v", f.filter)
+	}
+	for _, raw := range []string{
+		`{"filters":{"status":["bogus"]}}`,
+		`{"filters":{"upstream":["not-a-uuid"]}}`,
+		`{"filters":{"downstream_key":["not-a-uuid"]}}`,
+		`{"filters":{"http_status":[99]}}`,
+		`{"filters":{"http_status":"200"}}`,
+	} {
+		bad := parseSpec("live.records", json.RawMessage(raw))
+		if bad.paramErr == nil || bad.paramErr.Code != "invalid_params" {
+			t.Fatalf("invalid filter %s accepted: %+v", raw, bad.paramErr)
+		}
 	}
 }
 

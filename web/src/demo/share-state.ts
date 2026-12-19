@@ -136,6 +136,12 @@ export function mirrorUrlState(state: UrlState, href = window.location.href): vo
   if (merged.pathname !== lastMirroredPath) {
     for (const [key, value] of seededForeign)
       if (!merged.searchParams.has(key)) merged.searchParams.set(key, value);
+  } else {
+    // The page may have removed or changed a seeded key on this path; stop
+    // carrying the arrival value so a later path change cannot resurrect it.
+    seededForeign = seededForeign.filter(([key, value]) =>
+      merged.searchParams.getAll(key).includes(value),
+    );
   }
   lastMirroredPath = merged.pathname;
   const target = `${merged.pathname}${merged.search}${merged.hash}`;

@@ -68,6 +68,103 @@ it("submits a valid upstream UUID in canonical lowercase", async () => {
   expect(screen.queryByRole("alert")).toBeNull();
 });
 
+it("rejects invalid source text and applies a valid source on blur", async () => {
+  const fetch = vi.fn((url: string) => {
+    if (url.startsWith("/api/requests"))
+      return Promise.resolve(response({ data: [], next_cursor: null }));
+    if (url.startsWith("/api/usage/model-attribution-corrections"))
+      return Promise.resolve(response({ data: [], next_cursor: null }));
+    if (url === "/api/upstreams" || url === "/api/models" || url === "/api/downstream-keys")
+      return Promise.resolve(response({ data: [] }));
+    return Promise.resolve(response({}));
+  });
+  vi.stubGlobal("fetch", fetch);
+  const client = createQueryClient();
+  client.setDefaultOptions({ queries: { retry: false } });
+  const router = createMemoryRouter([{ path: "/", Component: RequestsPage }], {
+    initialEntries: ["/"],
+  });
+  render(
+    <QueryClientProvider client={client}>
+      <RouterProvider router={router} />
+    </QueryClientProvider>,
+  );
+  const source = (await screen.findByLabelText("来源")) as HTMLInputElement;
+  fireEvent.change(source, { target: { value: "Gateway" } });
+  expect(source.getAttribute("aria-invalid")).toBe("true");
+  expect(screen.getByText("仅支持小写字母、数字、点、下划线和连字符（最多 64 字符）")).toBeTruthy();
+  fireEvent.blur(source);
+  expect(router.state.location.search).not.toContain("source=");
+  expect(fetch.mock.calls.some(([url]) => String(url).includes("source=Gateway"))).toBe(false);
+  fireEvent.change(source, { target: { value: "imported-history" } });
+  fireEvent.blur(source);
+  await waitFor(() =>
+    expect(new URLSearchParams(router.state.location.search).get("source")).toBe(
+      "imported-history",
+    ),
+  );
+  await waitFor(() =>
+    expect(fetch.mock.calls.some(([url]) => String(url).includes("source=imported-history"))).toBe(
+      true,
+    ),
+  );
+});
+
+it("does not reuse the previous page cursor after a filter change", async () => {
+  const row = {
+    event_id: "event-1",
+    request_id: "req-1",
+    occurred_at: "2026-12-04T05:42:04Z",
+    endpoint: "/v1/chat/completions",
+    requested_model: "deepseek-v4.1-flash",
+    outcome: "success",
+    attempt_count: 1,
+    http_status: 200,
+  };
+  const fetch = vi.fn((url: string) => {
+    if (url.startsWith("/api/requests")) {
+      if (url.includes("cursor="))
+        return Promise.resolve(response({ data: [row], next_cursor: null }));
+      return Promise.resolve(response({ data: [row], next_cursor: "next-page" }));
+    }
+    if (url.startsWith("/api/usage/model-attribution-corrections"))
+      return Promise.resolve(response({ data: [], next_cursor: null }));
+    if (url === "/api/upstreams" || url === "/api/models" || url === "/api/downstream-keys")
+      return Promise.resolve(response({ data: [] }));
+    return Promise.resolve(response({}));
+  });
+  vi.stubGlobal("fetch", fetch);
+  const client = createQueryClient();
+  client.setDefaultOptions({ queries: { retry: false } });
+  const router = createMemoryRouter([{ path: "/", Component: RequestsPage }], {
+    initialEntries: ["/"],
+  });
+  render(
+    <QueryClientProvider client={client}>
+      <RouterProvider router={router} />
+    </QueryClientProvider>,
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "下一页" }));
+  await waitFor(() =>
+    expect(fetch.mock.calls.some(([url]) => String(url).includes("cursor=next-page"))).toBe(true),
+  );
+  const source = (await screen.findByLabelText("来源")) as HTMLInputElement;
+  fireEvent.change(source, { target: { value: "imported-history" } });
+  fireEvent.blur(source);
+  await waitFor(() =>
+    expect(
+      fetch.mock.calls.some(([url]) => {
+        const value = String(url);
+        return value.includes("source=imported-history") && !value.includes("cursor=");
+      }),
+    ).toBe(true),
+  );
+  const stale = fetch.mock.calls
+    .map(([url]) => String(url))
+    .filter((url) => url.includes("source=imported-history") && url.includes("cursor="));
+  expect(stale).toEqual([]);
+});
+
 it("requests up to 1000 rows per page", async () => {
   const fetch = vi.fn((url: string) => {
     if (url.startsWith("/api/requests"))

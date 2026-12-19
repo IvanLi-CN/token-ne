@@ -41,7 +41,6 @@ const pageSizeOptions = [50, 100, 200, 500, 1000].map((size) => ({
 
 export default function RequestsPage({ embedded = false }: { embedded?: boolean }) {
   const client = useQueryClient();
-  const [cursors, setCursors] = useState<(string | null)[]>([null]);
   const [pageSize, setPageSize] = useState(50);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   const [correctionOpen, setCorrectionOpen] = useState(false);
@@ -67,6 +66,13 @@ export default function RequestsPage({ embedded = false }: { embedded?: boolean 
   const filterKey = recordFiltersKey(filters);
   const rangeKey = JSON.stringify(range);
   const filterSignature = `${filterKey}|${rangeKey}`;
+  const [pageState, setPageState] = useState<{
+    signature: string;
+    cursors: (string | null)[];
+  } | null>(null);
+  // A signature change must render page one immediately; waiting for an effect
+  // would fire a query with the new criteria and the previous page's cursor.
+  const cursors = pageState?.signature === filterSignature ? pageState.cursors : [null];
   const previousFilterSignature = useRef(filterSignature);
   const criteria: Omit<RequestFilters, "from" | "to"> = {
     ...(filters.model.length > 0 && { model: filters.model }),
@@ -109,13 +115,13 @@ export default function RequestsPage({ embedded = false }: { embedded?: boolean 
   useEffect(() => {
     if (previousFilterSignature.current === filterSignature) return;
     previousFilterSignature.current = filterSignature;
-    setCursors([null]);
+    setPageState(null);
     setSelectedIds(new Set());
     setCorrectionOpen(false);
   }, [filterSignature]);
   function changePageSize(value: string) {
     setPageSize(Number(value));
-    setCursors([null]);
+    setPageState(null);
     setSelectedIds(new Set());
     setCorrectionOpen(false);
   }
@@ -257,13 +263,29 @@ export default function RequestsPage({ embedded = false }: { embedded?: boolean 
               </Button>
             }
             nextCursor={list.data?.next_cursor}
-            onNext={(next) => setCursors((pages) => [...pages, next])}
+            onNext={(next) =>
+              setPageState({ signature: filterSignature, cursors: [...cursors, next] })
+            }
             onPrevious={
-              cursors.length > 1 ? () => setCursors((pages) => pages.slice(0, -1)) : undefined
+              cursors.length > 1
+                ? () =>
+                    setPageState({
+                      signature: filterSignature,
+                      cursors: cursors.slice(0, -1),
+                    })
+                : undefined
             }
           />
           {cursors.length > 1 && rows.length === 0 && (
-            <Button variant="secondary" onClick={() => setCursors((pages) => pages.slice(0, -1))}>
+            <Button
+              variant="secondary"
+              onClick={() =>
+                setPageState({
+                  signature: filterSignature,
+                  cursors: cursors.slice(0, -1),
+                })
+              }
+            >
               上一页
             </Button>
           )}

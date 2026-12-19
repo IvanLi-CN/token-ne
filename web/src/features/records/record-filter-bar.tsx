@@ -10,6 +10,7 @@ import { upstreamsApi } from "../upstreams/api";
 import {
   emptyRecordFilters,
   httpStatusFilterOptions,
+  isValidSourceFilter,
   outcomeFilterOptions,
   type RecordFilterState,
 } from "./filters";
@@ -55,7 +56,8 @@ function MultiFilter({
 
 /**
  * One filter row for both record tables. Every control applies immediately;
- * only the free-text source field is debounced, and Enter applies it at once.
+ * the source field is debounced 300ms, applies on Enter/blur, and rejects
+ * values outside the server's source-label alphabet.
  */
 export function RecordFilterBar({
   filters,
@@ -81,6 +83,7 @@ export function RecordFilterBar({
   const resolvedId = useId();
   const sourceId = useId();
   const [sourceDraft, setSourceDraft] = useState(filters.source);
+  const sourceInvalid = !isValidSourceFilter(sourceDraft.trim());
   // Keep the latest criteria in refs so a live SSE rerender cannot restart the
   // debounce timer while the user is still typing.
   const filtersRef = useRef(filters);
@@ -93,9 +96,10 @@ export function RecordFilterBar({
   }, [filters.source]);
 
   useEffect(() => {
-    if (sourceDraft === filters.source) return;
+    const trimmed = sourceDraft.trim();
+    if (sourceDraft === filters.source || !isValidSourceFilter(trimmed)) return;
     const timer = window.setTimeout(() => {
-      onFiltersRef.current({ ...filtersRef.current, source: sourceDraft.trim() });
+      onFiltersRef.current({ ...filtersRef.current, source: trimmed });
     }, 300);
     return () => window.clearTimeout(timer);
   }, [sourceDraft, filters.source]);
@@ -126,7 +130,7 @@ export function RecordFilterBar({
   const applySourceNow = () => {
     const trimmed = sourceDraft.trim();
     setSourceDraft(trimmed);
-    if (trimmed !== filtersRef.current.source) {
+    if (isValidSourceFilter(trimmed) && trimmed !== filtersRef.current.source) {
       onFiltersRef.current({ ...filtersRef.current, source: trimmed });
     }
   };
@@ -200,6 +204,7 @@ export function RecordFilterBar({
           name="source"
           value={sourceDraft}
           onChange={(event) => setSourceDraft(event.target.value)}
+          onBlur={applySourceNow}
           onKeyDown={(event) => {
             if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
             event.preventDefault();
@@ -207,7 +212,17 @@ export function RecordFilterBar({
           }}
           placeholder="实例或来源"
           autoComplete="off"
+          autoCapitalize="off"
+          spellCheck={false}
+          maxLength={64}
+          pattern="[a-z0-9._-]*"
+          aria-invalid={sourceInvalid || undefined}
         />
+        {sourceInvalid ? (
+          <span className="text-[10px] text-error">
+            仅支持小写字母、数字、点、下划线和连字符（最多 64 字符）
+          </span>
+        ) : null}
       </label>
       <Button
         type="button"

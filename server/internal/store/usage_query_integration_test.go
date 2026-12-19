@@ -169,6 +169,15 @@ values($1,$2,'multi',true,'{}'::text[],1,$3)`,
 	if rows := query(RequestFilter{Outcomes: []string{"success", "upstream_error"}}); len(rows) != 2 {
 		t.Fatalf("outcomes OR = %d rows", len(rows))
 	}
+	if rows := query(RequestFilter{DownstreamKeys: []string{keyA}}); len(rows) != 1 || rows[0].RequestID != eventA.RequestID {
+		t.Fatalf("downstream key single = %+v", rows)
+	}
+	if rows := query(RequestFilter{Outcomes: []string{"local_error"}}); len(rows) != 0 {
+		t.Fatalf("outcome miss = %d rows", len(rows))
+	}
+	if rows := query(RequestFilter{DownstreamKeys: []string{keyA}, Outcomes: []string{"upstream_error"}}); len(rows) != 0 {
+		t.Fatalf("downstream key AND outcome = %d rows", len(rows))
+	}
 	if rows := query(RequestFilter{Models: []string{modelA}, Statuses: []int{503}}); len(rows) != 0 {
 		t.Fatalf("models AND statuses = %d rows", len(rows))
 	}

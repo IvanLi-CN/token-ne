@@ -692,6 +692,24 @@ func TestUsageRequestListAcceptsRepeatedFilters(t *testing.T) {
 	if len(q.Outcomes) != 2 || q.Outcomes[0] != "success" || q.Outcomes[1] != "upstream_error" {
 		t.Fatalf("outcomes = %#v", q.Outcomes)
 	}
+	for _, tc := range []struct {
+		query string
+		code  int
+	}{
+		{"downstream_key=not-a-uuid", 400},
+		{"outcome=bogus", 400},
+		{"downstream_key=&outcome=&status=&source=", 200},
+	} {
+		got := request(h, cfg, cookie, "GET", "/api/requests?"+tc.query, "")
+		if got.Code != tc.code {
+			t.Fatalf("query %s: got %d, want %d (%s)", tc.query, got.Code, tc.code, got.Body.String())
+		}
+		if tc.code == 200 {
+			if len(repo.requestFilter.DownstreamKeys) != 0 || len(repo.requestFilter.Outcomes) != 0 || len(repo.requestFilter.Statuses) != 0 || repo.requestFilter.Source != nil {
+				t.Fatalf("blank filters were not ignored: %+v", repo.requestFilter)
+			}
+		}
+	}
 }
 
 func TestUsageRequestListAcceptsThousandLimit(t *testing.T) {

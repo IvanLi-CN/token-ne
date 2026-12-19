@@ -22,20 +22,20 @@
 ### REQ-RF-001
 
 - 两页 MUST 共享同一组筛选字段与同一组 URL 参数；切换实时/历史、刷新、前进/后退 MUST 保留这些条件以及不相关的查询参数（如 `mode`、`request`、`sort`）。
-- URL 中的无效结果分类与非法 HTTP 状态码 MUST 被忽略；上游与下游 Key 标识 MUST 以小写 UUID 形式写入。
+- URL 中的无效结果分类、非法 HTTP 状态码、既非规范 UUID 也非 `demo-...` 演示标识的 `upstream`/`downstream_key` 与不符合来源格式的 `source` MUST 被忽略；上游与下游 Key 标识 MUST 以小写规范 UUID（演示数据保留 `demo-...` 标识）形式写入。
 - 时间范围、每页条数与游标不属于共享条件。
 
 ### REQ-RF-002
 
-- 模型、上游、下游 Key、结果分类与 HTTP 状态 MUST 为可搜索的多选下拉；解析后模型 MUST 为可搜索的单选下拉；来源 MUST 为自由文本输入。
+- 模型、上游、下游 Key、结果分类与 HTTP 状态 MUST 为可搜索的多选下拉；解析后模型 MUST 为可搜索的单选下拉；来源 MUST 为单行文本输入，只接受 `^[a-z0-9._-]{1,64}$`；不合法来源 MUST NOT 写入 URL 或查询，并在输入框附近提示格式要求。
 - 同字段多选 MUST 按 OR 匹配，不同字段 MUST 按 AND 匹配；空值表示未启用该条件。
 - 模型搜索按模型 ID；上游搜索匹配名称与记录 ID；下游 Key 搜索匹配名称、记录 ID 与 key 前缀；解析后模型搜索按模型 ID。
 - 筛选栏 MUST 保留「清空筛选」，一次清空全部共享条件并清空来源草稿。
 
 ### REQ-RF-003
 
-- 实时记录与历史记录 MUST 都不提供「应用筛选」按钮；下拉选中/取消与文本输入变化 MUST 立即生效。
-- 来源文本输入 MUST 防抖 300ms 后生效，回车 MUST 立即生效；输入法组字期间的回车 MUST NOT 提交。实现 MUST NOT 因实时话题或 SSE 重渲染重置防抖计时。
+- 实时记录与历史记录 MUST 都不提供「应用筛选」按钮；下拉选中/取消 MUST 立即生效，来源文本输入按上条规则防抖后生效。
+- 来源文本输入 MUST 在防抖 300ms 后生效；回车与失焦 MUST 立即生效；不合法来源 MUST NOT 提交；输入法组字期间的回车 MUST NOT 提交。实现 MUST NOT 因实时话题或 SSE 重渲染重置防抖计时。
 - 每次筛选变化 MUST 用 `replace` 写 URL；历史页 MUST 同时把游标重置到第一页并清空已选记录。
 
 ### REQ-RF-004
@@ -56,19 +56,19 @@
 
 - Method: 单元测试 `web/src/features/records/filters.test.ts` 与路由/页面测试。
 - covers: `REQ-RF-001`, `REQ-RF-004`
-- Pass condition: 重复参数往返一致、`status` 映射结果分类、`http_status` 映射状态码、无效值被丢弃；`/live/records` 切换实时/历史保留同一组条件。
+- Pass condition: 重复参数往返一致、`status` 映射结果分类、`http_status` 映射状态码；无效分类、原型键、非法 HTTP 状态码、非规范 UUID 与不合法来源值被丢弃；`/live/records` 切换实时/历史保留同一组条件。
 
 ### VER-RF-002
 
 - Method: 组件与页面测试（`web/src/features/live/panels-records.test.tsx`、`web/src/pages/requests/index.test.tsx`、`web/src/pages/live/records.test.tsx`）。
 - covers: `REQ-RF-002`, `REQ-RF-003`
-- Pass condition: 多选/单选/来源控件可用，选择后无「应用筛选」即触发查询或重订阅；来源在 300ms 后或回车时写入；历史分页状态在条件变化后复位。
+- Pass condition: 多选/单选/来源控件可用，选择后无「应用筛选」即触发查询或重订阅；来源在 300ms 后、回车或失焦时写入，不合法来源不提交并显示格式提示；历史分页状态在条件变化后复位且不复用旧游标。
 
 ### VER-RF-003
 
 - Method: 服务端契约与话题测试（`server/internal/httpapi/contract_test.go`、`server/internal/live/live_test.go`、`server/internal/store/usage_query_integration_test.go`）及 Web 请求映射断言。
 - covers: `REQ-RF-005`
-- Pass condition: `/api/requests` 解析并转发 `downstream_key` 与 `outcome` 多值；`live.records` 数组筛选映射到 `DownstreamKeys`/`Outcomes`/`Statuses`，旧标量仍可解析。
+- Pass condition: `/api/requests` 解析并转发 `downstream_key` 与 `outcome` 多值，非法值与空白值契约正确；`live.records` 数组筛选映射到 `DownstreamKeys`/`Outcomes`/`Statuses`，空串 `http_status` 被归一化，旧标量仍可解析，非法数组元素返回 `invalid_params`。
 
 ## Related ADRs
 
