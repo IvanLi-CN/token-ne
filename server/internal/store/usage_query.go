@@ -113,16 +113,16 @@ type UsageSource struct {
 
 type RequestFilter struct {
 	UsageRange
-	Models        []string
-	ResolvedModel *string
-	Upstreams     []string
-	DownstreamKey *string
-	Statuses      []int
+	Models         []string
+	ResolvedModel  *string
+	Upstreams      []string
+	DownstreamKeys []string
+	Statuses       []int
 	// Outcome filters the terminal result (success, upstream_error, ...);
 	// Statuses keeps filtering HTTP status for the historical request list.
-	Outcome *string
-	Cursor  *Cursor
-	Limit   int
+	Outcomes []string
+	Cursor   *Cursor
+	Limit    int
 }
 
 type RequestSummary struct {
@@ -1130,9 +1130,9 @@ func (s *Store) UsageRequests(ctx context.Context, f RequestFilter) ([]RequestSu
  and (coalesce(cardinality($5::int[]),0) = 0 or http_status = any($5::int[]))
  and ($6::timestamptz is null or (occurred_at,event_id)<($6,$7::uuid))
  and ($10::text is null or u.source=$10)
-	and ($11::uuid is null or downstream_key_id=$11)
-	and ($12::text is null or u.outcome=$12)
-	order by occurred_at desc,event_id desc limit $8`, f.From, f.To, f.Models, f.Upstreams, f.Statuses, before, id, f.Limit, f.ResolvedModel, f.Source, f.DownstreamKey, f.Outcome)
+	and (coalesce(cardinality($11::uuid[]),0) = 0 or downstream_key_id = any($11::uuid[]))
+	and (coalesce(cardinality($12::text[]),0) = 0 or u.outcome = any($12::text[]))
+	order by occurred_at desc,event_id desc limit $8`, f.From, f.To, f.Models, f.Upstreams, f.Statuses, before, id, f.Limit, f.ResolvedModel, f.Source, f.DownstreamKeys, f.Outcomes)
 
 	if err != nil {
 		return nil, err

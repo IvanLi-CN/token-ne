@@ -6,6 +6,8 @@ export interface MultiSelectOption {
   value: string;
   label?: string;
   note?: string;
+  /** Hidden text that still participates in search (for example a record ID). */
+  keywords?: string;
 }
 
 /**
@@ -47,7 +49,9 @@ export function MultiSelect({
   const normalized = query.trim().toLowerCase();
   const matches = normalized
     ? options.filter((option) =>
-        `${option.label ?? option.value} ${option.note ?? ""}`.toLowerCase().includes(normalized),
+        `${option.label ?? option.value} ${option.note ?? ""} ${option.keywords ?? ""}`
+          .toLowerCase()
+          .includes(normalized),
       )
     : options;
   const labelFor = (value: string) =>

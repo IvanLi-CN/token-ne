@@ -100,14 +100,6 @@ export const phaseMeta: Record<string, { label: string; className: string }> = {
   responding: { label: "响应中", className: "is-responding" },
 };
 
-export const outcomeLabels: Record<string, string> = {
-  success: "成功",
-  upstream_error: "上游错误",
-  local_error: "本地错误",
-  client_disconnected: "客户端断开",
-  aborted: "已中止",
-};
-
 export const errorScopeLabels = {
   service: "服务",
   client: "客户端",

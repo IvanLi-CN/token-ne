@@ -5,6 +5,7 @@ import { StatusBadge } from "../../components/primitives";
 import { Tooltip } from "../../components/tooltip";
 import { UpstreamLabel } from "../live/upstream-label";
 import { displayMoney, displayMs, displayNumber, displayTime } from "../overview/usage";
+import { OutputSpeed } from "../records/output-speed";
 import { formatRate } from "../stats/derive";
 import type { RequestSummary } from "./api";
 import { egressLabel, RequestStatus, requestCountLabel } from "./presentation";
@@ -202,6 +203,20 @@ export const recordColumns: readonly RecordColumnSpec[] = [
     tables: both,
     defaultVisible: both,
     cell: (row) => displayMs(row.duration_ms),
+  },
+  {
+    key: "output_speed",
+    header: "输出速度",
+    group: "performance",
+    tables: both,
+    defaultVisible: [],
+    cell: (row) => (
+      <OutputSpeed
+        outputTokens={row.output_tokens}
+        durationMs={row.duration_ms}
+        ttftMs={row.ttft_ms}
+      />
+    ),
   },
   {
     key: "tokens",

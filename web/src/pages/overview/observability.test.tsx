@@ -125,7 +125,7 @@ it("uses opaque cursors, returns to page one on filter change, and separates gat
     }
     if (url.pathname === "/api/models") return json({ data: [{ model_id: "filtered" }] });
   });
-  mount("/live/records?mode=history");
+  const router = mount("/live/records?mode=history");
   fireEvent.click(await screen.findByRole("button", { name: "查看请求 req-1" }));
   const dialog = await screen.findByRole("dialog", { name: "请求详情" });
   const chain = await within(dialog).findByLabelText("失败因果链");
@@ -148,11 +148,22 @@ it("uses opaque cursors, returns to page one on filter change, and separates gat
   fireEvent.click(await screen.findByRole("option", { name: "filtered" }));
   fireEvent.click(await screen.findByRole("combobox", { name: "HTTP 状态" }));
   fireEvent.click(await screen.findByRole("option", { name: /503/ }));
-  fireEvent.click(screen.getByRole("button", { name: "应用筛选" }));
+  await waitFor(() => {
+    const params = new URLSearchParams(router.state.location.search);
+    expect(params.getAll("model")).toEqual(["filtered"]);
+    expect(params.getAll("http_status")).toEqual(["503"]);
+  });
   await screen.findByText("当前筛选没有请求");
   expect(screen.queryByRole("button", { name: "上一页" })).toBeNull();
-  expect(fetcher.mock.calls.at(-1)?.[0]).toMatch(/model=filtered&status=503/);
-  expect(fetcher.mock.calls.at(-1)?.[0]).not.toContain("cursor=");
+  await waitFor(() => {
+    const requestCalls = fetcher.mock.calls
+      .map(([url]) => url as string)
+      .filter((url) => url.startsWith("/api/requests?"));
+    const latest = requestCalls.at(-1) ?? "";
+    expect(latest).toMatch(/model=filtered/);
+    expect(latest).toMatch(/status=503/);
+    expect(latest).not.toContain("cursor=");
+  });
 });
 
 it("blocks prune while spool is unconfirmed or still has events", async () => {

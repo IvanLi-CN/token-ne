@@ -9,6 +9,7 @@ import { SegmentedSwitch } from "../../components/segmented";
 import { Tooltip } from "../../components/tooltip";
 import { useFeature } from "../features/feature-switch";
 import { displayNumber, displayTime } from "../overview/usage";
+import { outcomeLabels } from "../records/filters";
 import { requestDetailPath } from "../requests/detail-path";
 import { routeTraceApi, routeTraceDisabled, routeTraceErrorMessage } from "../route-trace/api";
 import { useLive, useLiveTopic } from "./context";
@@ -20,7 +21,6 @@ import {
   egressStateMeta,
   errorScopeLabels,
   instanceInflightKnown,
-  outcomeLabels,
 } from "./format";
 import { CachedSnapshotNote, LiveSection, TopicGate } from "./ui";
 import { UpstreamLabel, upstreamLabel } from "./upstream-label";

@@ -389,3 +389,12 @@ describe("proxy import identity", () => {
     expect(result).toMatchObject({ imported: 1, skipped: 0 });
   });
 });
+
+it("keeps sparse request downstream keys inside the sparse key catalogue", () => {
+  const state = createDemoState("requests", undefined, { ...share, data: "sparse" });
+  const keyNames = new Map(state.keys.map((key) => [key.id, key.name]));
+  expect(state.requests.length).toBeGreaterThan(0);
+  for (const row of state.requests) {
+    expect(keyNames.get(row.downstream_key_id ?? "")).toBe(row.downstream_key_name);
+  }
+});

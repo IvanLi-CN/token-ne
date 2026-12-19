@@ -2,11 +2,12 @@ import * as Dialog from "@radix-ui/react-dialog";
 import type { ReactNode } from "react";
 import { Button, CloseButton, StatusBadge } from "../../components/primitives";
 import { displayMs, displayNumber, displayTime } from "../overview/usage";
+import { outcomeLabels } from "../records/filters";
 import { outcomeTone } from "../requests/api";
 import { egressLabel } from "../requests/presentation";
 import { useLive, useLiveTopic } from "./context";
 import type { ActiveRecord, LiveRecord } from "./contract";
-import { displayBytes, outcomeLabels, phaseMeta } from "./format";
+import { displayBytes, phaseMeta } from "./format";
 import { activeElapsedMs } from "./records-stream";
 
 function Fact({ label, children }: { label: string; children: ReactNode }) {

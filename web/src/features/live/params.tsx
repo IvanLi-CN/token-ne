@@ -1,8 +1,8 @@
 import { createContext, type ReactNode, useCallback, useContext, useMemo, useState } from "react";
 import { useSearchParams } from "react-router";
+import { type RecordFilterState, readRecordFilters, writeRecordFilters } from "../records/filters";
 import { type ActivityMetric, type HeatmapMetric, HOUR } from "./derive";
 import type { KpiRange } from "./panels-overview";
-import type { RecordsFilterState } from "./panels-performance";
 import type { ErrorScope } from "./panels-signals";
 
 export type TimelineWindow = "5m" | "15m" | "1h";
@@ -45,8 +45,8 @@ export interface LiveParams {
   setTimelineWindow: (next: TimelineWindow) => void;
   recordsLimit: 20 | 50 | 100;
   setRecordsLimit: (next: 20 | 50 | 100) => void;
-  filters: RecordsFilterState;
-  setFilters: (next: RecordsFilterState) => void;
+  filters: RecordFilterState;
+  setFilters: (next: RecordFilterState) => void;
   conversationSort: ConversationSort;
   setConversationSort: (next: ConversationSort) => void;
   conversationLimit: number;
@@ -108,14 +108,7 @@ export function LiveParamsProvider({ children }: { children: ReactNode }) {
       "last_invocation",
     );
     const timelineWindow = readLiveParam(searchParams, "timeline_window", timelineWindows, "15m");
-    const filters: RecordsFilterState = {
-      model: searchParams.get("model") ?? "",
-      resolved_model: searchParams.get("resolved_model") ?? "",
-      upstream: searchParams.get("upstream") ?? "",
-      status: searchParams.get("status") ?? "",
-      downstream_key: searchParams.get("downstream_key") ?? "",
-      source: searchParams.get("source") ?? "",
-    };
+    const filters = readRecordFilters(searchParams);
     return {
       kpiRange,
       setKpiRange: (next) => setParam("kpi_range", next, "today"),
@@ -128,7 +121,8 @@ export function LiveParamsProvider({ children }: { children: ReactNode }) {
       recordsLimit,
       setRecordsLimit,
       filters,
-      setFilters: (next) => updateParams({ ...next }),
+      setFilters: (next) =>
+        setSearchParams((current) => writeRecordFilters(current, next), { replace: true }),
       conversationSort,
       setConversationSort: (next) => setParam("sort", next, "last_invocation"),
       conversationLimit,
@@ -139,7 +133,7 @@ export function LiveParamsProvider({ children }: { children: ReactNode }) {
       setRoutingWindow: (next) => setParam("routing_window", next, "1h"),
       seriesFrom,
     };
-  }, [searchParams, setParam, updateParams, recordsLimit, conversationLimit, seriesFrom]);
+  }, [searchParams, setParam, setSearchParams, recordsLimit, conversationLimit, seriesFrom]);
 
   return <LiveParamsContext.Provider value={value}>{children}</LiveParamsContext.Provider>;
 }

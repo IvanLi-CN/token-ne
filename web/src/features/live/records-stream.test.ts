@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
+import { emptyRecordFilters } from "../records/filters";
 import type { ActiveRecord, LiveRecord } from "./contract";
 import {
   activeElapsedMs,
-  emptyRecordFilters,
   freezeStream,
   mergeStreamRows,
   recordReceivedAtIso,
@@ -62,7 +62,7 @@ describe("mergeStreamRows", () => {
         active("req-2", { upstream_id: "upstream-b" }),
       ],
       [],
-      { ...emptyRecordFilters, model: "model-a", upstream: "upstream-a" },
+      { ...emptyRecordFilters, model: ["model-a"], upstream: ["upstream-a"] },
       { terminalOnly: false },
     );
     expect(merged.rows.map((row) => row.identity)).toEqual(["req-0"]);
@@ -86,13 +86,23 @@ describe("mergeStreamRows", () => {
     expect(recordReceivedAtIso(completedLate)).toBe(new Date(995_000).toISOString());
   });
 
-  it("hides active rows for a terminal status filter and terminal-only mode", () => {
+  it("hides active rows for terminal outcome or HTTP status filters and terminal-only mode", () => {
     const activeRows = [active("req-0")];
     expect(
       mergeStreamRows(
         activeRows,
         [],
-        { ...emptyRecordFilters, status: "success" },
+        { ...emptyRecordFilters, outcome: ["success"] },
+        {
+          terminalOnly: false,
+        },
+      ).rows,
+    ).toHaveLength(0);
+    expect(
+      mergeStreamRows(
+        activeRows,
+        [],
+        { ...emptyRecordFilters, http_status: ["200"] },
         {
           terminalOnly: false,
         },
@@ -196,7 +206,7 @@ describe("paused stream", () => {
     const filtered = mergeStreamRows(
       [active("req-0")],
       [terminal(1)],
-      { ...emptyRecordFilters, model: "model-b" },
+      { ...emptyRecordFilters, model: ["model-b"] },
       { terminalOnly: false },
     );
     const hidden = updateFrozenStream(frozen, filtered.rows, {

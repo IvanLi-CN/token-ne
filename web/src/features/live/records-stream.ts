@@ -1,23 +1,5 @@
+import type { RecordFilterState } from "../records/filters";
 import type { ActiveRecord, LiveRecord } from "./contract";
-
-/** Filters shared by the records form and the client-side active-row filter. */
-export interface RecordsFilterState {
-  model: string;
-  resolved_model: string;
-  upstream: string;
-  status: string;
-  downstream_key: string;
-  source: string;
-}
-
-export const emptyRecordFilters: RecordsFilterState = {
-  model: "",
-  resolved_model: "",
-  upstream: "",
-  status: "",
-  downstream_key: "",
-  source: "",
-};
 
 /** The in-flight set is a live gauge, not a paginated history. */
 export const INFLIGHT_DISPLAY_LIMIT = 100;
@@ -84,17 +66,26 @@ export function recordReceivedAtIso(record: LiveRecord): string {
   return new Date(terminalReceivedAt(record)).toISOString();
 }
 
-function activeMatches(record: ActiveRecord, filters: RecordsFilterState): boolean {
-  if (filters.model && record.requested_model !== filters.model) return false;
+function activeMatches(record: ActiveRecord, filters: RecordFilterState): boolean {
+  if (filters.model.length > 0 && !filters.model.includes(record.requested_model ?? "")) {
+    return false;
+  }
   if (filters.resolved_model && record.resolved_model !== filters.resolved_model) return false;
-  if (filters.upstream && record.upstream_id !== filters.upstream) return false;
-  if (filters.downstream_key && record.downstream_key_id !== filters.downstream_key) return false;
+  if (filters.upstream.length > 0 && !filters.upstream.includes(record.upstream_id ?? "")) {
+    return false;
+  }
+  if (
+    filters.downstream_key.length > 0 &&
+    !filters.downstream_key.includes(record.downstream_key_id ?? "")
+  ) {
+    return false;
+  }
   // An in-flight row is always a gateway event; a source filter for imported
   // history cannot match it.
   if (filters.source && filters.source !== "gateway") return false;
-  // Status is a terminal outcome. The caller forces terminal-only mode when
-  // this filter is set, so no active row can match it.
-  if (filters.status) return false;
+  // Outcome and HTTP status only describe terminal rows. The caller forces
+  // terminal-only mode when either filter is set, so no active row can match.
+  if (filters.outcome.length > 0 || filters.http_status.length > 0) return false;
   return true;
 }
 
@@ -131,7 +122,7 @@ function streamReceivedAt(row: StreamRow): number {
 export function mergeStreamRows(
   active: readonly ActiveRecord[],
   terminal: readonly LiveRecord[],
-  filters: RecordsFilterState,
+  filters: RecordFilterState,
   options: MergeStreamOptions,
 ): MergedStream {
   const terminalIdentities = new Set(

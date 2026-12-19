@@ -564,6 +564,10 @@ _Avoid_: Token breakdown, token split
 从请求进入网关到下游收到首个语义增量的耗时；它是请求级口径，包含排队、选路、建连与重试，只在流式请求上存在。
 _Avoid_: First byte, upstream latency, TTFB
 
+**Response time** (响应时间):
+请求产生终态的那次尝试中，从下游收到首个语义增量（**TTFT** 的终点）到请求终态的时长，等于 `duration_ms - ttft_ms`；重试、排队、选路与建连都发生在首个语义增量之前，不落入该窗口，因此它只度量最后那个尝试的响应阶段。仅当 **TTFT** 与 `duration_ms` 都存在且后者大于前者时可计算；未观测到 **TTFT** 的记录（非流式或流式未出现语义增量）不可计算，不补零。
+_Avoid_: Total duration, generation time, upstream latency
+
 **Upstream TTFB**:
 从产生终态的那次上游尝试开始到收到该尝试上游首字节的耗时；它是尝试级口径，与 **TTFT** 的差别是起点和终点，不是方向。
 _Avoid_: TTFT, downstream latency, request TTFB

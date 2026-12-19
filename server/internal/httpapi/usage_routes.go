@@ -436,6 +436,16 @@ func (a usageAPI) requests(w http.ResponseWriter, r *http.Request) {
 		}
 		f.Upstreams = append(f.Upstreams, s)
 	}
+	for _, s := range q["downstream_key"] {
+		if s == "" {
+			continue
+		}
+		if !usage.CanonicalUUID(s, false) {
+			usageBadQuery(w, r, "downstream_key must be a canonical UUID")
+			return
+		}
+		f.DownstreamKeys = append(f.DownstreamKeys, s)
+	}
 	for _, s := range q["status"] {
 		if s == "" {
 			continue
@@ -446,6 +456,18 @@ func (a usageAPI) requests(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		f.Statuses = append(f.Statuses, n)
+	}
+	for _, s := range q["outcome"] {
+		if s == "" {
+			continue
+		}
+		switch s {
+		case "success", "upstream_error", "local_error", "client_disconnected", "aborted":
+		default:
+			usageBadQuery(w, r, "outcome must be a terminal outcome")
+			return
+		}
+		f.Outcomes = append(f.Outcomes, s)
 	}
 	if s := q.Get("source"); s != "" {
 		if !validSource(s) {

@@ -172,7 +172,7 @@ test("a successful request renders the token and cost split with values", async 
   const text = await drawer.innerText();
   // Token split and money were dropped once when the drawer was rebuilt;
   // assert the sections and their values instead of trusting a screenshot.
-  for (const label of ["用量与费用", "缓存命中率", "缓存节省", "输出速率", "Token 呢", "钱呢"]) {
+  for (const label of ["用量与费用", "缓存命中率", "缓存节省", "输出速度", "Token 呢", "钱呢"]) {
     expect(text).toContain(label);
   }
   // The captions above are static strings. Require the split itself to carry

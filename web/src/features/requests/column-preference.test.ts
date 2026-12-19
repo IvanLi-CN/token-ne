@@ -84,6 +84,7 @@ describe("列注册表", () => {
       "attempts",
       "ttft",
       "duration",
+      "output_speed",
       "tokens",
       "cache_rate",
       "input_tokens",
