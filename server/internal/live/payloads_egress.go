@@ -303,6 +303,11 @@ type UpstreamCard struct {
 type UpstreamsPayload struct {
 	CapturedAt time.Time      `json:"captured_at"`
 	Upstreams  []UpstreamCard `json:"upstreams"`
+	// InflightOverflow counts active records this tick's bounded snapshot
+	// omitted (core displacement plus hub truncation). The per-card in-flight
+	// phase counts only cover visible records; a non-zero value makes every
+	// card's count a lower bound, never an exact total.
+	InflightOverflow int `json:"inflight_overflow,omitempty"`
 	// WorkingSetTruncated reports a truncated working set: the affinity counters
 	// and model lists then describe part of the window, not all of it.
 	WorkingSetTruncated bool `json:"working_set_truncated"`
@@ -408,6 +413,7 @@ func (h *Hub) buildUpstreams(ctx context.Context, active ActivePayload) (any, er
 		recentByID[*e.UpstreamID] = append(recentByID[*e.UpstreamID], upstreamRecentInvocation(e))
 	}
 	out := UpstreamsPayload{Upstreams: make([]UpstreamCard, 0, len(upstreams))}
+	out.InflightOverflow = active.Overflow
 	for _, u := range upstreams {
 		stat := byID[u.ID]
 		bound := 0

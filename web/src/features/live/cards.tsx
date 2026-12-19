@@ -88,6 +88,16 @@ function dollarLabel(amount: number | null | undefined, digits: number): string 
   return money.startsWith("US$") ? `$${money.slice(3)}` : money;
 }
 
+/** Card-level cost readings keep cents readable without hiding sub-cent spend. */
+function cardCostLabel(amount: number | null | undefined): string {
+  if (amount == null) return "—";
+  const magnitude = Math.abs(amount);
+  if (magnitude === 0) return dollarLabel(0, 2);
+  if (magnitude < 0.0001) return `${amount < 0 ? "-" : ""}<$0.0001`;
+  if (magnitude < 0.01) return dollarLabel(amount, 4);
+  return dollarLabel(amount, 2);
+}
+
 /** The endpoint badge reads the protocol, not the route's full path. */
 function endpointLabel(endpoint: string | null | undefined): string | null {
   if (!endpoint) return null;
@@ -501,7 +511,13 @@ function UpstreamRecentRow({ row }: { row: LiveUpstreamRecentInvocation }) {
   );
 }
 
-export function UpstreamCard({ upstream }: { upstream: LiveUpstreamCard }) {
+export function UpstreamCard({
+  upstream,
+  inflightOverflow = 0,
+}: {
+  upstream: LiveUpstreamCard;
+  inflightOverflow?: number;
+}) {
   const navigate = useNavigate();
   const egressLabel =
     upstream.egress_proxies.length === 0 ? "直连" : egressPoolLabel(upstream.egress_proxies);
@@ -517,6 +533,7 @@ export function UpstreamCard({ upstream }: { upstream: LiveUpstreamCard }) {
     usage?.failure_cost_usd != null && usage.cost_usd != null && usage.cost_usd > 0
       ? usage.failure_cost_usd / usage.cost_usd
       : null;
+  const inflightPartial = inflight != null && inflightOverflow > 0;
 
   return (
     <article className="live-upstream-card relative cursor-pointer">
@@ -554,13 +571,18 @@ export function UpstreamCard({ upstream }: { upstream: LiveUpstreamCard }) {
           <Tooltip
             content={
               inflight
-                ? `排队中 ${inflight.queued} · 请求中 ${inflight.requesting} · 响应中 ${inflight.responding}`
+                ? `排队中 ${inflight.queued} · 请求中 ${inflight.requesting} · 响应中 ${inflight.responding}${
+                    inflightPartial ? ` · 快照溢出 ${inflightOverflow} 条，计数可能偏低` : ""
+                  }`
                 : "在途记录未知"
             }
           >
             <span className="live-metric-inline is-secondary relative z-10">
               <Gauge size={17} aria-hidden="true" />
-              <strong className="live-mono">{inflight ? inflight.total : "—"}</strong>
+              <strong className="live-mono">
+                {inflight ? inflight.total : "—"}
+                {inflightPartial ? "+" : ""}
+              </strong>
               <span className="live-metric-unit">在途</span>
             </span>
           </Tooltip>
@@ -571,9 +593,7 @@ export function UpstreamCard({ upstream }: { upstream: LiveUpstreamCard }) {
           </span>
           <span className="live-metric-inline is-warning">
             <CircleDollarSign size={17} aria-hidden="true" />
-            <strong className="live-mono">
-              {spendRate == null ? "—" : dollarLabel(spendRate, 2)}
-            </strong>
+            <strong className="live-mono">{cardCostLabel(spendRate)}</strong>
             <span className="live-metric-unit">/分</span>
           </span>
         </div>
@@ -620,7 +640,7 @@ export function UpstreamCard({ upstream }: { upstream: LiveUpstreamCard }) {
           <span className="live-upstream-tile-label">成本</span>
           <span className="live-upstream-tile-value is-warning">
             <CircleDollarSign size={20} aria-hidden="true" />
-            <strong className="live-mono">{dollarLabel(usage?.cost_usd, 2)}</strong>
+            <strong className="live-mono">{cardCostLabel(usage?.cost_usd)}</strong>
           </span>
           <span className="live-upstream-tile-sub">
             {usage?.failure_cost_usd != null ? (
@@ -628,7 +648,7 @@ export function UpstreamCard({ upstream }: { upstream: LiveUpstreamCard }) {
                 <span className="live-segment">
                   <span className="live-dot is-error" aria-hidden="true" />
                   <span className="live-segment-value is-error">
-                    {dollarLabel(usage.failure_cost_usd, 2)}
+                    {cardCostLabel(usage.failure_cost_usd)}
                   </span>
                 </span>
                 {failureCostShare == null ? null : (
@@ -677,7 +697,7 @@ export function UpstreamCard({ upstream }: { upstream: LiveUpstreamCard }) {
       <section className="live-upstream-recent">
         <div className="live-upstream-recent-head">
           <span className="live-upstream-recent-title">
-            最近{recent == null ? "" : ` ${recent.length} `}条调用
+            {recent == null ? "最近调用" : `最近 ${recent.length} 条调用`}
           </span>
           <div className="live-upstream-recent-phases">
             {inflight ? (

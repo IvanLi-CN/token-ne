@@ -236,8 +236,88 @@ describe("upstream card usage", () => {
   it("reads unknown without inventing zeros when the payload carries no usage", async () => {
     await openUpstreamGrid(mockLive(workingSet(TICK, TICK)));
     expect(await screen.findByText("今日用量未知")).toBeTruthy();
+    expect(screen.getByText("最近调用")).toBeTruthy();
+    expect(screen.queryByText("最近条调用")).toBeNull();
     expect(screen.getByText("最近调用不可用")).toBeTruthy();
     expect(screen.queryByText("最近 5 分钟没有调用")).toBeNull();
+  });
+
+  it("keeps sub-cent costs visible instead of rounding to $0.00", async () => {
+    await openUpstreamGrid(
+      cardLive(
+        upstream({
+          usage: {
+            ...usage,
+            cost_usd: 0.004,
+            failure_cost_usd: 0.002,
+            m5_cost_usd: 0.0006,
+          },
+          inflight: { queued: 1, requesting: 0, responding: 1, unknown: 0, total: 2 },
+        }),
+      ),
+    );
+    expect(await screen.findByText("$0.0040")).toBeTruthy();
+    expect(screen.getByText("$0.0020")).toBeTruthy();
+    expect(screen.getByText("$0.0001")).toBeTruthy();
+    expect(screen.queryByText("$0.00")).toBeNull();
+  });
+
+  it("marks in-flight counts as partial when the active snapshot overflowed", async () => {
+    await openUpstreamGrid(
+      mockLive({
+        "live.conversations": {
+          conversations: [conversation()],
+          has_more: false,
+          captured_at: TICK,
+        },
+        "live.upstreams": {
+          upstreams: [
+            upstream({
+              inflight: { queued: 1, requesting: 0, responding: 1, unknown: 0, total: 2 },
+            }),
+          ],
+          captured_at: TICK,
+          inflight_overflow: 3,
+        },
+      }),
+    );
+    expect(await screen.findByText("2+")).toBeTruthy();
+  });
+});
+
+describe("working set preview", () => {
+  it("shows one full row of three cards at the widest current layout", async () => {
+    const conversations = [0, 1, 2, 3].map((index) =>
+      conversation({
+        key: `demo-key-1|demo-cache-${index}`,
+        prompt_cache_key: `demo-cache-${index}`,
+      }),
+    );
+    setLiveTransport(
+      mockLive({
+        "live.conversations": {
+          conversations,
+          has_more: false,
+          captured_at: TICK,
+        },
+        "live.upstreams": { upstreams: [], captured_at: TICK },
+      }).open,
+    );
+    const { container } = render(
+      <MemoryRouter>
+        <LiveProvider topics={topics}>
+          <WorkingSetSection
+            preview
+            sort="last_invocation"
+            onSort={() => {}}
+            limit={20}
+            onLimit={() => {}}
+          />
+        </LiveProvider>
+      </MemoryRouter>,
+    );
+    await screen.findByText("demo-cache-0");
+    expect(container.querySelectorAll(".live-conversation")).toHaveLength(3);
   });
 });
 

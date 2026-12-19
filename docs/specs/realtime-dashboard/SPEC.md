@@ -277,7 +277,7 @@
 ### REQ-LIVE-025
 
 - 上游界面的实时展示形式 MUST 只按上游展示启用状态、出站代理运行态、今日用量、在途阶段计数与最近调用；会话页 MUST NOT 承载上游视图，`work_set=upstreams` MUST 重定向到 `/upstreams?presentation=live`。已启用绑定模型数、最近 5m/1h 计数、最后错误、最近测试状态/时间与 **Affinity summary**（对话数、模型列表、每模型有效目标）MUST NOT 在实时卡片上显示，由上游详情页承载；`live.upstreams` 仍按下方契约下发这些字段。
-- 上游卡片 MAY 展示当日用量（请求与成功/失败、成本与失败成本、Token 与缓存命中率）、同 tick 在途阶段计数与最近 5 分钟最多 4 条调用；这些字段来自既有用量聚合与活跃快照（`live.upstreams` 的 `usage`/`inflight`/`recent`），MUST NOT 据其引入账号池、分组、配额窗口、健康评分或自动轮换语义；`usage` 缺失、`recent` 缺失或被帧预算丢弃时 MUST 显示“未知/不可用”，MUST NOT 显示为零或“没有调用”。
+- 上游卡片 MAY 展示当日用量（请求与成功/失败、成本与失败成本、Token 与缓存命中率）、同 tick 在途阶段计数（活跃快照溢出时载荷携带 `inflight_overflow`，卡片 MUST 将在途计数标为部分下界，MUST NOT 静默少算）与最近 5 分钟最多 4 条调用；这些字段来自既有用量聚合与活跃快照（`live.upstreams` 的 `usage`/`inflight`/`recent`），MUST NOT 据其引入账号池、分组、配额窗口、健康评分或自动轮换语义；`usage` 缺失、`recent` 缺失或被帧预算丢弃时 MUST 显示“未知/不可用”，MUST NOT 显示为零或“没有调用”。
 - `live.upstreams` 的亲和对话数 MUST 在 5 分钟工作集快照内按“至少一个模型的有效目标是该上游”的会话去重计数；同一会话 MAY 同时计入多个上游；fallback 算有效目标；无精确桶且无 fallback 的会话 MUST NOT 计入任何上游；模型列表 MUST 取这些会话涉及模型的去重集合，每模型 MUST 带该模型的有效目标与计入会话数（`affinity_targets`）。
 - 点击上游卡片 MUST 打开上游详情页，MUST NOT 再把实时记录就地筛选到该上游；详情页负责对话、模型与记录三类视图。
 - 不可用字段 MUST 显示“未知”并附年龄，MUST NOT 显示为零或直连。

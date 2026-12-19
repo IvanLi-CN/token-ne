@@ -9,10 +9,13 @@ import { ConversationCard } from "./panels-performance";
  * chips; each card needs at least ~460px so those readouts stay fully visible.
  * Thresholds are container widths (about 114px below viewport width).
  */
+// Match the preview grid's repeat(auto-fill, minmax(460px, 1fr)) with a 16px
+// gap: n columns need n * 460 + (n - 1) * 16 px. The shell caps content near
+// 1596px, so 4 columns stays unreachable until that cap grows.
 const COLUMN_BREAKPOINTS = [
-  { minWidth: 1900, columns: 4 },
-  { minWidth: 1420, columns: 3 },
-  { minWidth: 940, columns: 2 },
+  { minWidth: 1888, columns: 4 },
+  { minWidth: 1412, columns: 3 },
+  { minWidth: 936, columns: 2 },
 ] as const;
 
 interface ConversationRow {

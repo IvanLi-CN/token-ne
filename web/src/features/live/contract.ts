@@ -425,6 +425,9 @@ export interface LiveUpstreamsPayload {
   working_set_truncated?: boolean;
   /** Recent-call rows were dropped to keep the frame inside the byte budget. */
   recent_truncated?: boolean;
+  /** Active records this tick's bounded snapshot omitted; when non-zero, the
+   * per-card in-flight phase counts are lower bounds. */
+  inflight_overflow?: number;
 }
 
 /** Latency block of one upstream-detail row; every value may be unknown. */

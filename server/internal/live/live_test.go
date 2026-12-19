@@ -1004,7 +1004,7 @@ func TestUpstreamCardsUseFullUsageAggregates(t *testing.T) {
 	}
 	h := NewHub(Options{Queries: f, Now: func() time.Time { return now }})
 	h.RecordProbe("upstream", upstream, true, now, nil)
-	active := ActivePayload{Records: []cores.ActiveRecord{
+	active := ActivePayload{Overflow: 3, Records: []cores.ActiveRecord{
 		{RequestID: "req-q", UpstreamID: &upstream, Phase: "queued"},
 		{RequestID: "req-r", UpstreamID: &upstream, Phase: "responding"},
 		// A record the hub no longer trusts is unknown, never active (REQ-LIVE-022).
@@ -1035,6 +1035,9 @@ func TestUpstreamCardsUseFullUsageAggregates(t *testing.T) {
 	}
 	if got := out.Upstreams[0].Inflight; got.Queued != 1 || got.Requesting != 0 || got.Responding != 1 || got.Total != 2 || got.Unknown != 1 {
 		t.Fatalf("inflight = %+v", got)
+	}
+	if out.InflightOverflow != 3 {
+		t.Fatalf("inflight overflow = %d, want 3", out.InflightOverflow)
 	}
 	recent := out.Upstreams[0].Recent
 	if len(recent) != 1 || recent[0].EventID != "evt-1" || recent[0].RequestID != "req-1" || recent[0].Outcome != "success" {
@@ -1085,6 +1088,15 @@ func TestUpstreamsDropRecentRowsBeforeCardsAtFrameBudget(t *testing.T) {
 	}
 	if len(out.Upstreams) != maxUpstreams {
 		t.Fatalf("cards dropped before recent rows: %d of %d", len(out.Upstreams), maxUpstreams)
+	}
+	if len(out.Upstreams[0].Recent) == 0 {
+		t.Fatalf("leading card lost recent rows while trailing cards were trimmed")
+	}
+	if out.Upstreams[len(out.Upstreams)-1].Recent != nil {
+		t.Fatalf("trailing card kept recent rows while over budget")
+	}
+	if out.AffinityTruncated {
+		t.Fatalf("affinity dropped before trailing recent rows")
 	}
 	raw, err := json.Marshal(out)
 	if err != nil {

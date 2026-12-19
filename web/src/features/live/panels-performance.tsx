@@ -245,7 +245,9 @@ export function WorkingSetSection({
   const state = useLive();
   const conversations = useLiveTopic("live.conversations");
   const allConversations = conversations.payload?.conversations ?? [];
-  const shownConversations = preview ? allConversations.slice(0, 4) : allConversations;
+  // The shell leaves at most three 460px columns; a fourth preview card would
+  // orphan on its own row.
+  const shownConversations = preview ? allConversations.slice(0, 3) : allConversations;
   const conversationCount = allConversations.length;
   const detailSearch = sort === "last_invocation" ? "" : `?sort=${encodeURIComponent(sort)}`;
   return (
@@ -321,6 +323,7 @@ export function UpstreamLiveSection() {
   const liveUpstreams = useLiveTopic("live.upstreams");
   const navigate = useNavigate();
   const upstreams = liveUpstreams.payload?.upstreams ?? [];
+  const inflightOverflow = liveUpstreams.payload?.inflight_overflow ?? 0;
   return (
     <LiveSection
       id="live-upstreams"
@@ -342,7 +345,7 @@ export function UpstreamLiveSection() {
             在上游列表中创建上游后，这里会显示启用状态、代理运行态与最近流量。
           </EmptyState>
         ) : (
-          <UpstreamGrid upstreams={upstreams} />
+          <UpstreamGrid upstreams={upstreams} inflightOverflow={inflightOverflow} />
         )}
       </TopicGate>
     </LiveSection>
@@ -353,7 +356,13 @@ export function UpstreamLiveSection() {
  * The upstream grid, windowed: only the rows in view are mounted, and the
  * host is measured so the 1/2-card contract still holds (REQ-LIVE-030).
  */
-function UpstreamGrid({ upstreams }: { upstreams: LiveUpstreamCard[] }) {
+function UpstreamGrid({
+  upstreams,
+  inflightOverflow,
+}: {
+  upstreams: LiveUpstreamCard[];
+  inflightOverflow: number;
+}) {
   const upstreamGrid = useUpstreamGrid(upstreams);
   return (
     <ul
@@ -381,7 +390,11 @@ function UpstreamGrid({ upstreams }: { upstreams: LiveUpstreamCard[] }) {
               (virtualRow.index + 1) * upstreamGrid.columns,
             )
             .map((upstream) => (
-              <UpstreamCard key={upstream.id} upstream={upstream} />
+              <UpstreamCard
+                key={upstream.id}
+                upstream={upstream}
+                inflightOverflow={inflightOverflow}
+              />
             ))}
         </li>
       ))}
