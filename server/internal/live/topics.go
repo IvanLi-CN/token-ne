@@ -172,53 +172,9 @@ func parseParams(name string, raw json.RawMessage) (any, []byte, *Unavailable) {
 		}
 		v = p
 	case "live.records":
-		p := RecordsParams{Limit: 50}
-		if err := decodeParams(raw, &p); err != nil {
-			return invalid("invalid live.records params")
-		}
-		if p.Limit != 20 && p.Limit != 50 && p.Limit != 100 {
-			return invalid("limit must be 20, 50 or 100")
-		}
-		// Empty form fields mean "no filter"; they must not fail the topic.
-		p.Filters.Model = omitEmptyList(p.Filters.Model)
-		p.Filters.ResolvedModel = omitEmpty(p.Filters.ResolvedModel)
-		p.Filters.Upstream = omitEmptyList(p.Filters.Upstream)
-		p.Filters.Status = omitEmptyList(p.Filters.Status)
-		p.Filters.HTTPStatus = omitEmptyInts(p.Filters.HTTPStatus)
-		p.Filters.DownstreamKey = omitEmptyList(p.Filters.DownstreamKey)
-		p.Filters.Source = omitEmpty(p.Filters.Source)
-		for _, outcome := range p.Filters.Status {
-			switch outcome {
-			case "success", "upstream_error", "local_error", "client_disconnected", "aborted":
-			default:
-				return invalid("filters.status must be terminal outcomes")
-			}
-		}
-		for _, name := range p.Filters.Model {
-			if !validFilterName(name) {
-				return invalid("filters.model must contain 1 to 256 characters")
-			}
-		}
-		if p.Filters.ResolvedModel != nil && !validFilterName(*p.Filters.ResolvedModel) {
-			return invalid("filters.resolved_model must contain 1 to 256 characters")
-		}
-		for _, id := range p.Filters.Upstream {
-			if !validUUID(id) {
-				return invalid("filters.upstream must be canonical UUIDs")
-			}
-		}
-		for _, id := range p.Filters.DownstreamKey {
-			if !validUUID(id) {
-				return invalid("filters.downstream_key must be canonical UUIDs")
-			}
-		}
-		for _, code := range p.Filters.HTTPStatus {
-			if code < 100 || code > 599 {
-				return invalid("filters.http_status must be between 100 and 599")
-			}
-		}
-		if p.Filters.Source != nil && !validSource(*p.Filters.Source) {
-			return invalid("filters.source must match ^[a-z0-9._-]{1,64}$")
+		p, uerr := parseRecordsParams(raw)
+		if uerr != nil {
+			return nil, nil, uerr
 		}
 		v = p
 	case "live.conversations":
@@ -320,6 +276,65 @@ func parseParams(name string, raw json.RawMessage) (any, []byte, *Unavailable) {
 		return invalid("params are not serializable")
 	}
 	return v, canonical, nil
+}
+
+func parseRecordsParams(raw json.RawMessage) (RecordsParams, *Unavailable) {
+	p := RecordsParams{Limit: 50}
+	if err := decodeParams(raw, &p); err != nil {
+		return RecordsParams{}, unavailable("invalid_params", "invalid live.records params")
+	}
+	if p.Limit != 20 && p.Limit != 50 && p.Limit != 100 {
+		return RecordsParams{}, unavailable("invalid_params", "limit must be 20, 50 or 100")
+	}
+	// Empty form fields mean "no filter"; they must not fail the topic.
+	p.Filters.Model = omitEmptyList(p.Filters.Model)
+	p.Filters.ResolvedModel = omitEmpty(p.Filters.ResolvedModel)
+	p.Filters.Upstream = omitEmptyList(p.Filters.Upstream)
+	p.Filters.Status = omitEmptyList(p.Filters.Status)
+	p.Filters.HTTPStatus = omitEmptyInts(p.Filters.HTTPStatus)
+	p.Filters.DownstreamKey = omitEmptyList(p.Filters.DownstreamKey)
+	p.Filters.Source = omitEmpty(p.Filters.Source)
+	if uerr := validateRecordFilters(p.Filters); uerr != nil {
+		return RecordsParams{}, uerr
+	}
+	return p, nil
+}
+
+func validateRecordFilters(f RecordFilters) *Unavailable {
+	for _, outcome := range f.Status {
+		switch outcome {
+		case "success", "upstream_error", "local_error", "client_disconnected", "aborted":
+		default:
+			return unavailable("invalid_params", "filters.status must be terminal outcomes")
+		}
+	}
+	for _, name := range f.Model {
+		if !validFilterName(name) {
+			return unavailable("invalid_params", "filters.model must contain 1 to 256 characters")
+		}
+	}
+	if f.ResolvedModel != nil && !validFilterName(*f.ResolvedModel) {
+		return unavailable("invalid_params", "filters.resolved_model must contain 1 to 256 characters")
+	}
+	for _, id := range f.Upstream {
+		if !validUUID(id) {
+			return unavailable("invalid_params", "filters.upstream must be canonical UUIDs")
+		}
+	}
+	for _, id := range f.DownstreamKey {
+		if !validUUID(id) {
+			return unavailable("invalid_params", "filters.downstream_key must be canonical UUIDs")
+		}
+	}
+	for _, code := range f.HTTPStatus {
+		if code < 100 || code > 599 {
+			return unavailable("invalid_params", "filters.http_status must be between 100 and 599")
+		}
+	}
+	if f.Source != nil && !validSource(*f.Source) {
+		return unavailable("invalid_params", "filters.source must match ^[a-z0-9._-]{1,64}$")
+	}
+	return nil
 }
 
 // omitEmpty turns a blank form value into "no filter" so an untouched field
