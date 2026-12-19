@@ -39,7 +39,8 @@ export function buildRequests(now: number, variant: ShareState["data"]): Request
     const upstream = index % 8 === 5 ? auroraUpstream : upstreamCatalogue[index % 2];
     const failed = index % 4 === 2;
     const limited = index % 7 === 3;
-    const keyIndex = index % 2;
+    // Sparse demo keys keep only the first catalogue entry.
+    const keyIndex = variant === "sparse" ? 0 : index % 2;
     const key = keyIndex === 0 ? "demo-scene-cli" : "demo-scene-review";
     // The gateway rewrites upstream failures to 503; the limited sample keeps
     // the upstream 429 for the failure chain and records the rewrite code.

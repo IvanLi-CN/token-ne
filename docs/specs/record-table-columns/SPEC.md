@@ -195,7 +195,7 @@
 - covers: `REQ-RTC-012`
 - Pass condition: 既有 `DataTable` 契约测试无需修改即通过；两张记录表仍按 `columns` 数组渲染表头与单元格。
 
-### VER-RTC-009
+### VER-RTC-013
 
 - Method: 单元测试 `web/src/features/records/output-speed.test.ts` 与列注册表测试 `web/src/features/requests/column-preference.test.ts`；抽屉测试复用同一函数。
 - covers: `REQ-RTC-013`
