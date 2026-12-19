@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"time"
 
@@ -56,5 +57,111 @@ func TestLiveUpstreamConversationsLatencyIntegration(t *testing.T) {
 	}
 	if row.M5.DurationP95MS == nil || *row.M5.DurationP95MS != 5000 {
 		t.Fatalf("duration p95 = %v, want 5000", row.M5.DurationP95MS)
+	}
+}
+
+// TestLiveUpstreamUsageIntegration pins the live upstream card aggregate and
+// recent-call query against the real schema: it covers the shared columns'
+// $2/$3 placeholders, the business-day and five-minute windows, per-upstream
+// recent ordering and the per-upstream limit.
+func TestLiveUpstreamUsageIntegration(t *testing.T) {
+	s, keyID, modelID, upstream := affinityIntegrationStore(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	suffix := uuid.NewString()[:8]
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	dayStart := now.Add(-24 * time.Hour)
+	type seed struct {
+		at      time.Time
+		outcome string
+		success int
+		failure int
+		total   int64
+		input   int64
+		cached  int64
+		output  int64
+		cost    float64
+		ttft    int
+		ttfb    int
+		dur     int
+	}
+	seeds := []seed{
+		{now.Add(-30 * time.Second), "success", 1, 0, 300, 200, 100, 100, 0.02, 120, 150, 900},
+		{now.Add(-2 * time.Minute), "upstream_error", 0, 1, 0, 0, 0, 0, 0.01, 400, 500, 1500},
+		{now.Add(-6 * time.Minute), "success", 1, 0, 500, 300, 150, 200, 0.05, 200, 250, 1100},
+		{now.Add(-2 * time.Hour), "success", 1, 0, 1000, 500, 200, 500, 0.10, 300, 350, 1200},
+		// Outside the business day: must not enter the day totals or M5.
+		{dayStart.Add(-time.Hour), "success", 1, 0, 9999, 9999, 0, 0, 1, 100, 100, 100},
+	}
+	ids := make([]string, 0, len(seeds))
+	for i, sample := range seeds {
+		id := uuid.NewString()
+		ids = append(ids, id)
+		if _, err := s.Pool.Exec(ctx, `insert into usage_events(event_id,request_id,occurred_at,core_version,core_instance,downstream_key_id,upstream_id,endpoint,requested_model,resolved_model,prompt_cache_key,stream,outcome,request_count,success_count,failure_count,input_tokens,cached_input_tokens,output_tokens,total_tokens,cost_usd,ttft_ms,attempt_ttfb_ms,duration_ms)
+values($1::uuid,$2,$3,'test','test',$4::uuid,$5::uuid,'/v1/chat/completions',$6,$6,$7,false,$8,1,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)`,
+			id, fmt.Sprintf("live-usage-%s-%d", suffix, i), sample.at, keyID, upstream, modelID,
+			"cache-"+suffix, sample.outcome, sample.success, sample.failure, sample.input,
+			sample.cached, sample.output, sample.total, sample.cost, sample.ttft, sample.ttfb, sample.dur); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Cleanup(func() {
+		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cleanupCancel()
+		_, _ = s.Pool.Exec(cleanupCtx, `delete from usage_events where event_id=any($1::uuid[])`, ids)
+	})
+
+	rows, err := s.LiveUpstreamUsage(ctx, now, dayStart)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var usage *LiveUpstreamUsage
+	for i := range rows {
+		if rows[i].UpstreamID == upstream {
+			usage = &rows[i]
+			break
+		}
+	}
+	if usage == nil {
+		t.Fatalf("no usage row for upstream %s", upstream)
+	}
+	if usage.Requests != 4 || usage.SuccessRequests != 3 || usage.FailureRequests != 1 ||
+		usage.TotalTokens != 1800 || usage.InputTokens != 1000 || usage.CachedInputTokens != 450 ||
+		usage.OutputTokens != 800 || usage.M5Requests != 2 || usage.M5TotalTokens != 300 {
+		t.Fatalf("usage = %+v", usage)
+	}
+	if usage.CostUSD == nil || *usage.CostUSD != 0.18 || usage.FailureCostUSD == nil || *usage.FailureCostUSD != 0.01 ||
+		usage.M5CostUSD == nil || *usage.M5CostUSD != 0.03 {
+		t.Fatalf("usage costs = %+v", usage)
+	}
+	if usage.M5.TTFTAvgMS == nil || *usage.M5.TTFTAvgMS != 260 || usage.M5.TTFBAvgMS == nil || *usage.M5.TTFBAvgMS != 325 {
+		t.Fatalf("usage m5 latency = %+v", usage.M5)
+	}
+
+	recent, err := s.LiveUpstreamRecent(ctx, now.Add(-5*time.Minute), now, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := []string{}
+	for _, event := range recent {
+		if event.UpstreamID != nil && *event.UpstreamID == upstream {
+			got = append(got, event.EventID)
+		}
+	}
+	if len(got) != 2 || got[0] != ids[0] || got[1] != ids[1] {
+		t.Fatalf("recent event ids = %v, want [%s %s]", got, ids[0], ids[1])
+	}
+	limited, err := s.LiveUpstreamRecent(ctx, now.Add(-5*time.Minute), now, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got = got[:0]
+	for _, event := range limited {
+		if event.UpstreamID != nil && *event.UpstreamID == upstream {
+			got = append(got, event.EventID)
+		}
+	}
+	if len(got) != 1 || got[0] != ids[0] {
+		t.Fatalf("limited recent event ids = %v, want [%s]", got, ids[0])
 	}
 }

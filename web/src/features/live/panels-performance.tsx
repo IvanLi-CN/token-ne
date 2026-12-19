@@ -1,23 +1,15 @@
-import * as Popover from "@radix-ui/react-popover";
 import { useWindowVirtualizer } from "@tanstack/react-virtual";
-import { ChevronDown, ChevronRight, Copy, MoreVertical, Network } from "lucide-react";
-import { type KeyboardEvent, useLayoutEffect, useRef, useState } from "react";
-import { Link, useNavigate } from "react-router";
+import { useLayoutEffect, useRef, useState } from "react";
+import { useNavigate } from "react-router";
 import { type Column, DataTable } from "../../components/data-table";
-import { PanelPopover } from "../../components/panel-popover";
-import { Button, EmptyState, StatusBadge } from "../../components/primitives";
+import { Button, EmptyState } from "../../components/primitives";
 import { SegmentedSwitch } from "../../components/segmented";
 import { Select } from "../../components/select";
-import { Tooltip } from "../../components/tooltip";
-import { displayMoney, displayMs, displayNumber, displayTime } from "../overview/usage";
-import { outcomeLabel, outcomeTone } from "../requests/api";
-import { AdaptiveValue } from "./adaptive-value";
+import { displayMs, displayNumber } from "../overview/usage";
+import { ConversationCard, UpstreamCard } from "./cards";
 import { useLive, useLiveTopic } from "./context";
-import type { LiveConversation, LiveModelMetric, LiveUpstreamCard } from "./contract";
-import { ConversationAffinitySummary, targetLabel } from "./conversation-affinity-summary";
+import type { LiveModelMetric, LiveUpstreamCard } from "./contract";
 import { ConversationList } from "./conversation-list";
-import { conversationDetailPath, upstreamDetailPath } from "./detail-paths";
-import { egressPoolLabel, egressPoolTone } from "./format";
 import { CachedSnapshotNote, LiveSection, TopicGate } from "./ui";
 
 export type SortKey = "last_invocation" | "cost" | "tokens" | "created_at";
@@ -186,257 +178,15 @@ export function ModelsSection() {
   );
 }
 
-function Sparkline({ points }: { points: Array<{ bucket: string; requests: number }> }) {
-  const max = Math.max(1, ...points.map((point) => point.requests));
-  return (
-    <div className="live-sparkline" role="img" aria-label="最近请求迷你趋势">
-      {points.length === 0 ? (
-        <span className="muted text-xs">无活动</span>
-      ) : (
-        points.map((point) => (
-          <Tooltip
-            key={point.bucket}
-            content={`${displayTime(point.bucket)} · ${point.requests} 次`}
-            delayDuration={0}
-          >
-            <span style={{ height: `${Math.max(6, (point.requests / max) * 100)}%` }} />
-          </Tooltip>
-        ))
-      )}
-    </div>
-  );
-}
-
-function TokenBreakdown({ conversation }: { conversation: LiveConversation }) {
-  const rows: Array<[string, number | null | undefined]> = [
-    ["总 Token", conversation.total_tokens],
-    ["输入", conversation.input_tokens],
-    ["缓存读", conversation.cached_input_tokens],
-    ["缓存写", conversation.cache_write_tokens],
-    ["输出", conversation.output_tokens],
-    ["推理", conversation.reasoning_tokens],
-  ];
-  return (
-    <div className="live-composition">
-      <p className="font-medium">Token 构成</p>
-      <dl>
-        {rows.map(([label, value]) => (
-          <div key={label}>
-            <dt>{label}</dt>
-            <dd>{displayNumber(value)}</dd>
-          </div>
-        ))}
-      </dl>
-    </div>
-  );
-}
-
-export function ConversationCard({
-  conversation,
-  detailSearch = "",
-}: {
-  conversation: LiveConversation;
-  detailSearch?: string;
-}) {
-  const navigate = useNavigate();
-  const [expanded, setExpanded] = useState(false);
-  const [moreOpen, setMoreOpen] = useState(false);
-  const [copyState, setCopyState] = useState<"idle" | "copied" | "failed">("idle");
-  const moreRef = useRef<HTMLButtonElement>(null);
-  const recent = conversation.recent ?? [];
-  const detailPath = conversationDetailPath(conversation);
-  const detailHref = detailPath ? `${detailPath}${detailSearch}` : null;
-  const promptCacheKey = conversation.prompt_cache_key ?? null;
-
-  const openDetail = () => {
-    if (detailHref) navigate(detailHref);
-  };
-  // The card is one link plus its controls: the link is the whole-card hit
-  // target and the chips row, the menu and the expander live outside it, so no
-  // link contains an interactive descendant (REQ-LIVE-010, REQ-LIVE-018). The
-  // anchor carries the pointer path; this handler covers the keyboard.
-  const openFromKey = (event: KeyboardEvent<HTMLAnchorElement>) => {
-    if (event.target !== event.currentTarget) return;
-    if (event.key !== "Enter" && event.key !== " ") return;
-    event.preventDefault();
-    openDetail();
-  };
-  const copyPromptCacheKey = () => {
-    setMoreOpen(false);
-    if (!promptCacheKey) return;
-    const written = navigator.clipboard?.writeText(promptCacheKey);
-    if (!written) {
-      setCopyState("failed");
-      return;
-    }
-    void written.then(
-      () => setCopyState("copied"),
-      () => setCopyState("failed"),
-    );
-  };
-
-  return (
-    // `relative` is the containing block of the stretched link below: without
-    // it the link would cover whatever ancestor happens to be positioned.
-    <article className={`live-conversation${detailPath ? " is-navigable" : ""} relative`}>
-      {detailHref && (
-        <Link
-          to={detailHref}
-          className="absolute inset-0 rounded-[14px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[color:var(--accent)]"
-          aria-label={`打开会话 ${promptCacheKey} 详情`}
-          onKeyDown={openFromKey}
-        />
-      )}
-      {/* Only the interactive clusters sit above the stretched link; the title
-          and the badge stay under it, so clicking the conversation name opens
-          the detail page like the rest of the card (REQ-LIVE-010). */}
-      <div className="flex items-center justify-between gap-3">
-        <div className="min-w-0">
-          <h3 className="live-mono truncate">
-            {conversation.prompt_cache_key ?? conversation.key}
-          </h3>
-          <div className="relative z-10">
-            <ConversationAffinitySummary affinity={conversation.affinity} />
-          </div>
-        </div>
-        <div className="relative z-10 flex shrink-0 items-center gap-2">
-          <StatusBadge tone={conversation.failure_requests > 0 ? "warning" : "success"}>
-            {conversation.failure_requests > 0 ? "含失败" : "全部成功"}
-          </StatusBadge>
-          <Popover.Root open={moreOpen} onOpenChange={setMoreOpen}>
-            <Tooltip content="更多会话操作" side="bottom">
-              <Popover.Trigger asChild>
-                <Button
-                  ref={moreRef}
-                  variant="secondary"
-                  ghost
-                  icon
-                  className="button-compact"
-                  aria-label="更多会话操作"
-                >
-                  <MoreVertical size={14} aria-hidden="true" />
-                </Button>
-              </Popover.Trigger>
-            </Tooltip>
-            <Popover.Portal>
-              <Popover.Content
-                className="conversation-actions-content"
-                align="end"
-                sideOffset={6}
-                aria-label="会话操作"
-              >
-                {/* The affinity panel is the detail page: one address, no
-                      component-local dialog to lose on refresh (REQ-LIVE-029). */}
-                <button
-                  type="button"
-                  className="conversation-action"
-                  disabled={detailPath === null}
-                  onClick={() => {
-                    setMoreOpen(false);
-                    openDetail();
-                  }}
-                >
-                  <Network size={14} aria-hidden="true" />
-                  亲和
-                </button>
-                <button
-                  type="button"
-                  className="conversation-action"
-                  disabled={promptCacheKey === null}
-                  onClick={copyPromptCacheKey}
-                >
-                  <Copy size={14} aria-hidden="true" />
-                  复制会话键
-                </button>
-              </Popover.Content>
-            </Popover.Portal>
-          </Popover.Root>
-        </div>
-      </div>
-      {copyState === "idle" ? null : (
-        <p className="muted text-xs" role="status">
-          {copyState === "copied" ? "已复制会话键。" : "复制失败，请手动选择会话键。"}
-        </p>
-      )}
-      <dl className="live-conversation-facts">
-        <div>
-          <dt>请求</dt>
-          <dd>
-            {conversation.requests}{" "}
-            <span className="muted">
-              / 成功 {conversation.success_requests} · 失败 {conversation.failure_requests}
-            </span>
-          </dd>
-        </div>
-        <div>
-          <dt>Token</dt>
-          <dd className="relative z-10">
-            <Tooltip content={<TokenBreakdown conversation={conversation} />}>
-              <span>
-                <AdaptiveValue value={conversation.total_tokens} tooltip={false} />
-              </span>
-            </Tooltip>
-          </dd>
-        </div>
-        <div>
-          <dt>费用</dt>
-          <dd>{displayMoney(conversation.cost_usd)}</dd>
-        </div>
-        <div>
-          <dt>首末调用</dt>
-          <dd className="text-xs">
-            {conversation.first_at ? displayTime(conversation.first_at) : "—"} ～{" "}
-            {conversation.last_at ? displayTime(conversation.last_at) : "—"}
-          </dd>
-        </div>
-      </dl>
-      <Sparkline points={conversation.sparkline ?? []} />
-      <Button
-        variant="secondary"
-        className="relative z-10"
-        aria-expanded={expanded}
-        aria-controls={`conversation-${conversation.key}`}
-        onClick={() => setExpanded((value) => !value)}
-      >
-        {expanded ? (
-          <ChevronDown size={14} aria-hidden="true" />
-        ) : (
-          <ChevronRight size={14} aria-hidden="true" />
-        )}
-        {expanded ? "收起最近调用" : `展开最近调用（${recent.length}）`}
-      </Button>
-      {expanded && (
-        <ul id={`conversation-${conversation.key}`} className="live-recent-list">
-          {recent.length === 0 ? (
-            <li className="muted">会话还没有完成调用。</li>
-          ) : (
-            recent.map((record) => (
-              <li key={record.event_id}>
-                <time dateTime={record.occurred_at}>{displayTime(record.occurred_at)}</time>
-                <span>{record.resolved_model ?? record.requested_model ?? "—"}</span>
-                <StatusBadge tone={outcomeTone(record.outcome)}>
-                  {outcomeLabel(record.outcome)}
-                </StatusBadge>
-                <span className="muted">{displayNumber(record.total_tokens)} tok</span>
-              </li>
-            ))
-          )}
-        </ul>
-      )}
-    </article>
-  );
-}
-
-const UPSTREAM_CARD_MIN_WIDTH = 300;
-const GRID_GAP = 14;
 const MODEL_ROW_HEIGHT = 38;
 /** A stable row estimate for the upstream grid; each mounted row is measured. */
-const UPSTREAM_ROW_HEIGHT = 236;
+const UPSTREAM_ROW_HEIGHT = 560;
+/** Single-column cards until the 1660px desktop breakpoint, then two. */
+const UPSTREAM_GRID_TWO_COLUMN_WIDTH = 1540;
 
-/** The 1/2/3/4-card responsive contract, in columns. */
+/** The 1/2-card responsive contract, in columns. */
 function upstreamColumnCount(width: number) {
-  if (width <= 0) return 1;
-  return Math.max(1, Math.floor((width + GRID_GAP) / (UPSTREAM_CARD_MIN_WIDTH + GRID_GAP)));
+  return width >= UPSTREAM_GRID_TWO_COLUMN_WIDTH ? 2 : 1;
 }
 
 /**
@@ -495,13 +245,16 @@ export function WorkingSetSection({
   const state = useLive();
   const conversations = useLiveTopic("live.conversations");
   const allConversations = conversations.payload?.conversations ?? [];
-  const shownConversations = preview ? allConversations.slice(0, 4) : allConversations;
+  // The shell leaves at most three 460px columns; a fourth preview card would
+  // orphan on its own row.
+  const shownConversations = preview ? allConversations.slice(0, 3) : allConversations;
   const conversationCount = allConversations.length;
   const detailSearch = sort === "last_invocation" ? "" : `?sort=${encodeURIComponent(sort)}`;
   return (
     <LiveSection
       id="live-working-set"
       title="工作集"
+      framed={false}
       description={
         preview
           ? "最近 5 分钟的在途与完成会话；完整列表在“会话”。"
@@ -570,20 +323,13 @@ export function UpstreamLiveSection() {
   const liveUpstreams = useLiveTopic("live.upstreams");
   const navigate = useNavigate();
   const upstreams = liveUpstreams.payload?.upstreams ?? [];
-  const conversations = useLiveTopic("live.conversations");
-  // REQ-LIVE-026: the affinity counter comes from the conversation topic, so it
-  // must be tied to the same hub tick as the card beside it.
-  const conversationsTick = conversations.payload?.captured_at ?? null;
-  const upstreamsTick = liveUpstreams.payload?.captured_at ?? null;
-  const countsSettled =
-    conversationsTick !== null &&
-    conversationsTick === upstreamsTick &&
-    liveUpstreams.payload?.working_set_truncated !== true;
+  const inflightOverflow = liveUpstreams.payload?.inflight_overflow ?? 0;
   return (
     <LiveSection
       id="live-upstreams"
       title="上游运行态"
-      description="启用状态、代理运行态与最近 5m/1h 流量；点击卡片打开上游详情。"
+      framed={false}
+      description="启用状态、代理运行态、今日用量与最近调用；点击卡片打开上游详情。"
       controls={
         <div className="flex flex-wrap items-center gap-2">
           <CachedSnapshotNote view={liveUpstreams} state={state} />
@@ -599,7 +345,7 @@ export function UpstreamLiveSection() {
             在上游列表中创建上游后，这里会显示启用状态、代理运行态与最近流量。
           </EmptyState>
         ) : (
-          <UpstreamGrid upstreams={upstreams} countsSettled={countsSettled} />
+          <UpstreamGrid upstreams={upstreams} inflightOverflow={inflightOverflow} />
         )}
       </TopicGate>
     </LiveSection>
@@ -608,16 +354,15 @@ export function UpstreamLiveSection() {
 
 /**
  * The upstream grid, windowed: only the rows in view are mounted, and the
- * host is measured so the 1/2/3/4-card contract still holds (REQ-LIVE-030).
+ * host is measured so the 1/2-card contract still holds (REQ-LIVE-030).
  */
 function UpstreamGrid({
   upstreams,
-  countsSettled,
+  inflightOverflow,
 }: {
   upstreams: LiveUpstreamCard[];
-  countsSettled: boolean;
+  inflightOverflow: number;
 }) {
-  const navigate = useNavigate();
   const upstreamGrid = useUpstreamGrid(upstreams);
   return (
     <ul
@@ -644,145 +389,13 @@ function UpstreamGrid({
               virtualRow.index * upstreamGrid.columns,
               (virtualRow.index + 1) * upstreamGrid.columns,
             )
-            .map((upstream) => {
-              return (
-                <article
-                  key={upstream.id}
-                  className="live-upstream-card relative cursor-pointer hover:border-[color:var(--primary)]"
-                >
-                  {/* The card's own hit target is this control and the
-                          亲和对话 trigger below is its sibling: no interactive
-                          content is nested inside a control (REQ-LIVE-018,
-                          REQ-LIVE-025). */}
-                  <button
-                    type="button"
-                    className="absolute inset-0 rounded-[14px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[color:var(--primary)]"
-                    aria-label={`打开上游 ${upstream.name} 详情`}
-                    onClick={() => navigate(upstreamDetailPath(upstream.id))}
-                  />
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <h3 className="truncate">{upstream.name}</h3>
-                      <p className="muted text-xs live-mono">{upstream.id}</p>
-                    </div>
-                    <StatusBadge tone={upstream.enabled ? "success" : "neutral"}>
-                      {upstream.enabled ? "已启用" : "已停用"}
-                    </StatusBadge>
-                  </div>
-                  <dl className="live-upstream-facts">
-                    <div>
-                      <dt>出站</dt>
-                      <dd>
-                        {upstream.egress_proxies.length === 0 ? (
-                          "直连"
-                        ) : (
-                          <StatusBadge tone={egressPoolTone(upstream.egress_proxies)}>
-                            {egressPoolLabel(upstream.egress_proxies)}
-                          </StatusBadge>
-                        )}
-                      </dd>
-                    </div>
-                    <div>
-                      <dt>绑定模型</dt>
-                      <dd>{upstream.bound_models}</dd>
-                    </div>
-                    <div>
-                      <dt>亲和对话</dt>
-                      <dd>
-                        {/* A null counter means the tick snapshot was
-                                unavailable, and a counter from another hub tick
-                                must not sit beside this page's cards: neither is
-                                a real zero (REQ-LIVE-025, REQ-LIVE-026). */}
-                        {upstream.affinity_conversations == null || !countsSettled ? (
-                          "未知"
-                        ) : (
-                          <PanelPopover
-                            label="各模型的有效目标"
-                            content={
-                              <div className="affinity-panel">
-                                <p className="affinity-panel-title">各模型的有效目标</p>
-                                <dl className="affinity-panel-rows">
-                                  {(upstream.affinity_targets ?? []).map((row) => (
-                                    <div
-                                      key={`${row.model}|${row.effective_upstream_id ?? ""}`}
-                                      className="affinity-panel-row"
-                                    >
-                                      <dt className="live-mono">{row.model}</dt>
-                                      <dd>
-                                        <span
-                                          className={
-                                            row.effective_upstream_name ? undefined : "muted"
-                                          }
-                                        >
-                                          {targetLabel(
-                                            row.effective_upstream_name,
-                                            row.effective_upstream_id,
-                                          )}
-                                        </span>
-                                        <span className="muted">
-                                          {row.conversation_count} 个会话
-                                        </span>
-                                      </dd>
-                                    </div>
-                                  ))}
-                                </dl>
-                              </div>
-                            }
-                          >
-                            {/* A real control: the per-model targets stay
-                                    reachable by keyboard, not by hover alone
-                                    (REQ-LIVE-018, REQ-LIVE-025). */}
-                            <button
-                              type="button"
-                              className="relative z-10 cursor-pointer appearance-none border-0 bg-transparent p-0 text-left font-[family-name:inherit] text-[length:inherit] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[color:var(--primary)]"
-                              aria-label={`亲和对话 ${upstream.affinity_conversations} 个；查看各模型的有效目标`}
-                            >
-                              {upstream.affinity_conversations}
-                              {upstream.affinity_models && upstream.affinity_models.length > 0 && (
-                                <span className="muted">
-                                  {" "}
-                                  · {upstream.affinity_models.join("、")}
-                                </span>
-                              )}
-                            </button>
-                          </PanelPopover>
-                        )}
-                      </dd>
-                    </div>
-                    <div>
-                      <dt>最近 5m</dt>
-                      <dd>
-                        {upstream.windows.m5.requests} 次 · 成功 {upstream.windows.m5.success} ·
-                        失败 {upstream.windows.m5.failure}
-                      </dd>
-                    </div>
-                    <div>
-                      <dt>最近 1h</dt>
-                      <dd>
-                        {upstream.windows.h1.requests} 次 · 成功 {upstream.windows.h1.success} ·
-                        失败 {upstream.windows.h1.failure}
-                      </dd>
-                    </div>
-                    <div>
-                      <dt>最后错误</dt>
-                      <dd className="text-xs">{upstream.last_error ?? "—"}</dd>
-                    </div>
-                    <div>
-                      <dt>最近测试</dt>
-                      <dd className="text-xs">
-                        {upstream.last_test
-                          ? `${upstream.last_test.ok ? "通过" : "失败"} · ${
-                              upstream.last_test.at
-                                ? displayTime(upstream.last_test.at)
-                                : "时间未知"
-                            }`
-                          : "未知"}
-                      </dd>
-                    </div>
-                  </dl>
-                </article>
-              );
-            })}
+            .map((upstream) => (
+              <UpstreamCard
+                key={upstream.id}
+                upstream={upstream}
+                inflightOverflow={inflightOverflow}
+              />
+            ))}
         </li>
       ))}
     </ul>
@@ -796,3 +409,4 @@ export {
   RecordsPreview,
   RecordsSection,
 } from "./panels-records";
+export { ConversationCard };

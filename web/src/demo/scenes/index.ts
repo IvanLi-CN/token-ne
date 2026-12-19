@@ -496,9 +496,17 @@ export function presetFor(scene: SceneId, id: string): PresetDefinition {
  * Scene owning a demo sub-path, so a deep link without `?demo=` still lands on
  * the page it names instead of snapping back to the default scene.
  */
-function sceneTarget(scene: SceneId): { pattern: string; hash?: string } {
-  const [pattern, hash] = (scenes[scene].match ?? scenes[scene].path).split("#");
-  return { pattern, hash };
+interface SceneTarget {
+  pattern: string;
+  query?: URLSearchParams;
+  hash?: string;
+}
+
+function sceneTarget(scene: SceneId): SceneTarget {
+  const [beforeHash, hash] = (scenes[scene].match ?? scenes[scene].path).split("#");
+  const [pattern, ...queryParts] = beforeHash.split("?");
+  const queryString = queryParts.join("?");
+  return { pattern, query: queryString ? new URLSearchParams(queryString) : undefined, hash };
 }
 
 export function scenePathMatches(scene: SceneId, pathname: string, hash = ""): boolean {
@@ -520,11 +528,22 @@ export function scenePathMatches(scene: SceneId, pathname: string, hash = ""): b
   return target.hash ? hash === `#${target.hash}` : true;
 }
 
-export function sceneForPath(pathname: string, hash = ""): SceneId | undefined {
+export function sceneForPath(pathname: string, hash = "", search = ""): SceneId | undefined {
   // Hash-scoped scenes (e.g. the price section of System → 模型) share a pathname
   // with their host page, so they must win before a generic scene claims it.
   const scoped = sceneIds.find(
     (id) => sceneTarget(id).hash && scenePathMatches(id, pathname, hash),
   );
-  return scoped ?? sceneIds.find((id) => scenePathMatches(id, pathname, hash));
+  if (scoped) return scoped;
+  // Query-scoped scenes (上游档位看板, 记录历史) share a pathname with their
+  // list host. Match their declared query first so a pathname family fallback
+  // does not always resolve to the first scene in registry order.
+  const params = new URLSearchParams(search);
+  const queried = sceneIds.find((id) => {
+    const target = sceneTarget(id);
+    if (!target.query || !scenePathMatches(id, pathname, hash)) return false;
+    for (const [key, value] of target.query) if (params.get(key) !== value) return false;
+    return true;
+  });
+  return queried ?? sceneIds.find((id) => scenePathMatches(id, pathname, hash));
 }

@@ -66,4 +66,26 @@ describe("conversation list semantics", () => {
     expect(items.length).toBeLessThanOrEqual(2);
     for (const item of items) expect(item.getAttribute("aria-setsize")).toBe("2");
   });
+
+  it("matches the preview grid's 460px column thresholds", () => {
+    vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(280);
+    const widths: Array<[number, number]> = [
+      [935, 1],
+      [936, 2],
+      [1411, 2],
+      [1412, 3],
+      [1887, 3],
+      [1888, 4],
+    ];
+    for (const [width, columns] of widths) {
+      const widthSpy = vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(width);
+      const { unmount } = renderList(
+        Array.from({ length: columns }, (_, index) => conversation(index)),
+      );
+      const item = screen.getAllByRole("listitem")[0] as HTMLElement;
+      expect(item.style.gridTemplateColumns).toContain(`repeat(${columns},`);
+      unmount();
+      widthSpy.mockRestore();
+    }
+  });
 });

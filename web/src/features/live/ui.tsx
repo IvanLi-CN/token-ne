@@ -10,6 +10,7 @@ export function LiveSection({
   controls,
   children,
   live = false,
+  framed = true,
 }: {
   id: string;
   title: string;
@@ -18,10 +19,12 @@ export function LiveSection({
   children: ReactNode;
   /** Marks a section whose content announces itself (records, connection). */
   live?: boolean;
+  /** Cards inside can own the surface; `framed={false}` drops the outer card. */
+  framed?: boolean;
 }) {
   return (
     <section
-      className="surface-card live-section"
+      className={framed ? "surface-card live-section" : "live-section live-section-plain"}
       aria-labelledby={id}
       aria-live={live ? "polite" : undefined}
     >

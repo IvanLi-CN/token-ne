@@ -8,7 +8,7 @@ import { createQueryClient } from "../lib/query-client";
 import { demoBasename, demoRoutePath } from "./base-path";
 import { installMockTransport } from "./mock/transport";
 import { createDemoRuntime, type DemoRuntime } from "./runtime";
-import { presetFor, scenePathMatches } from "./scenes";
+import { presetFor, sceneForPath, scenePathMatches } from "./scenes";
 import { mergeUrlState, mirrorUrlState, readUrlState, seedForeignParams } from "./share-state";
 
 let runtime: DemoRuntime | undefined;
@@ -101,6 +101,19 @@ describe("demo share state", () => {
     expect(readUrlState("https://demo.invalid/upstreams/new").preset).toBe("model-fetch");
     expect(readUrlState("https://demo.invalid/upstreams/trash").scene).toBe("upstreams");
     expect(scenePathMatches("upstreams", "/upstreams/trash")).toBe(true);
+    expect(scenePathMatches("upstreams", "/upstreams")).toBe(true);
+    expect(readUrlState("https://demo.invalid/upstreams?presentation=live").scene).toBe(
+      "upstreams",
+    );
+    expect(readUrlState("https://demo.invalid/upstreams?presentation=model").scene).toBe(
+      "upstreams-model",
+    );
+    expect(readUrlState("https://demo.invalid/live/records?mode=history").scene).toBe("requests");
+    expect(readUrlState("https://demo.invalid/live/records").scene).toBe("records");
+    expect(sceneForPath("/upstreams", "", "?presentation=model")).toBe("upstreams-model");
+    expect(sceneForPath("/upstreams", "", "?presentation=live")).toBe("upstreams");
+    expect(sceneForPath("/live/records", "", "?mode=history")).toBe("requests");
+    expect(sceneForPath("/live/records")).toBe("records");
     expect(readUrlState("https://demo.invalid/upstreams/demo-scene-upstream-1/edit").scene).toBe(
       "upstreams-edit",
     );

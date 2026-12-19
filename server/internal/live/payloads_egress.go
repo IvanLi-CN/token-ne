@@ -205,6 +205,76 @@ type UpstreamEgressMember struct {
 	Effective    bool    `json:"effective"`
 }
 
+// UpstreamUsage is the card's usage block: business-day totals for the KPI
+// tiles and the five-minute figures its header rates read. A nil CostUSD means
+// no priced call in the window; a nil latency figure means no sample, and both
+// render unknown rather than zero.
+type UpstreamUsage struct {
+	Requests          int64    `json:"requests"`
+	Success           int64    `json:"success"`
+	Failure           int64    `json:"failure"`
+	TotalTokens       int64    `json:"total_tokens"`
+	InputTokens       int64    `json:"input_tokens"`
+	CachedInputTokens int64    `json:"cached_input_tokens"`
+	OutputTokens      int64    `json:"output_tokens"`
+	CostUSD           *float64 `json:"cost_usd"`
+	FailureCostUSD    *float64 `json:"failure_cost_usd"`
+	M5Requests        int64    `json:"m5_requests"`
+	M5TotalTokens     int64    `json:"m5_total_tokens"`
+	M5CostUSD         *float64 `json:"m5_cost_usd"`
+	TTFTAvgMS         *float64 `json:"ttft_avg_ms"`
+	TTFBAvgMS         *float64 `json:"ttfb_avg_ms"`
+}
+
+// UpstreamInflight counts this tick's in-flight records per phase. A record the
+// control plane no longer trusts counts as unknown and never as an active
+// request (REQ-LIVE-022).
+type UpstreamInflight struct {
+	Queued     int `json:"queued"`
+	Requesting int `json:"requesting"`
+	Responding int `json:"responding"`
+	Unknown    int `json:"unknown"`
+	Total      int `json:"total"`
+}
+
+// UpstreamRecentInvocation is one compact terminal call of an upstream card:
+// only the columns the row renders, so a bounded number of rows per card stays
+// inside the frame budget.
+type UpstreamRecentInvocation struct {
+	EventID           string    `json:"event_id"`
+	RequestID         string    `json:"request_id"`
+	OccurredAt        time.Time `json:"occurred_at"`
+	Endpoint          *string   `json:"endpoint"`
+	RequestedModel    *string   `json:"requested_model"`
+	ResolvedModel     *string   `json:"resolved_model"`
+	UpstreamModel     *string   `json:"upstream_model"`
+	Outcome           string    `json:"outcome"`
+	HTTPStatus        *int      `json:"http_status"`
+	TTFTMS            *int      `json:"ttft_ms"`
+	DurationMS        *int      `json:"duration_ms"`
+	PromptCacheKey    *string   `json:"prompt_cache_key"`
+	DownstreamKeyID   *string   `json:"downstream_key_id"`
+	DownstreamKeyName *string   `json:"downstream_key_name"`
+	TotalTokens       *int64    `json:"total_tokens"`
+	InputTokens       *int64    `json:"input_tokens"`
+	CachedInputTokens *int64    `json:"cached_input_tokens"`
+	CostUSD           *float64  `json:"cost_usd"`
+	ErrorClass        *string   `json:"error_class"`
+	ErrorCode         *string   `json:"error_code"`
+}
+
+func upstreamRecentInvocation(e store.LiveEvent) UpstreamRecentInvocation {
+	return UpstreamRecentInvocation{
+		EventID: e.EventID, RequestID: e.RequestID, OccurredAt: e.OccurredAt.UTC(),
+		Endpoint: e.Endpoint, RequestedModel: e.RequestedModel, ResolvedModel: e.ResolvedModel,
+		UpstreamModel: e.UpstreamModel, Outcome: e.Outcome, HTTPStatus: e.HTTPStatus,
+		TTFTMS: e.TTFT, DurationMS: e.Duration, PromptCacheKey: e.PromptCacheKey,
+		DownstreamKeyID: e.DownstreamKeyID, DownstreamKeyName: e.DownstreamKeyName,
+		TotalTokens: e.TotalTokens, InputTokens: e.InputTokens, CachedInputTokens: e.CachedInputTokens,
+		CostUSD: e.CostUSD, ErrorClass: e.ErrorClass, ErrorCode: e.ErrorCode,
+	}
+}
+
 type UpstreamCard struct {
 	ID      string `json:"id"`
 	Name    string `json:"name"`
@@ -222,21 +292,39 @@ type UpstreamCard struct {
 	Windows               UpstreamWindows          `json:"windows"`
 	LastError             *string                  `json:"last_error"`
 	LastTest              *ProbeView               `json:"last_test"`
+	// Usage and Recent age with the request, not with the tick: today's totals
+	// and the five-minute recent calls. Nil usage and a nil recent slice both
+	// mean unavailable, never zero.
+	Usage    *UpstreamUsage             `json:"usage"`
+	Inflight UpstreamInflight           `json:"inflight"`
+	Recent   []UpstreamRecentInvocation `json:"recent"`
 }
 
 type UpstreamsPayload struct {
 	CapturedAt time.Time      `json:"captured_at"`
 	Upstreams  []UpstreamCard `json:"upstreams"`
+	// InflightOverflow counts active records this tick's bounded snapshot
+	// omitted (core displacement plus hub truncation). The per-card in-flight
+	// phase counts only cover visible records; a non-zero value makes every
+	// card's count a lower bound, never an exact total.
+	InflightOverflow int `json:"inflight_overflow,omitempty"`
 	// WorkingSetTruncated reports a truncated working set: the affinity counters
 	// and model lists then describe part of the window, not all of it.
 	WorkingSetTruncated bool `json:"working_set_truncated"`
 	// AffinityTruncated reports that affinity breakdowns were dropped to keep the
 	// frame inside the byte budget; those cards read as unknown, never as zero.
 	AffinityTruncated bool `json:"affinity_truncated,omitempty"`
+	// RecentTruncated reports that some cards' recent-call rows were dropped to
+	// keep the frame inside the byte budget; those cards read as unknown.
+	RecentTruncated bool `json:"recent_truncated,omitempty"`
 }
 
 // maxUpstreams bounds the working-set upstream view.
 const maxUpstreams = 200
+
+// maxUpstreamRecent bounds one card's recent-call rows. The reference card
+// lists four; the byte loop below still drops them before it drops a card.
+const maxUpstreamRecent = 4
 
 // buildUpstreams renders the working-set upstream view from this tick's
 // affinity snapshot — the same instance live.conversations reads — so a
@@ -257,6 +345,22 @@ func (h *Hub) buildUpstreams(ctx context.Context, active ActivePayload) (any, er
 	if err != nil {
 		return nil, err
 	}
+	_, loc, err := h.opts.Zone(ctx)
+	if err != nil {
+		return nil, err
+	}
+	// Today is cut in the deployment business timezone, exactly like the KPI
+	// summary day and the upstream-detail page.
+	dayStart, _ := summaryWindow("today", now, loc)
+	usage, err := h.q.LiveUpstreamUsage(ctx, now, dayStart)
+	if err != nil {
+		return nil, err
+	}
+	recent, err := h.q.LiveUpstreamRecent(ctx, now.Add(-5*time.Minute), now, maxUpstreamRecent)
+	if err != nil {
+		return nil, err
+	}
+	inflight := upstreamInflightByID(active)
 	runtime := map[string]*string{}
 	for _, p := range profiles {
 		state := p.RuntimeState
@@ -297,7 +401,19 @@ func (h *Hub) buildUpstreams(ctx context.Context, active ActivePayload) (any, er
 	for _, s := range stats {
 		byID[s.UpstreamID] = s
 	}
+	usageByID := map[string]store.LiveUpstreamUsage{}
+	for _, u := range usage {
+		usageByID[u.UpstreamID] = u
+	}
+	recentByID := map[string][]UpstreamRecentInvocation{}
+	for _, e := range recent {
+		if e.UpstreamID == nil {
+			continue
+		}
+		recentByID[*e.UpstreamID] = append(recentByID[*e.UpstreamID], upstreamRecentInvocation(e))
+	}
 	out := UpstreamsPayload{Upstreams: make([]UpstreamCard, 0, len(upstreams))}
+	out.InflightOverflow = active.Overflow
 	for _, u := range upstreams {
 		stat := byID[u.ID]
 		bound := 0
@@ -347,6 +463,9 @@ func (h *Hub) buildUpstreams(ctx context.Context, active ActivePayload) (any, er
 			},
 			LastError: stat.LastError,
 			LastTest:  h.probe("upstream", u.ID),
+			Usage:     upstreamUsageCard(usageByID, u.ID),
+			Inflight:  inflight[u.ID],
+			Recent:    recentByID[u.ID],
 		})
 		if len(out.Upstreams) >= maxUpstreams {
 			break
@@ -366,6 +485,14 @@ func (h *Hub) buildUpstreams(ctx context.Context, active ActivePayload) (any, er
 		raw, err := json.Marshal(out)
 		if err != nil || len(raw) <= maxUpstreamsFrameBytes || len(out.Upstreams) == 0 {
 			break
+		}
+		// Recent-call rows are the cheapest thing to lose: the card says unknown
+		// instead of claiming the upstream had no calls. Drop them before the
+		// affinity breakdowns and before any card.
+		if i := lastCardWith(out.Upstreams, func(c *UpstreamCard) bool { return len(c.Recent) > 0 }); i >= 0 {
+			out.Upstreams[i].Recent = nil
+			out.RecentTruncated = true
+			continue
 		}
 		drop := -1
 		for i := len(out.Upstreams) - 1; i >= 0; i-- {
@@ -387,6 +514,64 @@ func (h *Hub) buildUpstreams(ctx context.Context, active ActivePayload) (any, er
 		out.AffinityTruncated = true
 	}
 	return out, nil
+}
+
+// lastCardWith returns the index of the last card the predicate holds for, or
+// -1; the byte loop trims from the tail so the leading cards stay complete.
+func lastCardWith(cards []UpstreamCard, keep func(*UpstreamCard) bool) int {
+	for i := len(cards) - 1; i >= 0; i-- {
+		if keep(&cards[i]) {
+			return i
+		}
+	}
+	return -1
+}
+
+// upstreamUsageCard adapts one aggregate row to the card's usage block; an
+// upstream with no terminal call at all has no block and reads as unknown.
+func upstreamUsageCard(byID map[string]store.LiveUpstreamUsage, id string) *UpstreamUsage {
+	u, ok := byID[id]
+	if !ok {
+		return nil
+	}
+	return &UpstreamUsage{
+		Requests: u.Requests, Success: u.SuccessRequests, Failure: u.FailureRequests,
+		TotalTokens: u.TotalTokens, InputTokens: u.InputTokens,
+		CachedInputTokens: u.CachedInputTokens, OutputTokens: u.OutputTokens,
+		CostUSD: u.CostUSD, FailureCostUSD: u.FailureCostUSD,
+		M5Requests: u.M5Requests, M5TotalTokens: u.M5TotalTokens, M5CostUSD: u.M5CostUSD,
+		TTFTAvgMS: u.M5.TTFTAvgMS, TTFBAvgMS: u.M5.TTFBAvgMS,
+	}
+}
+
+// upstreamInflightByID counts this tick's in-flight records per upstream and
+// phase. A record the control plane marked unknown is not an active request
+// (REQ-LIVE-022); it is counted apart so the card can say so.
+func upstreamInflightByID(active ActivePayload) map[string]UpstreamInflight {
+	out := map[string]UpstreamInflight{}
+	for _, r := range active.Records {
+		if r.UpstreamID == nil {
+			continue
+		}
+		counts := out[*r.UpstreamID]
+		switch {
+		case r.Unknown:
+			counts.Unknown++
+		case r.Phase == "queued":
+			counts.Queued++
+			counts.Total++
+		case r.Phase == "requesting":
+			counts.Requesting++
+			counts.Total++
+		case r.Phase == "responding":
+			counts.Responding++
+			counts.Total++
+		default:
+			counts.Unknown++
+		}
+		out[*r.UpstreamID] = counts
+	}
+	return out
 }
 
 // affinityTargetLess orders one upstream's breakdown rows by model, then by

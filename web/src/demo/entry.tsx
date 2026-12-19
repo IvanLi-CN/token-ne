@@ -127,7 +127,11 @@ export function mountDemo(rootElement: HTMLElement): DemoRuntime {
   let lastScene: SceneId = runtime.state.scene;
   let lastPreset = runtime.state.preset;
   router.subscribe(({ location }) => {
-    const pathScene = sceneForPath(demoRoutePath(location.pathname), location.hash);
+    const pathScene = sceneForPath(
+      demoRoutePath(location.pathname),
+      location.hash,
+      location.search,
+    );
     if (pathScene && pathScene !== runtime.state.scene) {
       // Route-driven scene changes keep in-memory mutations; resetting here
       // would erase a save the viewer just made on the editor page.

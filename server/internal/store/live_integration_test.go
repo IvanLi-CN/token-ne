@@ -42,6 +42,14 @@ func TestLiveQueriesIntegration(t *testing.T) {
 			_, err := repo.LiveUpstreamStats(ctx, now)
 			return err
 		}},
+		{"LiveUpstreamUsage", func() error {
+			_, err := repo.LiveUpstreamUsage(ctx, now, now.Add(-24*time.Hour))
+			return err
+		}},
+		{"LiveUpstreamRecent", func() error {
+			_, err := repo.LiveUpstreamRecent(ctx, now.Add(-5*time.Minute), now, 4)
+			return err
+		}},
 		{"LiveRoutingCandidates", func() error {
 			_, err := repo.LiveRoutingCandidates(ctx, []string{"integration-model"})
 			return err
