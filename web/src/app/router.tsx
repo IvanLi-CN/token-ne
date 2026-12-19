@@ -21,7 +21,6 @@ import LiveConversationPage from "../pages/live/conversation";
 import OperationsPage from "../pages/live/operations";
 import RecordsPage from "../pages/live/records";
 import SessionsPage from "../pages/live/sessions";
-import LiveUpstreamPage from "../pages/live/upstream";
 import LoginPage from "../pages/login";
 import OverviewPage from "../pages/overview";
 import SettingsPage from "../pages/settings";
@@ -35,10 +34,12 @@ import RecalcTaskPage from "../pages/system/tasks/recalc";
 import SystemModelsPage from "../pages/system-models";
 import SystemModelEditPage from "../pages/system-models/edit";
 import UpstreamPage from "../pages/upstreams";
+import UpstreamDetailPage from "../pages/upstreams/detail";
+import UpstreamEditRedirect from "../pages/upstreams/edit-redirect";
 import UpstreamHubHandoffPage from "../pages/upstreams/hub-handoff";
 import UpstreamsTrashPage from "../pages/upstreams/trash";
 import { HubHandoffLayout } from "./hub-handoff-layout";
-import { RequestsRedirect, StatsRedirect } from "./legacy-redirects";
+import { LegacyUpstreamDetailRedirect, RequestsRedirect, StatsRedirect } from "./legacy-redirects";
 import { LiveRoutes } from "./live-routes";
 import { AppShell } from "./shell";
 import { SystemLayout } from "./system-layout";
@@ -128,8 +129,14 @@ export const routes: RouteObject[] = [
             path: "live/conversations/:downstream_key_id/:prompt_cache_key",
             Component: LiveConversationPage,
           },
-          { path: "live/upstreams/:upstream_id", Component: LiveUpstreamPage },
+          {
+            path: "live/upstreams/:upstream_id",
+            Component: LegacyUpstreamDetailRedirect,
+          },
           { path: "upstreams", Component: UpstreamPage },
+          { path: "upstreams/:upstream_id/edit", Component: UpstreamEditRedirect },
+          { path: "upstreams/:upstream_id", Component: UpstreamDetailPage },
+          { path: "upstreams/:upstream_id/:tab", Component: UpstreamDetailPage },
         ],
       },
       { path: "stats", Component: StatsRedirect },
@@ -137,7 +144,6 @@ export const routes: RouteObject[] = [
       { path: "models", element: <Navigate to="/system/models" replace /> },
       { path: "upstreams/trash", Component: UpstreamsTrashPage },
       { path: "upstreams/new", Component: UpstreamsList },
-      { path: "upstreams/:upstream_id/edit", Component: UpstreamsList },
       { path: "prices", element: <Navigate to="/system/models#prices" replace /> },
       { path: "price-sync", element: <Navigate to="/system/models#prices" replace /> },
       { path: "keys", element: <Navigate to="/system/access-keys#downstream-keys" replace /> },

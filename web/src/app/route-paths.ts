@@ -23,6 +23,8 @@ export const deployedRoutePaths = [
   "/upstreams/trash",
   "/upstreams/new",
   "/upstreams/:upstream_id/edit",
+  "/upstreams/:upstream_id",
+  "/upstreams/:upstream_id/:tab",
   "/upstreams/hub-handoff/new",
   "/upstreams/hub-handoff/:upstream_id/edit",
   "/prices",

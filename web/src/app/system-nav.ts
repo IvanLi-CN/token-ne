@@ -104,7 +104,7 @@ export function pageTitleFor(pathname: string): string {
   const normalized = pathname.length > 1 ? pathname.replace(/\/+$/, "") : pathname;
   const exact = pageTitles[normalized];
   if (exact) return exact;
-  // A known subroute still belongs to its section: /upstreams/new and the edit
+  // A known subroute still belongs to its section: /upstreams/new and the detail
   // route must name 上游. Unknown paths stay "页面未找到" so the title never
   // claims a page the router renders as not found.
   const known = deployedRoutePaths.some((path) => matchPath(path, normalized));
@@ -128,7 +128,7 @@ export function mainSectionForPath(pathname: string): MainSection | undefined {
   if (normalized.startsWith("/live/conversations/")) {
     return mainSections.find((section) => section.to === "/live/sessions");
   }
-  if (normalized.startsWith("/live/upstreams/")) {
+  if (normalized.startsWith("/live/upstreams/") || normalized.startsWith("/upstreams/")) {
     return mainSections.find((section) => section.to.startsWith("/upstreams"));
   }
   return mainSections.find((section) => {

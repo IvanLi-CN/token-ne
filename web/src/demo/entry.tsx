@@ -127,7 +127,11 @@ export function mountDemo(rootElement: HTMLElement): DemoRuntime {
   let lastScene: SceneId = runtime.state.scene;
   let lastPreset = runtime.state.preset;
   router.subscribe(({ location }) => {
-    const pathScene = sceneForPath(demoRoutePath(location.pathname), location.hash);
+    const pathScene = sceneForPath(
+      demoRoutePath(location.pathname),
+      location.hash,
+      location.search,
+    );
     if (pathScene && pathScene !== runtime.state.scene) {
       // Route-driven scene changes keep in-memory mutations; resetting here
       // would erase a save the viewer just made on the editor page.
@@ -159,17 +163,27 @@ export function mountDemo(rootElement: HTMLElement): DemoRuntime {
       // Keep page-level query state (记录历史, 上游列表) on the current route;
       // the scene default may itself carry a query, so it is one string.
       const scenePath = scenes[scene].path;
-      const path = scenePathMatches(scene, currentPath, currentHash)
+      const keepCurrentPath = scenePathMatches(scene, currentPath, currentHash);
+      const path = keepCurrentPath
         ? `${demoRoutePath(currentPath)}${currentSearch}${currentHash}`
         : scenePath;
+      // A route may carry production-owned state such as the upstream detail
+      // return source; switching scene/preset must not drop it when staying on
+      // the same page family.
+      const currentState = router.state.location.state;
+      const currentDetailSource =
+        keepCurrentPath &&
+        currentState &&
+        typeof currentState === "object" &&
+        "upstreamDetailFrom" in currentState
+          ? { upstreamDetailFrom: currentState.upstreamDetailFrom }
+          : {};
+      const state = { ...currentDetailSource, ...presetState(scene, preset) };
       // Replace even when the path is unchanged: a preset switch on the same
       // scene must still reseed page-local state.
       // The baseline advances in the router subscription, after the location
       // actually changes; a blocked navigation leaves both URL and baseline alone.
-      void router.navigate(path, {
-        replace: true,
-        state: presetState(scene, preset),
-      });
+      void router.navigate(path, { replace: true, state });
     } else {
       mirrorUrlState({ scene, preset, share });
     }

@@ -65,7 +65,7 @@ export function readUrlState(href: string): UrlState {
   const sceneParam = params.get(demoQuery.scene);
   const scene = isSceneId(sceneParam)
     ? sceneParam
-    : (sceneForPath(url.pathname, url.hash) ?? defaultScene);
+    : (sceneForPath(url.pathname, url.hash, url.search) ?? defaultScene);
   const presetParam = params.get(demoQuery.preset);
   const preset = isPresetId(scene, presetParam) && presetParam ? presetParam : defaultPreset(scene);
   return {

@@ -3,7 +3,7 @@ import { ArrowLeft } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Link, useLocation, useMatch, useNavigate } from "react-router";
 import { FieldFailure } from "../../components/field-errors";
-import { Button, ErrorState, PageHeader, PageTitle, Spinner } from "../../components/primitives";
+import { Button, PageHeader, PageTitle } from "../../components/primitives";
 import { type CatalogSyncBatchItem, catalogApi } from "../../lib/api";
 import { queryKeys } from "../../lib/query-client";
 import { coresApi } from "../cores/api";
@@ -26,7 +26,6 @@ export default function UpstreamsList({
   const location = useLocation();
   const navigate = useNavigate();
   const createMatch = useMatch("/upstreams/new");
-  const editMatch = useMatch("/upstreams/:upstream_id/edit");
   const locationState = location.state as {
     upstreamDraft?: UpstreamDraft;
     initialCapabilities?: readonly Capability[];
@@ -59,24 +58,6 @@ export default function UpstreamsList({
     queryKey: queryKeys.dataPlane,
     queryFn: ({ signal }) => coresApi.dataPlane(signal),
   });
-  const editing = editMatch
-    ? upstreams.data?.find((upstream) => upstream.id === editMatch.params.upstream_id)
-    : undefined;
-  const editorOpen = Boolean(createMatch || editing);
-  const editorRoute = Boolean(createMatch || editMatch);
-  const missingNotice = new URLSearchParams(location.search).get("missing") === "1";
-  // A stale or unknown edit link returns to the list once the list has loaded.
-  useEffect(() => {
-    if (!editMatch || !upstreams.isSuccess || editing) return;
-    void navigate("/upstreams?missing=1", { replace: true });
-  }, [editMatch, upstreams.isSuccess, editing, navigate]);
-  useEffect(() => {
-    if (!missingNotice) return;
-    const timer = setTimeout(() => {
-      void navigate("/upstreams", { replace: true });
-    }, 5000);
-    return () => clearTimeout(timer);
-  }, [missingNotice, navigate]);
   const [catalog, setCatalog] = useState<Upstream>();
   const [batch, setBatch] = useState<CatalogSyncBatchItem[]>();
   const [batchError, setBatchError] = useState<unknown>();
@@ -103,11 +84,11 @@ export default function UpstreamsList({
     : undefined;
   return (
     <>
-      {editorRoute ? (
+      {createMatch ? (
         <div className="upstream-editor-route">
           <PageHeader
             eyebrow="上游"
-            title={createMatch ? "创建上游" : "编辑上游"}
+            title="创建上游"
             description="连接、请求策略与模型绑定分区管理；API Key 只写不读。"
             back={
               <Link
@@ -119,26 +100,15 @@ export default function UpstreamsList({
               </Link>
             }
           />
-          {editorOpen ? (
-            <UpstreamEditor
-              key={location.key}
-              upstream={createMatch ? null : (editing ?? null)}
-              draft={createMatch ? draft : undefined}
-              initialCapabilities={createMatch ? initialCapabilities : undefined}
-              initialFetch={initialFetchState}
-              onClose={() => void navigate("/upstreams?presentation=list", { replace: true })}
-              onSaved={refresh}
-            />
-          ) : upstreams.isError ? (
-            <ErrorState
-              message={errorMessage(upstreams.error) ?? "上游列表加载失败"}
-              onRetry={() => void upstreams.refetch()}
-            />
-          ) : upstreams.isSuccess ? (
-            <ErrorState message="该上游不存在或已归档；请回到上游列表，或从回收站恢复。" />
-          ) : (
-            <Spinner label="正在加载上游信息" />
-          )}
+          <UpstreamEditor
+            key={location.key}
+            upstream={null}
+            draft={draft}
+            initialCapabilities={initialCapabilities}
+            initialFetch={initialFetchState}
+            onClose={() => void navigate("/upstreams?presentation=list", { replace: true })}
+            onSaved={refresh}
+          />
         </div>
       ) : (
         <>
@@ -169,11 +139,6 @@ export default function UpstreamsList({
                 </Button>
               </div>
             </div>
-            {missingNotice && (
-              <p role="status" className="px-5 pb-4 text-sm text-[var(--warning)]">
-                该上游不存在或已归档，已返回上游列表；归档的上游可在回收站恢复。
-              </p>
-            )}
             {batch || batchError ? (
               <div className="grid gap-2 px-5 pb-5">
                 {batch?.map((item) => (

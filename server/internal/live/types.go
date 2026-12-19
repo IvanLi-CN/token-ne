@@ -22,6 +22,8 @@ type Queries interface {
 	LiveEgressTrend(context.Context, time.Time, time.Time) ([]store.LiveEgressBucket, error)
 	LiveTimeseries(context.Context, store.UsageRange, string) ([]store.LiveSeriesPoint, error)
 	LiveUpstreamStats(context.Context, time.Time) ([]store.LiveUpstreamStat, error)
+	LiveUpstreamUsage(context.Context, time.Time, time.Time) ([]store.LiveUpstreamUsage, error)
+	LiveUpstreamRecent(context.Context, time.Time, time.Time, int) ([]store.LiveEvent, error)
 	LiveUpstreamConversations(context.Context, string, []store.AffinityKey, time.Time, time.Time) ([]store.LiveUpstreamConversationUsage, error)
 	LiveUpstreamModels(context.Context, string, []string, time.Time, time.Time) ([]store.LiveUpstreamModelUsage, error)
 	LiveRoutingCandidates(context.Context, []string) (map[string][]store.LiveCandidate, error)

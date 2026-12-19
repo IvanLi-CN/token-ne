@@ -16,7 +16,7 @@ describe("demo inspector", () => {
     fireEvent.pointerDown(scene, { button: 0, pointerType: "mouse" });
     expect(await screen.findByRole("option", { name: "创建上游 · /upstreams/new" })).toBeTruthy();
     expect(
-      screen.getByRole("option", { name: "编辑上游 · /upstreams/:upstream_id/edit" }),
+      screen.getByRole("option", { name: "上游设置 · /upstreams/:upstream_id/settings" }),
     ).toBeTruthy();
     expect(runtime.state.preset).toBe("default");
 

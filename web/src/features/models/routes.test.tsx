@@ -5,6 +5,7 @@ import type { ComponentType } from "react";
 import { createMemoryRouter, RouterProvider } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createQueryClient } from "../../lib/query-client";
+import UpstreamDetailPage from "../upstreams/detail";
 import UpstreamsPage from "../upstreams/page";
 import ModelsPage from "./page";
 
@@ -117,7 +118,8 @@ function mount(Page: ComponentType = ModelsPage) {
       { path: "/", Component: Page },
       { path: "/upstreams", Component: Page },
       { path: "/upstreams/new", Component: Page },
-      { path: "/upstreams/:upstream_id/edit", Component: Page },
+      { path: "/upstreams/:upstream_id", Component: UpstreamDetailPage },
+      { path: "/upstreams/:upstream_id/:tab", Component: UpstreamDetailPage },
     ],
     { initialEntries: ["/"] },
   );
@@ -470,7 +472,8 @@ describe("models route rules", () => {
       return base()(url, init);
     });
     mount(UpstreamsPage);
-    fireEvent.click(await screen.findByRole("button", { name: "编辑" }));
+    fireEvent.click(await screen.findByRole("button", { name: "详情" }));
+    fireEvent.click(await screen.findByRole("link", { name: "设置" }));
     const panel = await screen.findByRole("region", { name: "模型路由（Primary）" });
     // The create row is present from the start; the select needs the model list.
     await waitFor(() => expect(within(panel).getByLabelText("Pattern")).toBeTruthy());
@@ -485,7 +488,7 @@ describe("models route rules", () => {
     await waitFor(() => expect(writes).toContain("POST /api/model-routes"));
     // The rule form must never bubble into the surrounding upstream form.
     expect(writes.some((entry) => entry.startsWith("PUT /api/upstreams/"))).toBe(false);
-    expect(screen.getByRole("heading", { name: "编辑上游" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Primary" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "保存上游" })).toBeTruthy();
     expect(screen.queryByRole("dialog")).toBeNull();
   });
@@ -503,7 +506,8 @@ describe("models route rules", () => {
       return base()(url, init);
     });
     mount(UpstreamsPage);
-    fireEvent.click(await screen.findByRole("button", { name: "编辑" }));
+    fireEvent.click(await screen.findByRole("button", { name: "详情" }));
+    fireEvent.click(await screen.findByRole("link", { name: "设置" }));
     const panel = await screen.findByRole("region", { name: "模型路由（Primary）" });
     expect(await within(panel).findByText("gpt-4o")).toBeTruthy();
     expect(within(panel).queryByText("gpt-*")).toBeNull();

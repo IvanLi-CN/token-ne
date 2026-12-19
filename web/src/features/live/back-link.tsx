@@ -1,12 +1,11 @@
 import { ChevronLeft } from "lucide-react";
 import { Link, useLocation } from "react-router";
 import { Tooltip } from "../../components/tooltip";
+import { upstreamDetailSource, upstreamListPath, upstreamLivePath } from "../upstreams/paths";
 
 /** The old working-set selector, kept for the legacy `/live` redirect mapping. */
 export const WORK_SET_PARAM = "work_set";
 export const WORK_SET_UPSTREAMS = "upstreams";
-/** The upstream live presentation, which now owns the former working-set grid. */
-export const upstreamWorkSetPath = "/upstreams?presentation=live";
 
 /**
  * Back affordance for the live detail pages. It hangs in the gutter left of the
@@ -31,7 +30,17 @@ export function BackToConversations() {
   return <BackLink to={to} label="返回会话列表" />;
 }
 
-/** 上游详情 returns to the upstream live presentation it was opened from. */
+/** 上游详情 returns to the presentation or list it was opened from. */
 export function BackToUpstreams() {
-  return <BackLink to={upstreamWorkSetPath} label="返回上游运行态" />;
+  const { state } = useLocation();
+  const target = upstreamBackTarget(state);
+  return <BackLink to={target.to} label={target.label} />;
+}
+
+/** Direct deep links have no source, so they return to the management list. */
+export function upstreamBackTarget(state: unknown): { to: string; label: string } {
+  if (upstreamDetailSource(state) === "live") {
+    return { to: upstreamLivePath, label: "返回上游运行态" };
+  }
+  return { to: upstreamListPath, label: "返回上游列表" };
 }

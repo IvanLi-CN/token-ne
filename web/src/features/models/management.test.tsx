@@ -56,13 +56,14 @@ describe("models management", () => {
       for (const label of labels)
         expect(within(cards).getByText(label, { selector: "dt" })).toBeTruthy();
       if (group) expect(screen.getByRole("group", { name: group })).toBeTruthy();
-      const edits = within(cards).getAllByRole(editRole, { name: "编辑" });
+      const actionName = Page === UpstreamsPage ? "详情" : "编辑";
+      const edits = within(cards).getAllByRole(editRole, { name: actionName });
       expect(edits).toHaveLength(1);
       // Upstreams 现在还有独立的出站代理区域，因此按 caption 限定在本次断言的主表。
       expect(screen.queryByRole("table", { name: caption })).toBeNull();
       if (Page === UpstreamsPage) {
         fireEvent.click(edits[0]);
-        await screen.findByRole("heading", { name: "编辑上游" });
+        await screen.findByRole("heading", { name: "Primary" });
         expect(screen.queryByRole("dialog")).toBeNull();
         fireEvent.click(screen.getByRole("link", { name: "返回上游列表" }));
         await screen.findByRole("region", { name: caption });

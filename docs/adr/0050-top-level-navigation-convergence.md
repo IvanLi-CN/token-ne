@@ -37,4 +37,4 @@ Status: accepted
 - FR-28 / REQ-LIVE-001 的“五个二级视图走 `view` 参数”“总览与统计保持历史职责”被本决定取代；`docs/specs/navigation-ia/SPEC.md` 成为导航与页面归属的真相源，realtime-dashboard spec 保留实时通道与面板行为。
 - `/live`、`/requests`、`/keys`、`/upstreams` 及旧 `view`/`work_set` 参数需要重定向；请求详情深链、返回链接、页面标题、命令面板与移动抽屉同步更新。
 - 记录页仍使用现有实时 topic 与历史请求 API，不新增服务端合并 topic；上游页仍使用现有 `live.upstreams` 与管理 API。
-- 上游运行态详情 `/live/upstreams/:id` 与配置编辑 `/upstreams/:id/edit` 保持分离，不在本决定内合并。
+- 上游运行态详情与配置编辑的路径与合并边界由 [ADR 0054](./0054-upstream-detail-tabs-and-settings.md) 取代：详情统一为 `/upstreams/:id/:tab`，设置分区承载完整编辑。

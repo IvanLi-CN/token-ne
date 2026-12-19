@@ -3,8 +3,20 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { LiveConversation } from "./contract";
 import { ConversationCard } from "./panels-performance";
 
-const CARD_MIN_WIDTH = 320;
-const CARD_GAP = 14;
+/**
+ * Working-set grid columns. The upstream dashboard used 1/2/3/4 columns at
+ * xl/2xl/1660, but this card carries longer keys, models, costs and affinity
+ * chips; each card needs at least ~460px so those readouts stay fully visible.
+ * Thresholds are container widths (about 114px below viewport width).
+ */
+// Match the preview grid's repeat(auto-fill, minmax(460px, 1fr)) with a 16px
+// gap: n columns need n * 460 + (n - 1) * 16 px. The shell caps content near
+// 1596px, so 4 columns stays unreachable until that cap grows.
+const COLUMN_BREAKPOINTS = [
+  { minWidth: 1888, columns: 4 },
+  { minWidth: 1412, columns: 3 },
+  { minWidth: 936, columns: 2 },
+] as const;
 
 interface ConversationRow {
   key: string;
@@ -12,8 +24,10 @@ interface ConversationRow {
 }
 
 function columnCount(width: number) {
-  if (width <= 0) return 1;
-  return Math.max(1, Math.floor((width + CARD_GAP) / (CARD_MIN_WIDTH + CARD_GAP)));
+  for (const { minWidth, columns } of COLUMN_BREAKPOINTS) {
+    if (width >= minWidth) return columns;
+  }
+  return 1;
 }
 
 /**

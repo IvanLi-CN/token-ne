@@ -180,7 +180,7 @@ function KeyRow({
         {upstream ? (
           <a
             className="tnx-link"
-            href={runtime.openInTokenNe(`/upstreams/${upstream.id}/edit`)}
+            href={runtime.openInTokenNe(`/upstreams/${upstream.id}/settings`)}
             target="_blank"
             rel="noreferrer noopener"
           >

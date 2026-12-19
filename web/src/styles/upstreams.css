@@ -16,6 +16,10 @@
   min-inline-size: 0;
 }
 
+.upstream-detail-settings {
+  min-inline-size: 0;
+}
+
 .upstream-editor-layout {
   display: grid;
   grid-template-columns: minmax(18rem, 0.88fr) minmax(0, 1.12fr);

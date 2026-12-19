@@ -168,8 +168,9 @@ describe("upstream provider presets", () => {
 
   it("protects the saved Base URL of an existing upstream", async () => {
     mountUpstreams();
-    fireEvent.click(await screen.findByRole("button", { name: "编辑" }));
-    await screen.findByRole("heading", { name: "编辑上游" });
+    fireEvent.click(await screen.findByRole("button", { name: "详情" }));
+    fireEvent.click(await screen.findByRole("link", { name: "设置" }));
+    await screen.findByRole("heading", { name: "上游模型绑定" });
     await chooseProvider("DeepSeek");
     expect((screen.getByLabelText("Base URL") as HTMLInputElement).value).toBe(
       "https://example.test/v1",
@@ -191,7 +192,7 @@ describe("upstream provider presets", () => {
       }
       return response({ data: url === "/api/models" ? [model] : [legacy] });
     });
-    mountUpstreams("/upstreams/upstream-1/edit");
+    mountUpstreams("/upstreams/upstream-1/settings");
     const trigger = await screen.findByRole("combobox", { name: "厂商预设" });
     await waitFor(() => expect(trigger.textContent).toContain("目录不可用（openrouter）"));
     expect(screen.getByText(/预设目录读取失败/)).toBeTruthy();
@@ -209,7 +210,7 @@ describe("upstream provider presets", () => {
         ? response(providerCatalog)
         : response({ data: url === "/api/models" ? [model] : [legacy] }),
     );
-    const { client } = mountUpstreams("/upstreams/upstream-1/edit");
+    const { client } = mountUpstreams("/upstreams/upstream-1/settings");
     const trigger = await screen.findByRole("combobox", { name: "厂商预设" });
     await waitFor(() => expect(trigger.textContent).toContain("OpenRouter"));
     setFetch(async (url: string) =>
@@ -240,8 +241,8 @@ describe("upstream provider presets", () => {
       }
       return response({ data: url === "/api/models" ? [model] : [edited] });
     });
-    mountUpstreams("/upstreams/upstream-1/edit");
-    await screen.findByRole("heading", { name: "编辑上游" });
+    mountUpstreams("/upstreams/upstream-1/settings");
+    await screen.findByRole("heading", { name: "Primary" });
     const textarea = (await screen.findByLabelText("兼容覆盖（JSON）")) as HTMLTextAreaElement;
     expect(JSON.parse(textarea.value)).toEqual(compatibility);
     await chooseProvider("DeepSeek");
@@ -320,7 +321,7 @@ describe("upstream provider presets", () => {
       }
       return response({ data: url === "/api/models" ? [model] : [legacy] });
     });
-    mountUpstreams("/upstreams/upstream-1/edit");
+    mountUpstreams("/upstreams/upstream-1/settings");
     const trigger = await screen.findByRole("combobox", { name: "厂商预设" });
     await waitFor(() => expect(trigger.textContent).toContain("未知预设（legacy-provider）"));
     expect(screen.getByText(/不在目录中；保留全部具体字段/)).toBeTruthy();

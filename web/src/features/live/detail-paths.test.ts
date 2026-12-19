@@ -1,10 +1,6 @@
 import { matchRoutes } from "react-router";
 import { describe, expect, it } from "vitest";
-import {
-  conversationDetailPath,
-  decodePromptCacheKeySegment,
-  upstreamDetailPath,
-} from "./detail-paths";
+import { conversationDetailPath, decodePromptCacheKeySegment } from "./detail-paths";
 
 const ROUTES = [{ path: "/live/conversations/:downstream_key_id/:prompt_cache_key" }];
 
@@ -49,14 +45,5 @@ describe("conversation detail path", () => {
     expect(
       conversationDetailPath({ downstream_key_id: "dk-1", prompt_cache_key: ".." }),
     ).toBeNull();
-  });
-});
-
-describe("upstream detail path", () => {
-  it("builds one encoded segment and never a placeholder", () => {
-    expect(upstreamDetailPath("demo-scene-upstream-1")).toBe(
-      "/live/upstreams/demo-scene-upstream-1",
-    );
-    expect(upstreamDetailPath("id with space")).toBe("/live/upstreams/id%20with%20space");
   });
 });

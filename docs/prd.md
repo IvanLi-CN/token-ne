@@ -606,13 +606,13 @@ token-ne 是一套自部署的 OpenAI 兼容网关与运营工作台，面向需
 - mock 在首次渲染前安装，覆盖全部 `/api/*`；未覆盖的接口返回结构化错误，禁止回退到真实后端。正式会话引导由 mock 的 `GET /api/auth/me` 满足；正式登录页需要的 `GET /api/auth/config`（`local_login_enabled: true`，OIDC 不可用）与 `POST /api/auth/login`（返回同一演示身份）也必须 mock，否则 `session-expired` 场景无法从登录页回到管理面。OIDC 启动端点必须保持不可用，避免产生 `window.fetch` 无法拦截的文档跳转。
 - demo 写操作只修改内存模型并立即在正式 UI 回显；Inspector 标注 `simulated` 并保留近期变更记录；表单中输入的密钥不回显。
 - demo 是独立构建目标：产物 `web/dist-demo`；不进入 API 镜像，不改变生产 `web/dist` 与 `server/Dockerfile` 的嵌入关系。demo 与生产前端不共用一次构建：两份产物互不相通，且只存在 `web/index.html` 一个入口文档（`noindex`、标题也由 mode 换），差异全部来自 `--mode demo` / 环境变量 / 命令行参数，不得落成第二个 HTML 文件。`base` 不固定在仓库，需要路径前缀的部署在构建时传入，产物资源 URL 始终从同一个 `BASE_URL` 绝对化。
-- 场景是可由正式路由定位的最终子页面或其页内锚点区域，包括创建上游 `/upstreams/new`、编辑上游 `/upstreams/<id>/edit` 和系统 → 模型的价格区 `/system/models#prices`；预设是场景的子项，承载默认填充、mock 劫持等数据，不单独占用路由。Inspector 用两个共享 `Select`（Radix UI）下拉选择器分别选择场景与预设，不得自行实现下拉，不得把场景、预设或数据变体混成一个列表。预设必须区分「获取模型空结果」与「列表空结果」：前者是绑定区请求 `/v1/models` 成功但返回空数组，必须显示明确的空态；后者是绑定区的模型列表尚未获取或为空，必须由独立预设产生；切换预设后必须立即反映到获取结果区，不得只影响下一次请求。
+- 场景是可由正式路由定位的最终子页面或其页内锚点区域，包括创建上游 `/upstreams/new`、上游详情 `/upstreams/<id>/conversations`、上游设置 `/upstreams/<id>/settings` 和系统 → 模型的价格区 `/system/models#prices`；预设是场景的子项，承载默认填充、mock 劫持等数据，不单独占用路由。Inspector 用两个共享 `Select`（Radix UI）下拉选择器分别选择场景与预设，不得自行实现下拉，不得把场景、预设或数据变体混成一个列表。预设必须区分「获取模型空结果」与「列表空结果」：前者是绑定区请求 `/v1/models` 成功但返回空数组，必须显示明确的空态；后者是绑定区的模型列表尚未获取或为空，必须由独立预设产生；切换预设后必须立即反映到获取结果区，不得只影响下一次请求。
 - 页面抽屉/对话框打开时，Inspector 保持在模态遮罩之上；右侧布局移到左侧，不遮挡抽屉，收起 bubble 仍可点击。
 - 场景、预设与可分享状态写入 URL（`demo=<scene>`、`demo_preset=<preset>` 与 `d_*`），切换场景/预设走客户端导航，不整页刷新。正式导航链接只携带路由，因此 demo runtime 必须在每次 location 变化后把 `demo`、`demo_preset` 与全部 `d_*` 重新写回 URL，保证在任何页面刷新或复制链接都保留场景、预设与分享状态；Inspector 的面板布局只存本地，不进入分享链接。
 - demo 站点的 `/` 与全部未知子路径由静态托管回退到 `index.html` 完成深链恢复，不使用重定向；Go 的 SPA 回退不为 demo 增加分支，demo 资源不进入 API 镜像。
 - demo 数据全部为合成数据；不得出现真实凭据、真实上游或代理地址、真实管理员身份或生产用量。
 
-**验收**：不启动任何后端，打开 demo 即可看到总览、会话、记录、分析、运行态、上游与系统页（含系统 → 访问密钥、系统 → 模型的清单、路由、价格）的真实布局；登录页可用演示身份完成本地登录并进入管理面；在 demo 中修改模型或上游会立即在 UI 回显并标记为模拟；`devtools` 网络面板里没有指向真实后端的 `/api/*` 请求；刷新带 `demo=`、`demo_preset=` 与 `d_*` 的 URL 后场景、预设与分享状态保持；刷新创建/编辑上游的路径后仍打开同一整页编辑页面（未保存内容丢失属正常）；生产构建在 `web/src/demo/` 任一模块被 `web/src/main.tsx` 可达时失败，且 `web/dist` 中不存在 `demo-scene-` 前缀的标识；`server/Dockerfile` 不复制 `web/dist-demo`，嵌入目录只有 `dist`，API 镜像中不存在 demo 入口文档或 demo 资源。
+**验收**：不启动任何后端，打开 demo 即可看到总览、会话、记录、分析、运行态、上游与系统页（含系统 → 访问密钥、系统 → 模型的清单、路由、价格）的真实布局；登录页可用演示身份完成本地登录并进入管理面；在 demo 中修改模型或上游会立即在 UI 回显并标记为模拟；`devtools` 网络面板里没有指向真实后端的 `/api/*` 请求；刷新带 `demo=`、`demo_preset=` 与 `d_*` 的 URL 后场景、预设与分享状态保持；刷新创建上游、上游详情各分区或上游设置路径后仍打开同一页面（未保存内容丢失属正常）；生产构建在 `web/src/demo/` 任一模块被 `web/src/main.tsx` 可达时失败，且 `web/dist` 中不存在 `demo-scene-` 前缀的标识；`server/Dockerfile` 不复制 `web/dist-demo`，嵌入目录只有 `dist`，API 镜像中不存在 demo 入口文档或 demo 资源。
 
 ### FR-27 系统功能配置中心
 

@@ -25,7 +25,7 @@
 - `Affinity switch`（亲和切换）：自动精确桶的目标与最近一次实际尝试的上游不一致，且 **Affinity source** 为 `temporary_failover`、`fault_failover` 或 `tier_preference` 的瞬态；下一次终态尝试回到精确桶目标（故障接管或档位偏好切换则为新绑定目标）时结束。
 - `Data freshness`（数据新鲜度）：事件发生到出现在 **Live workspace** 页面之间的时效；以最后事件时间、摄入延迟和连接状态表达。
 - `Live channel`（实时通道）：已认证的单一 SSE 连接，按 topic 下发 snapshot、replay 与 live 更新。
-- Interfaces: `GET /api/events`（SSE）、`GET /internal/v1/live`（core 活跃快照）、`usage_events.prompt_cache_key`、`/live/sessions`、`/live/records`、`/live/analytics`、`/live/operations`、`/`（总览实时范围）、`/upstreams?presentation=live`（上游实时展示形式）前端路由（页面归属见 [`../navigation-ia/SPEC.md`](../navigation-ia/SPEC.md)）、`/live/conversations/:downstreamKeyId/:encodedPromptCacheKey`、`/live/upstreams/:id`、`GET /api/affinity-bindings/{downstream_key_id}/{encodedPromptCacheKey}/requests`、`live.upstream-detail`（上游详情的对话/模型页与 3×4 批量指标）、`live.conversations` 与 `live.upstreams` 的亲和摘要字段、demo runtime 的 `/api/events` mock。
+- Interfaces: `GET /api/events`（SSE）、`GET /internal/v1/live`（core 活跃快照）、`usage_events.prompt_cache_key`、`/live/sessions`、`/live/records`、`/live/analytics`、`/live/operations`、`/`（总览实时范围）、`/upstreams?presentation=live`（上游实时展示形式）前端路由（页面归属见 [`../navigation-ia/SPEC.md`](../navigation-ia/SPEC.md)）、`/live/conversations/:downstreamKeyId/:encodedPromptCacheKey`、`/upstreams/:id/:tab`、`GET /api/affinity-bindings/{downstream_key_id}/{encodedPromptCacheKey}/requests`、`live.upstream-detail`（上游详情的对话/模型页与 3×4 批量指标）、`live.conversations` 与 `live.upstreams` 的亲和摘要字段、demo runtime 的 `/api/events` mock。
 
 ## Requirements
 
@@ -128,16 +128,16 @@
 
 ### REQ-LIVE-010
 
-- **Working set** MUST 以卡片展示：会话键、请求数、成功/失败数、token 分项、费用、首末调用时间、最近活动迷你图与最近调用；MUST NOT 在主信息行展示下游 Key 与模型列表，下游 Key 与模型明细 MUST 在亲和 popover 与详情页可读。
+- **Working set** MUST 以卡片展示：会话键、请求数、失败数（大于 0 时在请求摘要中警示）、结果状态图标（tooltip 带成功/失败数）、token 分项、费用与最近调用槽；MUST NOT 在主信息行展示下游 Key 与模型列表，下游 Key 与模型明细 MUST 在亲和 popover 与详情页可读。
 - 每个涉及模型 MUST 有一个亲和 chip；chip 可见文本 MUST 只显示该模型的 **Effective affinity target** 上游名（重复上游名 MUST 允许），**Affinity switch** 瞬态例外：切换中的 chip MUST 显示 `old → new`，`fault_failover` 显示 `绑定失效 → new`，MUST NOT 只显示新目标而隐去切换；chip MUST 按模型名升序排列，可访问描述（`sr-only` + `aria-describedby`）MUST 带模型名，chip MUST NOT 设置原生 `title`。状态优先级：亲和快照为 `null` 时显示“未知”；`affinity` 为空数组时显示“无亲和信息”；无精确桶且无 fallback 时显示“待分配”；`effective_upstream_name` 为 `null`、目标不可路由或已归档时显示“不可用”，MUST NOT 冒充普通上游名。
 - 会话卡片元数据区 MUST 支持指针悬浮、点击与键盘激活显示 popover；popover MUST 每模型一行，显示模型名、有效目标与 **Affinity switch**；切换 MUST 显示 `old → new`，MUST NOT 在 popover 内使用 chip；目标不可用 MUST 在 popover 说明“不可用”及实际去向（如有切换）。
 - **Affinity switch** MUST 只在自动精确桶的目标与最近一次实际尝试不一致且来源为 `temporary_failover`、`fault_failover` 或 `tier_preference` 时显示；`temporary_failover` MUST 在下一次回到精确桶目标的终态尝试后结束，`tier_preference` MUST 在绑定替换完成或下一次回到新绑定目标的终态尝试后结束，`fault_failover` MUST 在绑定替换完成或下一次回到新绑定目标的终态尝试后结束；前端 MAY 保持最短 3 秒可见以避免闪烁；`fault_failover` MUST 使用“绑定失效 → new”的警示语义，MUST NOT 冒充正常切换；`tier_preference` 使用普通 `old → new` 切换语义；fallback 与 `manual_seed` 是硬约束，MUST NOT 显示切换。
-- 整卡点击 MUST 打开会话详情页；卡片内“更多”按钮 MUST 保留为快捷操作入口，至少提供“亲和”和“复制会话键”；展开最近调用按钮 MUST 阻止卡片导航。`downstream_key_id` 或 `prompt_cache_key` 缺失的会话 MUST NOT 导航、MUST 禁用“亲和”入口，MUST NOT 生成 `/null` 链接。
-- 卡片 MUST 可展开/收起最近调用；MUST 支持按最近调用、费用、Token、创建时间排序；分页 MUST 为 20 条，加载更多上限 100；长列表 MUST 使用虚拟列表，MUST NOT 一次性挂载全部卡片。
+- 整卡点击 MUST 打开会话详情页；卡片内“更多”按钮 MUST 保留为快捷操作入口，至少提供“亲和”和“复制会话键”。`downstream_key_id` 或 `prompt_cache_key` 缺失的会话 MUST NOT 导航、MUST 禁用“亲和”入口，MUST NOT 生成 `/null` 链接。
+- 卡片 MUST 支持按最近调用、费用、Token、创建时间排序；分页 MUST 为 20 条，加载更多上限 100；长列表 MUST 使用虚拟列表，MUST NOT 一次性挂载全部卡片。
 - 无会话时 MUST 说明原因；统计尚未就绪时 MUST 显示 pending，MUST NOT 显示空卡片或零值。
 - 会话 MUST 只来自 **Working set**；离开窗口后 MUST 从实时视图移除，MUST NOT 保留为历史列表。
 - Inputs: 活跃快照、最近完成事件、`prompt_cache_key`、当前亲和绑定快照。
-- Outputs: 可排序、可展开、带每模型亲和 chip 的实时会话卡片。
+- Outputs: 可排序、带每模型亲和 chip 的实时会话卡片。
 - covers: `../../prd.md#fr-28-实时管理界面`
 
 ### REQ-LIVE-011
@@ -173,7 +173,7 @@
 
 - 出站代理运行态 MUST 显示可操作/绑定的出站代理的运行态（`pending|swapping|ready|degraded|disabled`）、有效启用状态、绑定上游数、最近测试结果、最近错误与 5m/1h/24h 直连/代理请求数。
 - 出站代理不可用时 MUST 明确显示受影响上游没有候选；MUST NOT 显示为直连或隐藏绑定。
-- 面板 MUST NOT 提供 Xray 节点管理、订阅导入或测速操作；管理入口属于 `系统 -> 代理`，上游列表展示形式（含编辑页）只保留绑定选择器与跳转链接。
+- 面板 MUST NOT 提供 Xray 节点管理、订阅导入或测速操作；管理入口属于 `系统 -> 代理`，上游设置分区只保留绑定选择器与跳转链接。
 - 每个展示的出站代理 MUST 提供 5m/1h/24h/7d 直连/代理请求趋势；无数据时 MUST 显示空态，MUST NOT 绘制零值趋势。面板最多展示 200 条，并按 degraded、bound、有效启用、其余 profile 的顺序稳定选择；序列化后 MUST 不超过实时单帧字节预算，超出时丢弃末尾档案并返回 `truncated` 计数。
 - Inputs: 出站代理与运行态、用量归属、测试结果。
 - Outputs: 可定位退化出站代理的运行态面板。
@@ -276,9 +276,10 @@
 
 ### REQ-LIVE-025
 
-- 上游界面的实时展示形式 MUST 按上游展示启用状态、出站代理运行态、已启用绑定模型数、最近 5m/1h 请求数、成功/失败数、最后错误、最近测试状态/时间、**Affinity summary** 的对话数、模型列表与每模型有效目标；会话页 MUST NOT 承载上游视图，`work_set=upstreams` MUST 重定向到 `/upstreams?presentation=live`。
-- 上游卡片的亲和对话数 MUST 在 5 分钟工作集快照内按“至少一个模型的有效目标是该上游”的会话去重计数；同一会话 MAY 同时计入多个上游；fallback 算有效目标；无精确桶且无 fallback 的会话 MUST NOT 计入任何上游；模型列表 MUST 取这些会话涉及模型的去重集合，每模型 MUST 带该模型的有效目标与计入会话数（`affinity_targets`）。
-- 点击上游卡片 MUST 打开上游详情页，MUST NOT 再把实时记录就地筛选到该上游；详情页负责对话、模型与记录三类视图。
+- 上游界面的实时展示形式 MUST 只按上游展示启用状态、出站代理运行态、今日用量、在途阶段计数与最近调用；会话页 MUST NOT 承载上游视图，`work_set=upstreams` MUST 重定向到 `/upstreams?presentation=live`。已启用绑定模型数、最近 5m/1h 计数、最后错误、最近测试状态/时间与 **Affinity summary**（对话数、模型列表、每模型有效目标）MUST NOT 在实时卡片上显示，由上游详情页承载；`live.upstreams` 仍按下方契约下发这些字段。
+- 上游卡片 MAY 展示当日用量（请求与成功/失败、成本与失败成本、Token 与缓存命中率）、同 tick 在途阶段计数（活跃快照溢出时载荷携带 `inflight_overflow`，卡片 MUST 将在途计数标为部分下界，MUST NOT 静默少算）与最近 5 分钟最多 4 条调用；这些字段来自既有用量聚合与活跃快照（`live.upstreams` 的 `usage`/`inflight`/`recent`），MUST NOT 据其引入账号池、分组、配额窗口、健康评分或自动轮换语义；`usage` 缺失、`recent` 缺失或被帧预算丢弃时 MUST 显示“未知/不可用”，MUST NOT 显示为零或“没有调用”。
+- `live.upstreams` 的亲和对话数 MUST 在 5 分钟工作集快照内按“至少一个模型的有效目标是该上游”的会话去重计数；同一会话 MAY 同时计入多个上游；fallback 算有效目标；无精确桶且无 fallback 的会话 MUST NOT 计入任何上游；模型列表 MUST 取这些会话涉及模型的去重集合，每模型 MUST 带该模型的有效目标与计入会话数（`affinity_targets`）。
+- 点击上游卡片 MUST 打开上游详情页，MUST NOT 再把实时记录就地筛选到该上游；详情页负责对话、模型、记录、路由与设置五个分区。
 - 不可用字段 MUST 显示“未知”并附年龄，MUST NOT 显示为零或直连。
 - 上游视图 MUST NOT 引入账号池、分组、配额窗口、健康评分或自动轮换字段；MUST 显示手工 **Upstream tier** 与限流冷却剩余时间。
 - Inputs: 上游配置、代理运行态、活跃快照、终态事件、测试结果、5 分钟亲和快照。
@@ -311,8 +312,8 @@
 
 ### REQ-LIVE-028
 
-- 上游详情 MUST 是可由 URL 直接打开的页面，路径 `/live/upstreams/:id`，并 MUST 支持“对话 / 模型 / 记录”三个 URL 可寻址的分区。
-- 对话与模型列表 MUST 只来自 5 分钟工作集亲和快照；对话列表 MUST 一行一个会话并在模型列展示该会话涉及模型；模型列表 MUST 一行一个模型；两者 MUST 使用虚拟列表，并各自独立游标分页（`section=conversations|models`，`limit` 20/50/100）。
+- 上游详情 MUST 是可由 URL 直接打开的页面，路径 `/upstreams/:id/:tab`，并 MUST 支持“对话 / 模型 / 记录 / 路由 / 设置”五个 URL 可寻址的分区；裸 `/upstreams/:id` MUST 重定向到 `conversations`，旧 `/live/upstreams/:id?section=` MUST 重定向到对应分区，设置分区与旧 `/upstreams/:id/edit` 的重定向由 [`../navigation-ia/SPEC.md`](../navigation-ia/SPEC.md) 约束。
+- 对话与模型列表 MUST 只来自 5 分钟工作集亲和快照；对话列表 MUST 一行一个会话并在模型列展示该会话涉及模型；模型列表 MUST 一行一个模型；两者 MUST 使用虚拟列表，并各自独立游标分页（topic 参数 `section=conversations|models`，`limit` 20/50/100）。
 - 对话/模型行的聚合与指标 MUST 只统计实际落到该上游的调用（`usage_events.upstream_id = :id`），MUST NOT 统计该会话切换到其他上游的调用；绑定到该上游但本窗口没有实际调用的会话 MAY 出现，指标 MUST 显示 0 或“—”，MUST NOT 伪造用量。`touched_requests` 是只读请求计数，可包含在本上游尝试后转出的请求；它 MUST NOT 计入 `requests`、Token、费用或延迟聚合，MUST NOT 改变落地口径。
 - 每个对话/模型 MUST 展示 TTFT、上游 TTFB 与总耗时的最近 5 分钟与今日平均值/P95；今日 MUST 按部署业务时区切分，属于独立历史聚合，MUST NOT 进入 5 分钟亲和快照。
 - 指标布局 MUST 主次分明：总耗时为主，TTFT 次之，上游 TTFB 为辅；MUST NOT 用同权重的大数字堆叠。
@@ -430,7 +431,7 @@
 
 ### VER-LIVE-010
 
-- Method: 构造多会话工作集，验证每模型 chip（含重复上游名、`待分配`、可访问描述带模型名、无原生 `title`）、popover、切换瞬态、整卡导航、更多菜单、展开最近调用、四种排序与加载更多至上限；构造超过 50 个会话检查虚拟列表。
+- Method: 构造多会话工作集，验证每模型 chip（含重复上游名、`待分配`、可访问描述带模型名、无原生 `title`）、popover、切换瞬态、整卡导航、更多菜单、四种排序与加载更多至上限；构造超过 50 个会话检查虚拟列表。
 - covers: `REQ-LIVE-010`
 - Pass condition: chip 顺序与模型名一致、重复上游名可区分、`待分配` 有文字且可无障碍读取、切换只在自动 failover 出现、卡片可导航、排序正确、上限 100、离开窗口即移除、DOM 行数有界。
 
