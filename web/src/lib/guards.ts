@@ -3,7 +3,7 @@ import { returnPaths } from "../app/route-paths";
 const routePaths: Record<string, true> = Object.fromEntries(
   returnPaths.map((path) => [path, true as const]),
 );
-// Parameterized routes (e.g. `/upstreams/:upstream_id/edit`) never equal a
+// Parameterized routes (e.g. `/upstreams/:upstream_id/:tab`) never equal a
 // concrete URL; match them as patterns instead of exact keys.
 const routePatterns = returnPaths
   .filter((path) => path.includes(":"))

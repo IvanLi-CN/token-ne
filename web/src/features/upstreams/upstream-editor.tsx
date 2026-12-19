@@ -50,9 +50,10 @@ import {
 export { timeouts } from "./upstream-editor-fields";
 
 /**
- * The create and edit routes are standalone pages; route-level dirty-state
- * protection blocks accidental navigation and releases after a successful save.
- * Handoff popups suppress only the browser unload prompt used for their close.
+ * The create route and the detail settings tab host this editor; route-level
+ * dirty-state protection blocks accidental navigation and releases after a
+ * successful save. Handoff popups suppress only the browser unload prompt used
+ * for their close.
  */
 export function UpstreamFormFrame({
   dirty,
@@ -128,6 +129,7 @@ export function UpstreamEditor({
   initialFetch,
   onSubmitOverride,
   lockConnection = false,
+  stayOpenOnSave = false,
   onClose,
   onSaved,
 }: {
@@ -137,6 +139,8 @@ export function UpstreamEditor({
   initialFetch?: ModelFetchState;
   onSubmitOverride?: (body: UpstreamInput & { api_key: string }) => Promise<void>;
   lockConnection?: boolean;
+  /** Keep the form mounted after a successful save (the settings tab). */
+  stayOpenOnSave?: boolean;
   onClose: () => void;
   onSaved: () => Promise<void>;
 }) {
@@ -332,7 +336,7 @@ export function UpstreamEditor({
       setDirty(false);
       setSaveFailure(null);
       await onSaved();
-      closeEditor();
+      if (!stayOpenOnSave) closeEditor();
     } catch (failure) {
       setError(failure);
     } finally {

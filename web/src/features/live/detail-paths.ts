@@ -43,7 +43,3 @@ export function decodePromptCacheKeySegment(value: string | null | undefined): s
     return null;
   }
 }
-
-export function upstreamDetailPath(upstreamId: string): string {
-  return `/live/upstreams/${encodeURIComponent(upstreamId)}`;
-}

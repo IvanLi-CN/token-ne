@@ -24,8 +24,8 @@ describe("upstream editor navigation protection", () => {
       return response({ data: url === "/api/models" ? [model] : [upstream] });
     });
     setFetch(fetch);
-    const { router } = mountUpstreams("/upstreams/upstream-1/edit");
-    await screen.findByRole("heading", { name: "编辑上游" });
+    const { router } = mountUpstreams("/upstreams/upstream-1/settings");
+    await screen.findByRole("heading", { name: "Primary" });
     fireEvent.click(await screen.findByRole("button", { name: "保存上游" }));
     await screen.findByRole("button", { name: "保存中…" });
 

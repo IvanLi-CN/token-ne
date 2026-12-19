@@ -5,6 +5,7 @@ import { createMemoryRouter, RouterProvider } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { CatalogSyncRun, CatalogView, UpstreamPolicy } from "../../lib/api";
 import { createQueryClient } from "../../lib/query-client";
+import UpstreamDetailPage from "./detail";
 import UpstreamsPage from "./page";
 
 const timestamp = "2026-11-22T00:00:00Z";
@@ -140,7 +141,8 @@ function mount() {
       { path: "/", Component: UpstreamsPage },
       { path: "/upstreams", Component: UpstreamsPage },
       { path: "/upstreams/new", Component: UpstreamsPage },
-      { path: "/upstreams/:upstream_id/edit", Component: UpstreamsPage },
+      { path: "/upstreams/:upstream_id", Component: UpstreamDetailPage },
+      { path: "/upstreams/:upstream_id/:tab", Component: UpstreamDetailPage },
     ],
     { initialEntries: ["/"] },
   );
@@ -440,8 +442,9 @@ describe("upstream model catalog", () => {
       return base()(url, init);
     });
     mount();
-    const edit = await screen.findAllByRole("button", { name: "编辑" });
+    const edit = await screen.findAllByRole("button", { name: "详情" });
     fireEvent.click(edit[0]);
+    fireEvent.click(await screen.findByRole("link", { name: "设置" }));
     await screen.findByRole("region", { name: "路由预览" });
     // The preview's input must not carry `required`: inside the upstream form it
     // would silently block every save while empty.
@@ -482,8 +485,9 @@ describe("upstream model catalog", () => {
       return base()(url, init);
     });
     mount();
-    const edit = await screen.findAllByRole("button", { name: "编辑" });
+    const edit = await screen.findAllByRole("button", { name: "详情" });
     fireEvent.click(edit[0]);
+    fireEvent.click(await screen.findByRole("link", { name: "设置" }));
     await screen.findByLabelText(/provider-example.*档位/);
     fireEvent.click(await screen.findByRole("button", { name: "保存上游" }));
     await screen.findByText("重新加载最新能力");

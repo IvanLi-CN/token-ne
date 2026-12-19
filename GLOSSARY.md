@@ -774,6 +774,14 @@ _Avoid_: Upstreams page, provider page
 **Upstream surface** 中可 URL 寻址的形态，当前为实时、列表与模型；不是 **Live view**。
 _Avoid_: View, tab, mode
 
+**Upstream detail** (上游详情):
+单一上游的页面，路径 `/upstreams/:upstream_id/:tab`；分区依次为对话、模型、记录、路由与设置，不保留独立编辑页。
+_Avoid_: Live upstream page, edit route
+
+**Upstream settings tab** (上游设置分区):
+**Upstream detail** 的最后分区 `/upstreams/:upstream_id/settings`，承载完整上游编辑器与上游作用域模型路由；保存后留在分区并提示下一轮配置快照生效。
+_Avoid_: Edit page, drawer
+
 **Access keys page** (访问密钥):
 系统子导航中的一级页面，页内依次包含系统 API Key 与下游密钥两个区块；两个子项是页内锚点。
 _Avoid_: Keys page, key group

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { MemoryRouter, Route, Routes } from "react-router";
+import { createMemoryRouter, RouterProvider } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createQueryClient } from "../../lib/query-client";
 import type {
@@ -12,13 +12,13 @@ import type {
   UpstreamDetailLatency,
   UpstreamDetailMetrics,
   UpstreamDetailModel,
-} from "./contract";
-import type { LiveStreamOptions, OpenLiveStream } from "./transport";
-import { resetLiveTransport, setLiveTransport } from "./transport";
-import UpstreamDetailPage from "./upstream-detail";
+} from "../live/contract";
+import type { LiveStreamOptions, OpenLiveStream } from "../live/transport";
+import { resetLiveTransport, setLiveTransport } from "../live/transport";
+import UpstreamDetailPage from "./detail";
 
 const UPSTREAM_ID = "demo-scene-upstream-1";
-const UPSTREAM_PATH = `/live/upstreams/${UPSTREAM_ID}`;
+const UPSTREAM_PATH = `/upstreams/demo-scene-upstream-1/conversations`;
 
 function latency(overrides: Partial<UpstreamDetailLatency> = {}): UpstreamDetailLatency {
   return {
@@ -92,6 +92,24 @@ function record(index: number, upstreamId = UPSTREAM_ID): LiveRecord {
     attempt_count: 1,
     duration_ms: 900,
     total_tokens: 300,
+  };
+}
+
+function detailUpstream() {
+  return {
+    id: UPSTREAM_ID,
+    name: "演示上游",
+    kind: "api_key",
+    base_url: "https://upstream.invalid/v1",
+    auth_style: "bearer",
+    enabled: true,
+    tier: "standard",
+    egress_proxy_ids: [],
+    egress_selection: "sticky",
+    capabilities_revision: 7,
+    models: [{ upstream_model_id: "atlas-1", model_id: "demo-scene-atlas", tier: null }],
+    created_at: new Date(RECORD_EPOCH - 60_000).toISOString(),
+    updated_at: new Date(RECORD_EPOCH - 30_000).toISOString(),
   };
 }
 
@@ -169,19 +187,31 @@ function upstreamLive(fixture: DetailFixture = {}): MockLive {
   });
 }
 
-function stubFetch(handlers: { history?: (url: URL) => Response; upstreams?: unknown[] } = {}) {
+function stubFetch(
+  handlers: {
+    history?: (url: URL) => Response;
+    upstreams?: unknown[];
+    onRequest?: (url: URL, init?: RequestInit) => Response | undefined;
+  } = {},
+) {
   const calls: string[] = [];
   vi.stubGlobal(
     "fetch",
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = new URL(String(input), "http://token-ne.invalid");
       calls.push(`${(init?.method ?? "GET").toUpperCase()} ${url.pathname}${url.search}`);
+      const custom = handlers.onRequest?.(url, init);
+      if (custom) return custom;
       if (url.pathname === "/api/upstreams")
         return Response.json({
-          data: handlers.upstreams ?? [{ id: UPSTREAM_ID, name: "演示上游", enabled: true }],
+          data: handlers.upstreams ?? [detailUpstream()],
         });
       if (url.pathname === "/api/requests")
         return handlers.history?.(url) ?? Response.json({ data: [], next_cursor: null });
+      if (url.pathname === "/api/data-plane-settings")
+        return Response.json({ stream_usage_injection: false });
+      if (url.pathname === "/api/upstream-providers")
+        return Response.json({ version: 1, data: [] });
       if (url.pathname === "/api/downstream-keys") return Response.json({ data: [] });
       if (url.pathname === "/api/features") return Response.json({ data: [] });
       return Response.json({ data: [] });
@@ -192,16 +222,20 @@ function stubFetch(handlers: { history?: (url: URL) => Response; upstreams?: unk
 
 function renderUpstream(path: string, live: MockLive) {
   setLiveTransport(live.open);
-  return render(
-    <MemoryRouter initialEntries={[path]}>
-      <QueryClientProvider client={createQueryClient()}>
-        <Routes>
-          <Route path="/live" element={<p>工作集会话列表</p>} />
-          <Route path="/live/upstreams/:upstream_id" element={<UpstreamDetailPage />} />
-        </Routes>
-      </QueryClientProvider>
-    </MemoryRouter>,
+  const router = createMemoryRouter(
+    [
+      { path: "/live", element: <p>工作集会话列表</p> },
+      { path: "/upstreams/:upstream_id", element: <UpstreamDetailPage /> },
+      { path: "/upstreams/:upstream_id/:tab", element: <UpstreamDetailPage /> },
+    ],
+    { initialEntries: [path] },
   );
+  render(
+    <QueryClientProvider client={createQueryClient()}>
+      <RouterProvider router={router} />
+    </QueryClientProvider>,
+  );
+  return router;
 }
 
 function latestTopic(live: MockLive, name: string) {
@@ -222,10 +256,10 @@ describe("upstream detail page", () => {
     expect(await screen.findByRole("heading", { name: "演示上游" })).toBeTruthy();
     expect(screen.queryByText("工作集会话列表")).toBeNull();
     expect(await screen.findByRole("link", { name: "demo-scene-cache-9" })).toBeTruthy();
-    // Back returns to the 上游 grid the card came from, and the label names that
-    // destination instead of the conversation grid (REQ-LIVE-029).
-    const back = screen.getByRole("link", { name: "返回上游运行态" });
-    expect(back.getAttribute("href")).toBe("/upstreams?presentation=live");
+    // A direct deep link has no source state, so back returns to the upstream
+    // list instead of a conversation or live grid (REQ-LIVE-029).
+    const back = screen.getByRole("link", { name: "返回上游列表" });
+    expect(back.getAttribute("href")).toBe("/upstreams?presentation=list");
     expect(screen.getByRole("link", { name: "demo-scene-cache-9" }).getAttribute("href")).toBe(
       "/live/conversations/demo-scene-key-2/demo-scene-cache-9",
     );
@@ -271,10 +305,10 @@ describe("upstream detail page", () => {
     expect(cells[headers.indexOf("模型")].textContent?.trim()).toBe("atlas-1");
   });
 
-  it("addresses 对话 / 模型 / 记录 through the section query", async () => {
+  it("addresses 对话 / 模型 / 记录 through the path tab", async () => {
     const live = upstreamLive();
     const calls = stubFetch();
-    renderUpstream(`${UPSTREAM_PATH}?section=models`, live);
+    const router = renderUpstream(`/upstreams/demo-scene-upstream-1/models`, live);
     expect(await screen.findByRole("heading", { name: "模型" })).toBeTruthy();
     expect(await screen.findByText("atlas-1")).toBeTruthy();
     expect(latestTopic(live, "live.upstream-detail")?.params).toEqual(
@@ -284,12 +318,75 @@ describe("upstream detail page", () => {
     fireEvent.click(screen.getByRole("link", { name: "记录" }));
     expect(await screen.findByRole("heading", { name: "记录" })).toBeTruthy();
     await waitFor(() =>
+      expect(router.state.location.pathname).toBe("/upstreams/demo-scene-upstream-1/records"),
+    );
+    await waitFor(() =>
       expect(
         calls.some((call) => call.startsWith("GET /api/requests?")) &&
           calls.some((call) => call.includes(`upstream=${UPSTREAM_ID}`)),
       ).toBe(true),
     );
     expect(latestTopic(live, "live.records")?.params?.filters).toEqual({ upstream: UPSTREAM_ID });
+
+    fireEvent.click(screen.getByRole("link", { name: "路由" }));
+    expect(await screen.findByRole("heading", { name: "路由轨迹" })).toBeTruthy();
+    await waitFor(() =>
+      expect(router.state.location.pathname).toBe("/upstreams/demo-scene-upstream-1/route"),
+    );
+    expect(
+      await waitFor(() =>
+        expect(
+          calls.some((call) =>
+            call.startsWith(
+              "GET /api/route-traces?upstream_id=demo-scene-upstream-1&scope=terminal&limit=20",
+            ),
+          ),
+        ).toBe(true),
+      ),
+    ).toBeTruthy();
+  });
+
+  it("redirects a bare detail URL to the conversations tab and keeps its query", async () => {
+    const live = upstreamLive();
+    stubFetch();
+    const router = renderUpstream(`/upstreams/demo-scene-upstream-1?scope=touched`, live);
+    expect(await screen.findByRole("heading", { name: "演示上游" })).toBeTruthy();
+    await waitFor(() =>
+      expect(router.state.location.pathname).toBe("/upstreams/demo-scene-upstream-1/conversations"),
+    );
+    expect(router.state.location.search).toBe("?scope=touched");
+  });
+
+  it("renders the unavailable state for an unknown detail tab", async () => {
+    stubFetch();
+    renderUpstream(`/upstreams/demo-scene-upstream-1/bogus`, upstreamLive());
+    expect(await screen.findByText("上游不可用")).toBeTruthy();
+    expect(screen.getByText("该上游详情分区不存在；请从上方分区重新选择。")).toBeTruthy();
+  });
+
+  it("opens the settings tab as the full editor and stays there after saving", async () => {
+    const live = upstreamLive();
+    let savedBody: Record<string, unknown> | undefined;
+    stubFetch({
+      onRequest: (url, init) => {
+        if (url.pathname === `/api/upstreams/${UPSTREAM_ID}` && init?.method === "PUT") {
+          savedBody = JSON.parse(String(init.body));
+          return Response.json({ ...detailUpstream(), ...savedBody });
+        }
+        return undefined;
+      },
+    });
+    const router = renderUpstream(`/upstreams/${UPSTREAM_ID}/settings`, live);
+    expect(await screen.findByRole("heading", { name: "演示上游" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "模型绑定" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: "设置" }).getAttribute("aria-current")).toBe("page");
+    expect(router.state.location.pathname).toBe(`/upstreams/${UPSTREAM_ID}/settings`);
+    fireEvent.change(screen.getByLabelText("名称"), { target: { value: "改名上游" } });
+    fireEvent.click(screen.getByRole("button", { name: "保存上游" }));
+    await waitFor(() => expect(savedBody).toBeDefined());
+    expect(savedBody?.name).toBe("改名上游");
+    expect(await screen.findByText("已保存；配置将在下一轮快照生效。")).toBeTruthy();
+    expect(router.state.location.pathname).toBe(`/upstreams/${UPSTREAM_ID}/settings`);
   });
 
   it("renders the unavailable state for an unknown upstream id", async () => {
@@ -303,7 +400,7 @@ describe("upstream detail page", () => {
 
   it("renders the unavailable state for a malformed upstream id", async () => {
     stubFetch();
-    renderUpstream("/live/upstreams/bad%20id", upstreamLive());
+    renderUpstream("/upstreams/bad%20id/conversations", upstreamLive());
     expect(await screen.findByText("上游不可用")).toBeTruthy();
     expect(screen.getByText("地址里的上游标识无效或缺失。")).toBeTruthy();
   });
@@ -413,7 +510,7 @@ describe("upstream detail page", () => {
   it("counts only calls that actually landed on this upstream", async () => {
     const live = upstreamLive({ tail: [record(1), record(2, "demo-scene-upstream-2")] });
     stubFetch();
-    renderUpstream(`${UPSTREAM_PATH}?section=records`, live);
+    renderUpstream(`/upstreams/demo-scene-upstream-1/records`, live);
     expect(await screen.findByRole("button", { name: "查看实时记录 demo-event-1" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "查看实时记录 demo-event-2" })).toBeNull();
     expect(latestTopic(live, "live.records")?.params?.filters).toEqual({ upstream: UPSTREAM_ID });
@@ -435,7 +532,7 @@ describe("upstream detail page", () => {
           next_cursor: null,
         }),
     });
-    renderUpstream(`${UPSTREAM_PATH}?section=records`, live);
+    renderUpstream(`/upstreams/demo-scene-upstream-1/records`, live);
     expect(await screen.findByRole("heading", { name: "记录" })).toBeTruthy();
     // The stored history carries this page's upstream literally.
     await waitFor(() =>

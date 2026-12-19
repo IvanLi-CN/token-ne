@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
 import { QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { createMemoryRouter, RouterProvider } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createQueryClient } from "../../lib/query-client";
 import type { EgressProxy } from "./api";
+import UpstreamDetailPage from "./detail";
 import UpstreamsPage from "./page";
 
 const timestamp = "2026-11-22T00:00:00Z";
@@ -133,7 +134,8 @@ function mount() {
       { path: "/", Component: UpstreamsPage },
       { path: "/upstreams", Component: UpstreamsPage },
       { path: "/upstreams/new", Component: UpstreamsPage },
-      { path: "/upstreams/:upstream_id/edit", Component: UpstreamsPage },
+      { path: "/upstreams/:upstream_id", Component: UpstreamDetailPage },
+      { path: "/upstreams/:upstream_id/:tab", Component: UpstreamDetailPage },
     ],
     { initialEntries: ["/"] },
   );
@@ -170,9 +172,10 @@ describe("upstreams egress binding", () => {
     expect(screen.getByRole("link", { name: "出站代理" }).getAttribute("href")).toBe(
       "/system/proxy",
     );
-    const [edit] = await screen.findAllByRole("button", { name: "编辑" });
+    const [edit] = await screen.findAllByRole("button", { name: "详情" });
     fireEvent.click(edit);
-    await screen.findByRole("heading", { name: "编辑上游" });
+    fireEvent.click(await screen.findByRole("link", { name: "设置" }));
+    await screen.findByRole("heading", { name: "上游模型绑定" });
     const page = document.querySelector(".upstream-editor-page-frame") as HTMLElement;
     expect(within(page).getByRole("combobox", { name: "出站代理池" })).toBeTruthy();
     const link = within(page).getByRole("link", { name: "系统 → 代理" });
@@ -189,8 +192,9 @@ describe("upstreams egress binding", () => {
       return base()(url, init);
     });
     mount();
-    fireEvent.click((await screen.findAllByRole("button", { name: "编辑" }))[0]);
-    await screen.findByRole("heading", { name: "编辑上游" });
+    fireEvent.click((await screen.findAllByRole("button", { name: "详情" }))[0]);
+    fireEvent.click(await screen.findByRole("link", { name: "设置" }));
+    await screen.findByRole("heading", { name: "上游模型绑定" });
     const page = document.querySelector(".upstream-editor-page-frame") as HTMLElement;
     const picker = within(page).getByRole("combobox", { name: "出站代理池" });
     expect(picker.textContent).toContain("直连");
@@ -201,7 +205,8 @@ describe("upstreams egress binding", () => {
     ).toBeTruthy();
     fireEvent.click(within(page).getByRole("button", { name: "最久未用" }));
     fireEvent.click(within(page).getByRole("button", { name: "保存上游" }));
-    await screen.findByRole("table", { name: "上游列表" });
+    await waitFor(() => expect(body).toBeDefined());
+    expect(screen.queryByRole("table", { name: "上游列表" })).toBeNull();
     expect(body).toMatchObject({ egress_proxy_ids: ["egress-2"], egress_selection: "lru" });
   });
 
@@ -215,15 +220,17 @@ describe("upstreams egress binding", () => {
       return base()(url, init);
     });
     mount();
-    fireEvent.click((await screen.findAllByRole("button", { name: "编辑" }))[0]);
-    await screen.findByRole("heading", { name: "编辑上游" });
+    fireEvent.click((await screen.findAllByRole("button", { name: "详情" }))[0]);
+    fireEvent.click(await screen.findByRole("link", { name: "设置" }));
+    await screen.findByRole("heading", { name: "上游模型绑定" });
     const page = document.querySelector(".upstream-editor-page-frame") as HTMLElement;
     const select = within(page).getByRole("combobox", { name: "上游线协议" });
     expect(select.textContent).toContain("沿用下游");
     fireEvent.click(select);
     fireEvent.click(screen.getByRole("option", { name: "OpenAI Chat Completions" }));
     fireEvent.click(within(page).getByRole("button", { name: "保存上游" }));
-    await screen.findByRole("table", { name: "上游列表" });
+    await waitFor(() => expect(body).toBeDefined());
+    expect(screen.queryByRole("table", { name: "上游列表" })).toBeNull();
     expect(body).toMatchObject({ wire_protocol: "openai_chat_completions" });
   });
 });

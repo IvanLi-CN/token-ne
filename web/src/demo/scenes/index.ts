@@ -57,7 +57,7 @@ export interface SceneDefinition {
   summary: string;
 }
 
-/** Matches `fixtureId("upstream", 0)`; the edit scene needs a concrete URL. */
+/** Matches `fixtureId("upstream", 0)`; the settings scene needs a concrete URL. */
 export const demoUpstreamId = "demo-scene-upstream-1";
 /**
  * Upstream the demo's 5-minute affinity buckets actually target, so the detail
@@ -81,9 +81,9 @@ export const scenes: Record<SceneId, SceneDefinition> = {
   },
   "live-upstream": {
     label: "上游详情",
-    path: `/live/upstreams/${demoDetailUpstreamId}`,
-    match: "/live/upstreams/:upstream_id",
-    summary: "上游详情：对话、模型与记录三个 URL 分区",
+    path: `/upstreams/${demoDetailUpstreamId}/conversations`,
+    match: "/upstreams/:upstream_id/:tab",
+    summary: "上游详情：对话、模型、记录、路由与设置五个 URL 分区",
   },
   requests: {
     label: "记录历史",
@@ -109,10 +109,10 @@ export const scenes: Record<SceneId, SceneDefinition> = {
   },
   "upstreams-new": { label: "创建上游", path: "/upstreams/new", summary: "创建上游页面" },
   "upstreams-edit": {
-    label: "编辑上游",
-    path: `/upstreams/${demoUpstreamId}/edit`,
-    match: "/upstreams/:upstream_id/edit",
-    summary: "编辑上游页面；默认打开演示上游 Atlas",
+    label: "上游设置",
+    path: `/upstreams/${demoUpstreamId}/settings`,
+    match: "/upstreams/:upstream_id/settings",
+    summary: "上游详情的设置分区；默认打开演示上游 Atlas",
   },
   keys: {
     label: "下游密钥",
@@ -521,8 +521,25 @@ export function scenePathMatches(scene: SceneId, pathname: string, hash = ""): b
   if (scene === "keys" && path === "/system/downstream-keys") return true;
   // The HUB handoff page is the same form scene without the list around it.
   if (scene === "upstreams-new" && path === "/upstreams/hub-handoff/new") return true;
+  // The upstream detail page lives at `/upstreams/:upstream_id/:tab` and its
+  // bare `/upstreams/:upstream_id` URL redirects to the conversations tab.
+  // Reserved management paths keep their own scenes.
+  if (scene === "live-upstream") {
+    if (/^\/live\/upstreams\/[^/]+$/.test(path)) return true;
+    if (
+      /^\/upstreams\/[^/]+$/.test(path) &&
+      path !== "/upstreams/new" &&
+      path !== "/upstreams/trash"
+    )
+      return true;
+    // `/settings` and the retired `/edit` belong to the settings scene; the
+    // HUB handoff page shares the same path depth but is not an upstream id.
+    return /^\/upstreams\/(?!hub-handoff\/)[^/]+\/(?!settings$|edit$)[^/]+$/.test(path);
+  }
   if (scene === "upstreams-edit" && /^\/upstreams\/hub-handoff\/[^/]+\/edit$/.test(path))
     return true;
+  // Legacy `/upstreams/:id/edit` redirects to the settings tab.
+  if (scene === "upstreams-edit" && /^\/upstreams\/[^/]+\/edit$/.test(path)) return true;
   const target = sceneTarget(scene);
   if (!matchPath(target.pattern, path)) return false;
   return target.hash ? hash === `#${target.hash}` : true;
@@ -545,5 +562,15 @@ export function sceneForPath(pathname: string, hash = "", search = ""): SceneId 
     for (const [key, value] of target.query) if (params.get(key) !== value) return false;
     return true;
   });
-  return queried ?? sceneIds.find((id) => scenePathMatches(id, pathname, hash));
+  if (queried) return queried;
+  // A route family match (e.g. `/upstreams/:id/:tab`) can overlap a more
+  // specific concrete tab (e.g. `/upstreams/:id/settings`). Prefer the match
+  // with more literal path segments so the specialized scene wins.
+  const specificity = (id: SceneId) =>
+    sceneTarget(id)
+      .pattern.split("/")
+      .filter((part) => part && !part.startsWith(":")).length;
+  return sceneIds
+    .filter((id) => scenePathMatches(id, pathname, hash))
+    .sort((left, right) => specificity(right) - specificity(left))[0];
 }

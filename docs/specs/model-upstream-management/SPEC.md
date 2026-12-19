@@ -269,7 +269,7 @@
 
 ![系统 → 模型 · 清单：主导航不再有 Models/Prices，系统子导航新增模型及清单/路由/价格锚点](./assets/system-models-list.png)
 
-![系统 → 模型 · 路由：锚点定位到全局模型路由卡片；上游作用域仍在上游编辑页维护](./assets/system-models-routes.png)
+![系统 → 模型 · 路由：锚点定位到全局模型路由卡片；上游作用域仍在上游设置分区维护](./assets/system-models-routes.png)
 
 ![系统 → 模型 · 价格：同一页面的价格区，含价格同步开关、价格源、价格档案与报价入口](./assets/system-models-prices.png)
 

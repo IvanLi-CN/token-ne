@@ -344,6 +344,8 @@ describe("live page", () => {
     // place, so its label names the destination (REQ-LIVE-025).
     fireEvent.click(screen.getByRole("button", { name: "打开上游 演示上游 详情" }));
     expect(await screen.findByText("上游详情页")).toBeTruthy();
+    expect(router.state.location.pathname).toBe("/upstreams/demo-upstream-1/conversations");
+    expect(router.state.location.state).toEqual({ upstreamDetailFrom: "live" });
   });
 
   // The routing decision opens its own drawer, and its only way out is the

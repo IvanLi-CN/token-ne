@@ -41,7 +41,9 @@ describe("demo live channel", () => {
     expect(sceneForPath("/live/conversations/demo-scene-key-1/demo-scene-cache-2")).toBe(
       "live-conversation",
     );
-    expect(sceneForPath("/live/upstreams/demo-scene-upstream-3")).toBe("live-upstream");
+    expect(sceneForPath("/upstreams/demo-scene-upstream-3/conversations")).toBe("live-upstream");
+    expect(sceneForPath("/upstreams/demo-scene-upstream-1/settings")).toBe("upstreams-edit");
+    expect(sceneForPath("/upstreams/hub-handoff/new")).toBe("upstreams-new");
     expect(sceneForPath("/live/sessions")).toBe("live");
   });
 

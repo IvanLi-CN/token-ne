@@ -303,6 +303,53 @@ describe("application router", () => {
     expect(router.state.location.pathname).toBe("/upstreams/new");
     expect(document.title).toBe("上游 · Token ne");
   });
+  it("moves the retired upstream edit route to the detail settings tab", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((url: string) =>
+        Promise.resolve(
+          url === "/api/auth/me"
+            ? response(admin)
+            : url.startsWith("/api/upstreams")
+              ? response({ data: [] })
+              : response(admin),
+        ),
+      ),
+    );
+    const router = mount("/upstreams/demo-upstream-1/edit?scope=touched#bindings");
+    await waitFor(() =>
+      expect(router.state.location.pathname).toBe("/upstreams/demo-upstream-1/settings"),
+    );
+    expect(router.state.location.search).toBe("?scope=touched");
+    expect(router.state.location.hash).toBe("#bindings");
+  });
+  it("redirects legacy live upstream detail sections to detail tab paths", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((url: string) =>
+        Promise.resolve(
+          url === "/api/auth/me"
+            ? response(admin)
+            : url.startsWith("/api/upstreams")
+              ? response({ data: [] })
+              : response(admin),
+        ),
+      ),
+    );
+    const router = mount("/live/upstreams/demo-upstream-1?section=models&scope=touched");
+    await waitFor(() =>
+      expect(router.state.location.pathname).toBe("/upstreams/demo-upstream-1/models"),
+    );
+    const params = new URLSearchParams(router.state.location.search);
+    expect(params.get("scope")).toBe("touched");
+    expect(params.get("section")).toBeNull();
+
+    cleanup();
+    const fallback = mount("/live/upstreams/demo-upstream-1");
+    await waitFor(() =>
+      expect(fallback.state.location.pathname).toBe("/upstreams/demo-upstream-1/conversations"),
+    );
+  });
   it("opens the 访问密钥 page and anchors both key sections under it", async () => {
     vi.stubGlobal(
       "fetch",
@@ -499,12 +546,13 @@ describe("shared boundaries", () => {
     expect(pageTitleFor("/upstreams/new")).toBe("上游");
     expect(pageTitleFor("/upstreams/trash")).toBe("上游回收站");
     expect(pageTitleFor("/upstreams/9b39c7da/edit")).toBe("上游");
-    expect(pageTitleFor("/upstreams/9b39c7da")).toBe("页面未找到");
+    expect(pageTitleFor("/upstreams/9b39c7da")).toBe("上游");
+    expect(pageTitleFor("/upstreams/9b39c7da/settings")).toBe("上游");
     expect(pageTitleFor("/live/conversations/demo-key/demo-cache")).toBe("会话");
     expect(pageTitleFor("/live/upstreams/demo-upstream")).toBe("上游");
     expect(mainSectionForPath("/live/conversations/demo-key/demo-cache")?.label).toBe("会话");
     expect(mainSectionForPath("/live/upstreams/demo-upstream")?.label).toBe("上游");
-    expect(mainSectionForPath("/upstreams/9b39c7da")).toBeUndefined();
+    expect(mainSectionForPath("/upstreams/9b39c7da")?.label).toBe("上游");
     expect(pageTitleFor("/system/cores/deployments")).toBe("部署记录");
     expect(pageTitleFor("/system/models")).toBe("模型");
     expect(pageTitleFor("/system/proxy")).toBe("代理");
