@@ -136,7 +136,8 @@ jobs:
           # copies are byte-identical to the entry document.
           for p in requests models upstreams upstreams/new prices price-sync keys login system \
                    system/models system/prices system/cores system/settings \
-                   upstreams/demo-scene-upstream-1/edit; do
+                   upstreams/demo-scene-upstream-1/settings \
+                   upstreams/demo-scene-upstream-3/conversations; do
             cmp -s dist-demo/index.html "dist-demo/${p}/index.html" || {
               echo "missing or diverging route document: ${p}" >&2
               echo "this ref predates the routed-document build; deploy a ref that contains it" >&2

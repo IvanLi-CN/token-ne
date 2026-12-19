@@ -306,7 +306,7 @@ export function FlowView({ runtime }: { runtime: CompanionRuntime }) {
           <div className="tnx-meta">
             <a
               className="tnx-link"
-              href={runtime.openInTokenNe(`/upstreams/${state.upstreamId}/edit`)}
+              href={runtime.openInTokenNe(`/upstreams/${state.upstreamId}/settings`)}
               target="_blank"
               rel="noreferrer noopener"
             >

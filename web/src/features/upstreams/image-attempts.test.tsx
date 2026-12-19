@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { createQueryClient } from "../../lib/query-client";
 import type { DataPlaneSettings } from "../cores/api";
 import type { Upstream } from "./api";
+import UpstreamDetailPage from "./detail";
 import UpstreamsPage from "./page";
 import { buildUpstreamBody } from "./upstream-editor-save";
 
@@ -94,7 +95,8 @@ function mount(entry: string) {
       { path: "/", Component: UpstreamsPage },
       { path: "/upstreams", Component: UpstreamsPage },
       { path: "/upstreams/new", Component: UpstreamsPage },
-      { path: "/upstreams/:upstream_id/edit", Component: UpstreamsPage },
+      { path: "/upstreams/:upstream_id", Component: UpstreamDetailPage },
+      { path: "/upstreams/:upstream_id/:tab", Component: UpstreamDetailPage },
     ],
     { initialEntries: [entry] },
   );
@@ -122,7 +124,7 @@ afterEach(() => {
 describe("upstream image attempt budget", () => {
   it("renders the field with the 1–10 range and the stored value", async () => {
     mock(base());
-    mount("/upstreams/upstream-1/edit");
+    mount("/upstreams/upstream-1/settings");
     const page = await editorPage();
     const field = screen.getByLabelText("生图尝试上限") as HTMLInputElement;
     expect(page.querySelector("form")).toBeTruthy();
@@ -166,7 +168,7 @@ describe("upstream image attempt budget", () => {
       }
       return base()(url, init);
     });
-    mount("/upstreams/upstream-1/edit");
+    mount("/upstreams/upstream-1/settings");
     await editorPage();
     fireEvent.change(screen.getByLabelText("生图尝试上限"), { target: { value: "" } });
     fireEvent.click(screen.getByRole("button", { name: "保存上游" }));
@@ -184,7 +186,7 @@ describe("upstream image attempt budget", () => {
       }
       return base()(url, init);
     });
-    mount("/upstreams/upstream-1/edit");
+    mount("/upstreams/upstream-1/settings");
     await editorPage();
     fireEvent.change(screen.getByLabelText("生图尝试上限"), { target: { value: "10" } });
     fireEvent.click(screen.getByRole("button", { name: "保存上游" }));
@@ -242,7 +244,7 @@ describe("upstream tier control", () => {
       }
       return base()(url, init);
     });
-    mount("/upstreams/upstream-1/edit");
+    mount("/upstreams/upstream-1/settings");
     await editorPage();
     const group = screen.getByRole("group", { name: "上游档位" });
     expect(within(group).getByRole("button", { name: "普通" }).getAttribute("aria-pressed")).toBe(

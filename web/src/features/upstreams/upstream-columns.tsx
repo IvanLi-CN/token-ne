@@ -2,7 +2,7 @@ import * as Popover from "@radix-ui/react-popover";
 import type { UseQueryResult } from "@tanstack/react-query";
 import { ChevronDown } from "lucide-react";
 import { useRef, useState } from "react";
-import type { NavigateFunction } from "react-router";
+import { Link, type NavigateFunction } from "react-router";
 import { ConfirmDialog } from "../../components/confirm-dialog";
 import type { Column } from "../../components/data-table";
 import { Button, StatusBadge } from "../../components/primitives";
@@ -25,6 +25,7 @@ import {
   upstreamsApi,
 } from "./api";
 import { upstreamEgressLabel } from "./egress";
+import { upstreamDetailPath, upstreamDetailSourceState } from "./paths";
 import { tierLabels, tierOptions, tierTones, upstreamTier } from "./tier";
 import { timeouts } from "./upstream-editor";
 
@@ -249,7 +250,13 @@ export function upstreamColumns({
       header: "名称 / 类型",
       cell: (upstream) => (
         <div>
-          <strong>{upstream.name}</strong>
+          <Link
+            to={upstreamDetailPath(upstream.id)}
+            state={upstreamDetailSourceState("list")}
+            className="font-semibold"
+          >
+            {upstream.name}
+          </Link>
           <p className="muted">{upstream.kind}</p>
         </div>
       ),
@@ -350,9 +357,13 @@ export function upstreamColumns({
         <ActionGroup>
           <Button
             variant="secondary"
-            onClick={() => void navigate(`/upstreams/${encodeURIComponent(upstream.id)}/edit`)}
+            onClick={() =>
+              void navigate(upstreamDetailPath(upstream.id), {
+                state: upstreamDetailSourceState("list"),
+              })
+            }
           >
-            编辑
+            详情
           </Button>
           <Button variant="secondary" onClick={() => onCatalog(upstream)}>
             目录与策略

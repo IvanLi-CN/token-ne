@@ -869,7 +869,7 @@ export function ModelRoutesSection({
     <ModelRouteScopePanel
       caption="模型路由（全局）"
       title="模型路由（全局）"
-      description="全局作用域内的规则按列表顺序逐条尝试，第一条命中即生效；未命中任何规则时请求返回 404。上游作用域的规则在上游编辑页维护，未命中时回退到这里。"
+      description="全局作用域内的规则按列表顺序逐条尝试，第一条命中即生效；未命中任何规则时请求返回 404。上游作用域的规则在上游设置分区维护，未命中时回退到这里。"
       scopeUpstreamId={null}
       models={models}
       upstreams={upstreams}

@@ -36,22 +36,23 @@
 | REQ-LIVE-022 | 已实现 | 多实例按 `request_id` 去重、保留 `instance_id`；不可达实例显示 unknown 与心跳年龄且不计活跃；在途/排队/并行会话分别计数。在途包含活跃快照溢出，未知记录不计入实例在途。 |
 | REQ-LIVE-023 | 已实现 | core `/internal/v1/meta` 声明 `live_snapshot`；控制面仅向声明能力的实例请求 `/internal/v1/live`，旧 core 继续服务与上报。 |
 | REQ-LIVE-024 | 已实现 | SSE、快照、详情抽屉、`usage_events`、spool 与请求详情均只含元数据；测试断言无正文。 |
-| REQ-LIVE-025 | 已实现 | 上游实时视图只展示启用状态、出站代理运行态、今日用量（请求/成功/失败、成本/失败成本、Token 与缓存命中率）、同 tick 在途阶段计数与最近 5 分钟最多 4 条调用；活跃快照溢出时载荷携带 `inflight_overflow`，卡片将在途计数以 `+` 标记为部分下界，不静默少算；`usage` 为 `null`、`recent` 缺失或为空/被帧预算丢弃时显示“未知/不可用”而不是零；绑定模型数、最近 5m/1h、最后错误、最近测试与亲和摘要（对话数、模型列表、每模型有效目标）仍按契约下发但由上游详情页承载，不在实时卡片显示；快照不可用时亲和字段为 `null`，点击卡片打开 `/live/upstreams/:id`。 |
+| REQ-LIVE-025 | 已实现 | 上游实时视图只展示启用状态、出站代理运行态、今日用量（请求/成功/失败、成本/失败成本、Token 与缓存命中率）、同 tick 在途阶段计数与最近 5 分钟最多 4 条调用；活跃快照溢出时载荷携带 `inflight_overflow`，卡片将在途计数以 `+` 标记为部分下界，不静默少算；`usage` 为 `null`、`recent` 缺失为空/被帧预算丢弃时显示“未知/不可用”而不是零；绑定模型数、最近 5m/1h、最后错误、最近测试与亲和摘要（对话数、模型列表、每模型有效目标）仍按契约下发但由上游详情页承载，不在实时卡片显示；快照不可用时亲和字段为 `null`，点击卡片打开 `/upstreams/:id/conversations` 并携带运行态来源 state。 |
 | REQ-LIVE-026 | 部分实现 | live hub 每 tick 生成一份 5 分钟工作集亲和快照（`payloads_affinity.go`），按 `(conversation, model)` 解析精确桶→fallback→待分配，并按最近终态尝试的 `affinity_source`、`affinity_upstream_id` 与实际上游 `upstream_id` 推导切换：`temporary_failover` 的 `from` 是绑定目标、`to` 是实际上游，回到绑定即结束；`fault_failover` 的 `from` 为 `affinity_previous_upstream_id`，该列尚未捕获，因此当前为 `null`，前端按“绑定失效 → new”呈现。`live.conversations[].affinity[]`、`live.upstreams.{affinity_conversations,affinity_models,affinity_targets}` 与共享 `captured_at` 已下发，构建失败时这些字段为 `null`（前端显示未知，不显示 0），前端不逐卡请求亲和接口。 Web 侧已按同一 tick 对账：`live.conversations` 与 `live.upstreams` 的 `captured_at` 不一致或任一侧缺失时，上游卡片的亲和计数与 popover 显示未知，不混用两次 tick 的数字。 |
 | REQ-LIVE-027 | 部分实现 | `/live/conversations/:downstream_key_id/:prompt_cache_key` 可深链：工作集状态与卡片统计（离开工作集即停止）、亲和面板（有效目标与切换、纪元、fallback、模型级绑定、待分配）与直接可用的绑定/清除/reset（功能关闭时只读）。scoped 记录首屏 50、游标更早、`occurred_at DESC, event_id DESC`，历史经 `GET /api/affinity-bindings/{key}/{prompt}/requests`（复合 keyset 游标 + `00046` 索引），实时尾部订阅 `live.records`（`filters.downstream_key`）本地匹配、按 `request_id` 去重、100 条上限并标注“可能不完整”。文档级 `no-referrer` 已加；响应头形式的 `Referrer-Policy`、访问日志与审计对原始 key 的脱敏仍待办（属服务端，见 Remaining Gaps）。 归一化键的任意形态都可寻址：键被编码两次、路由再解一层，含字面 `%2F` 的键不再丢失链接；工作集快照 `has_more` 且会话缺席时头部显示未知，不再断言“已离开工作集”。 |
-| REQ-LIVE-028 | 已实现 | `/live/upstreams/:id` 与 `?section=conversations\|models\|records` 可深链、刷新恢复；对话/模型成员来自每 tick 工作集亲和快照，行内与指标只计 `usage_events.upstream_id = :id`（切走的调用不计，无调用显示 0/—）；`live.upstream-detail` 按 section 独立游标（20/50/100）批量返回每页行的 `m5` 与 `today` 六项指标，`today` 用业务时区切分，超帧预算从末尾丢弃并计 `truncated`；记录区复用实时记录行与详情抽屉（实时尾部 + 上游筛选历史）；三张列表均为窗口化；未知或已归档 id 经上游目录判定为显式不可用。 |
-| REQ-LIVE-029 | 部分实现 | 会话/上游详情及其 section 由路径与查询参数唯一指定，刷新、前进/后退与直接粘贴均可恢复；无效或未知 id 显示明确不可用态；卡片与上游卡片点击、“更多 → 亲和”均导航到可寻址页面（原会话亲和抽屉已删除）。实时页的实时记录详情抽屉仍为组件内弹窗，未纳入 URL。 实时页的筛选、会话排序与 KPI/活动/热图/错误/路由窗口已由 URL 承载（默认值不写回），刷新与前后退恢复同一界面；仅实时记录详情抽屉仍为组件内弹窗。 |
+| REQ-LIVE-028 | 已实现 | `/upstreams/:id/:tab`（对话/模型/记录/路由/设置）可深链、刷新恢复；裸 `/upstreams/:id` 重定向到 `conversations`，旧 `/live/upstreams/:id?section=` 与 `/upstreams/:id/edit` 分别重定向到对应分区与设置分区；对话/模型成员来自每 tick 工作集亲和快照，行内与指标只计 `usage_events.upstream_id = :id`（切走的调用不计，无调用显示 0/—）；`live.upstream-detail` 按 section 独立游标（20/50/100）批量返回每页行的 `m5` 与 `today` 六项指标，`today` 用业务时区切分，超帧预算从末尾丢弃并计 `truncated`；记录区复用实时记录行与详情抽屉（实时尾部 + 上游筛选历史）；设置分区承载完整编辑器并保存后停留当前分区；三张列表均为窗口化；未知或已归档 id 经上游目录判定为显式不可用。 |
+| REQ-LIVE-029 | 部分实现 | 会话详情为路径深链，上游详情及其五个分区由路径唯一指定，刷新、前进/后退与直接粘贴均可恢复；无效或未知 id/tab 显示明确不可用态；卡片与上游卡片点击、“更多 → 亲和”均导航到可寻址页面（原会话亲和抽屉已删除）。实时页的实时记录详情抽屉仍为组件内弹窗，未纳入 URL。 实时页的筛选、会话排序与 KPI/活动/热图/错误/路由窗口已由 URL 承载（默认值不写回），刷新与前后退恢复同一界面；仅实时记录详情抽屉仍为组件内弹窗。 |
 | REQ-LIVE-030 | 部分实现 | 会话列表已用 `useWindowVirtualizer` 实现窗口化；实时记录表随页面自然撑高，并用 `DataTable` 的 `windowVirtualization` 按页面窗口挂载行（整表高度=总行高，无内部纵向滚动容器，纵向插入溢出以 `overflow-y: clip` 裁切，行数受 20/50/100 与在途 100 条上限约束）；模型性能表与上游卡片网格已窗口化（上游网格按宿主宽度计算 1/2 列，保留 `aria-setsize`/`aria-posinset`，仅挂载可见行）；路由决策、出站代理与实例列表仍全量渲染。上游详情的对话/模型/记录三张列表与 scoped 记录已窗口化。 |
 | REQ-LIVE-031 | 已实现 | Web 组合 `live.active` + `live.records`：按收到请求时间倒序合并（在途 `started_at`、终态 `occurred_at - duration_ms`）、时间列显示收到时间、阶段与实时耗时、`terminal_only=1` 仅终态、状态筛选强制仅终态、20/50/100 只限终态与在途 100 条上限、暂停冻结行集合但更新已有行、暂停期间仅终态/状态筛选隐藏在途行、未过滤身份集计数、在途抽屉的 hub `unknown` 与终态耗时、终态交接焦点回退；`records-stream.test.ts`、`panels-records.test.tsx`、`page.test.tsx` 覆盖合并/去重/排序/暂停/筛选/URL/抽屉；视觉证据见 `docs/specs/realtime-dashboard/assets/live-records-{inflight-dark,inflight-light,slow-dark}.png`。 |
 | REQ-LIVE-032 | 已实现 | `records-insertion.ts` 以 300ms 间隔逐条放行新行，积压超过 10 条或最旧待放行行等待 1s 时一次性补齐；在途转终态在原位置替换（保留旧行占位到替换行放行），避免闪烁或跳位。`panels-records.tsx` 用 WAAPI FLIP 播放入场与下移，页面滚动补偿、筛选/条数/仅终态切换、暂停恢复、重连快照与 `prefers-reduced-motion` 下瞬时采纳。`DataTable` 的 `stableColumns` 测量表头与可见行内容宽度，变宽立即生效、变窄延迟 1.5s 并以 180ms 过渡完成；状态/来源/TTFT/Token/费用列有宽度下限，总和超出容器时整表横向滚动且不再使用 sticky 操作列，避免压缩或覆盖内容。`engine.ts` 改为墙钟对齐的 500ms 渲染节拍，SSE 帧只更新 payload、不推进 `now`。`records-insertion.test.ts`、`engine.test.ts`、`panels-records.test.tsx` 覆盖；demo `fast`/`slow` preset 与在途生命周期见 `web/src/demo/mock/live.ts`。 |
 
 - Requirement coverage: 25 / 32 已实现；6 部分实现（REQ-LIVE-004、REQ-LIVE-013、REQ-LIVE-026、REQ-LIVE-027、REQ-LIVE-029、REQ-LIVE-030）；1 由 navigation-ia 取代（REQ-LIVE-001）；0 未实现；0 阻塞。
-- Verification commands（本次 REQ-LIVE-032 只触及 Web 与文档）：
-  - `cd web && bun run test` — 74 个测试文件、581 个测试通过。
+- Verification commands（最近一次路由分区改动只触及 Web、扩展链接与文档）：
+  - `cd web && bun run test` — 98 个测试文件、721 个测试通过。
   - `cd web && bun run typecheck` — 通过。
-  - `cd web && bun run lint` — 通过（9 条既有 warning，0 error）。
+  - `cd web && bun run lint` — 通过（18 条既有 warning，0 error）。
   - `cd web && bun run build` — 通过。
   - `cd web && bun run build:demo` — 通过（含 `tsc -b`，产物 `web/dist-demo`）。
+  - `cd web && bunx playwright test e2e/upstream-hub-handoff-page.spec.ts` — 6 个用例通过。
   - `git diff --check` — 通过。
   - `cd core && cargo test` / `cd server && go test ./...` — 本次未改 core/server，未重跑；沿用主题既有记录。
 - Rollout facts:

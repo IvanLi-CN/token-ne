@@ -23,6 +23,7 @@ import { Button } from "../../components/primitives";
 import { Tooltip } from "../../components/tooltip";
 import { displayMoney, displayNumber } from "../overview/usage";
 import { outcomeLabel, outcomeTone } from "../requests/api";
+import { upstreamDetailPath, upstreamDetailSourceState } from "../upstreams/paths";
 import { AdaptiveValue } from "./adaptive-value";
 import type {
   LiveConversation,
@@ -30,9 +31,8 @@ import type {
   LiveUpstreamCard,
   LiveUpstreamRecentInvocation,
 } from "./contract";
-
 import { ConversationAffinitySummary } from "./conversation-affinity-summary";
-import { conversationDetailPath, upstreamDetailPath } from "./detail-paths";
+import { conversationDetailPath } from "./detail-paths";
 import { egressPoolLabel, egressPoolTone } from "./format";
 
 /* */
@@ -543,7 +543,9 @@ export function UpstreamCard({
         type="button"
         className="absolute inset-0 rounded-[16px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[color:var(--primary)]"
         aria-label={`打开上游 ${upstream.name} 详情`}
-        onClick={() => navigate(upstreamDetailPath(upstream.id))}
+        onClick={() =>
+          navigate(upstreamDetailPath(upstream.id), { state: upstreamDetailSourceState("live") })
+        }
       />
       <header className="live-upstream-head">
         <div className="live-upstream-identity">

@@ -26,6 +26,7 @@
 ## Related Changes
 
 - 2026-12-11：一级导航与页面归属迁移到 [`../navigation-ia/SPEC.md`](../navigation-ia/SPEC.md)；`/live` 单页与 `view` 查询参数不再有效，实时通道、面板与时效契约继续由本 spec 承载。
+- 2026-12-19：上游详情由 `/live/upstreams/:id?section=` 迁到 `/upstreams/:id/:tab`（对话/模型/记录/路由/设置），设置分区承载完整编辑器；旧路径重定向到对应分区，见 [ADR 0054](../../adr/0054-upstream-detail-tabs-and-settings.md)。
 
 ## References
 

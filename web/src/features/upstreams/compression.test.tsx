@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { createQueryClient } from "../../lib/query-client";
 import type { DataPlaneSettings } from "../cores/api";
 import type { Upstream } from "./api";
+import UpstreamDetailPage from "./detail";
 import UpstreamsPage from "./page";
 
 const timestamp = "2026-11-22T00:00:00Z";
@@ -91,7 +92,8 @@ function mount(entry: string) {
       { path: "/", Component: UpstreamsPage },
       { path: "/upstreams", Component: UpstreamsPage },
       { path: "/upstreams/new", Component: UpstreamsPage },
-      { path: "/upstreams/:upstream_id/edit", Component: UpstreamsPage },
+      { path: "/upstreams/:upstream_id", Component: UpstreamDetailPage },
+      { path: "/upstreams/:upstream_id/:tab", Component: UpstreamDetailPage },
     ],
     { initialEntries: [entry] },
   );
@@ -166,7 +168,7 @@ describe("upstream request compression", () => {
       }
       return base()(url, init);
     });
-    mount("/upstreams/upstream-1/edit");
+    mount("/upstreams/upstream-1/settings");
     const page = await editorPage();
     await expectPolicy(page, "当前有效策略：gzip + best · 最优（算法上游覆盖，级别全局）。");
     choose("请求压缩算法", "deflate");
@@ -185,7 +187,7 @@ describe("upstream request compression", () => {
       }
       return base()(url, init);
     });
-    mount("/upstreams/upstream-1/edit");
+    mount("/upstreams/upstream-1/settings");
     const page = await editorPage();
     await expectPolicy(page, "当前有效策略：gzip + best · 最优（算法上游覆盖，级别全局）。");
     choose("请求压缩算法", "继承");

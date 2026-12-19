@@ -1,20 +1,14 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Link, useNavigate, useParams, useSearchParams } from "react-router";
+import { Link, Navigate, useLocation, useNavigate, useParams, useSearchParams } from "react-router";
 import { type Column, DataTable } from "../../components/data-table";
 import { Alert, Button, PageHeader, StatusBadge } from "../../components/primitives";
 import { SegmentedSwitch } from "../../components/segmented";
 import { Tooltip } from "../../components/tooltip";
 import { queryKeys } from "../../lib/query-client";
 import { useFeature } from "../features/feature-switch";
-import { displayMoney, displayMs, displayNumber, displayTime } from "../overview/usage";
-import { requestsApi } from "../requests/api";
-import { requestDetailPath } from "../requests/detail-path";
-import { routeTraceApi, routeTraceDisabled, routeTraceErrorMessage } from "../route-trace/api";
-import { RouteTraceList } from "../route-trace/route-trace";
-import { upstreamsApi } from "../upstreams/api";
-import { BackToUpstreams, upstreamWorkSetPath } from "./back-link";
-import { LiveProvider, useLiveTopic } from "./context";
+import { BackToUpstreams, upstreamBackTarget } from "../live/back-link";
+import { LiveProvider, useLiveTopic } from "../live/context";
 import type {
   LiveRecord,
   LiveTopicSpec,
@@ -24,33 +18,32 @@ import type {
   UpstreamDetailMetrics,
   UpstreamDetailModel,
   UpstreamDetailSection,
-} from "./contract";
-import { routeIdIsValid } from "./conversation-detail";
-import { conversationDetailPath } from "./detail-paths";
-import { ScopedRecords } from "./scoped-records";
-import { LiveSection, TopicGate } from "./ui";
+} from "../live/contract";
+import { routeIdIsValid } from "../live/conversation-detail";
+import { conversationDetailPath } from "../live/detail-paths";
+import { ScopedRecords } from "../live/scoped-records";
+import { LiveSection, TopicGate } from "../live/ui";
+import { displayMoney, displayMs, displayNumber, displayTime } from "../overview/usage";
+import { requestsApi } from "../requests/api";
+import { requestDetailPath } from "../requests/detail-path";
+import { routeTraceApi, routeTraceDisabled, routeTraceErrorMessage } from "../route-trace/api";
+import { RouteTraceList } from "../route-trace/route-trace";
+import { type Capability, type Upstream, upstreamsApi } from "./api";
+import type { ModelFetchState } from "./binding-editor";
+import { isUpstreamDetailTab, type UpstreamDetailTab, upstreamDetailPath } from "./paths";
+import { UpstreamEditor } from "./upstream-editor";
 
-/** Visible sections; only the list ones take a `live.upstream-detail` cursor. */
-type UpstreamSection = UpstreamDetailSection | "records" | "route";
-
-const sections: Array<{ id: UpstreamSection; label: string; summary: string }> = [
+const sections: Array<{ id: UpstreamDetailTab; label: string; summary: string }> = [
   { id: "conversations", label: "对话", summary: "工作集里以该上游为有效目标的会话" },
   { id: "models", label: "模型", summary: "这些会话涉及的模型" },
   { id: "records", label: "记录", summary: "该上游的作用域历史与实时尾部" },
   { id: "route", label: "路由", summary: "终态在此或经过此上游的请求尝试链" },
+  { id: "settings", label: "设置", summary: "连接、模型绑定与请求策略；保存后下一轮配置快照生效" },
 ];
 
-function sectionFromParam(value: string | null): UpstreamSection {
-  if (value === "models" || value === "records" || value === "route") return value;
-  return "conversations";
-}
-
-/** A list section is what the topic answers; `记录` has no list of its own. */
-function topicSectionFor(section: UpstreamSection): UpstreamDetailSection {
-  return section === "models" ? "models" : "conversations";
-}
-
 function UnavailableUpstream({ message }: { message: string }) {
+  const { state } = useLocation();
+  const target = upstreamBackTarget(state);
   return (
     <>
       <PageHeader
@@ -61,7 +54,7 @@ function UnavailableUpstream({ message }: { message: string }) {
       <Alert title="上游不可用" tone="warning">
         <p>{message}</p>
         <p>
-          <Link to={upstreamWorkSetPath}>返回上游运行态</Link>
+          <Link to={target.to}>{target.label}</Link>
         </p>
       </Alert>
     </>
@@ -273,14 +266,15 @@ function rowsOf<Row>(pages: Array<CollectedPage<Row>>, rowKey: (row: Row) => str
 }
 
 /**
- * `/live/upstreams/:upstream_id` (REQ-LIVE-028). 对话 and 模型 come from the
+ * `/upstreams/:upstream_id/:tab` (REQ-LIVE-028). 对话 and 模型 come from the
  * `live.upstream-detail` snapshot with their own cursor and limit; 记录 reuses
- * the scoped record list with the upstream filter.
+ * the scoped record list with the upstream filter; 设置 hosts the full editor.
  */
 function UpstreamRouteSection({ upstreamId }: { upstreamId: string }) {
   const [searchParams] = useSearchParams();
   const scope = searchParams.get("scope") === "touched" ? "touched" : "terminal";
   const navigate = useNavigate();
+  const location = useLocation();
   const routeTraceEnabled = useFeature("routing.route_trace")?.value !== false;
   const traces = useQuery({
     queryKey: ["route-traces", "upstream", upstreamId, scope],
@@ -308,14 +302,16 @@ function UpstreamRouteSection({ upstreamId }: { upstreamId: string }) {
     >
       <nav className="live-view-tabs route-scope-tabs" aria-label="上游轨迹口径">
         <Link
-          to="?section=route&scope=terminal"
+          to="?scope=terminal"
+          state={location.state}
           className="live-view-tab"
           aria-current={scope === "terminal" ? "page" : undefined}
         >
           终态在此
         </Link>
         <Link
-          to="?section=route&scope=touched"
+          to="?scope=touched"
+          state={location.state}
           className="live-view-tab"
           aria-current={scope === "touched" ? "page" : undefined}
         >
@@ -340,9 +336,11 @@ function UpstreamRouteSection({ upstreamId }: { upstreamId: string }) {
 }
 
 export default function UpstreamDetailPage() {
-  const params = useParams<{ upstream_id: string }>();
-  const [searchParams] = useSearchParams();
-  const section = sectionFromParam(searchParams.get("section"));
+  const params = useParams<{ upstream_id: string; tab?: string }>();
+  const location = useLocation();
+  const queryClient = useQueryClient();
+  const tabParam = params.tab;
+  const section = isUpstreamDetailTab(tabParam) ? tabParam : null;
   const upstreamId = params.upstream_id ?? "";
   const [listLimit, setListLimit] = useState<20 | 50 | 100>(20);
   const [recordsLimit, setRecordsLimit] = useState<20 | 50 | 100>(50);
@@ -353,8 +351,26 @@ export default function UpstreamDetailPage() {
     enabled: routeIdIsValid(upstreamId),
   });
 
+  // A bare detail URL names no tab; redirect to the canonical 对话 URL and
+  // keep any compatible query (for example the route scope).
+  if (section === null && tabParam === undefined && routeIdIsValid(upstreamId)) {
+    return (
+      <Navigate
+        to={{
+          pathname: upstreamDetailPath(upstreamId),
+          search: location.search,
+          hash: location.hash,
+        }}
+        state={location.state}
+        replace
+      />
+    );
+  }
+
   if (!routeIdIsValid(upstreamId))
     return <UnavailableUpstream message="地址里的上游标识无效或缺失。" />;
+  if (section === null)
+    return <UnavailableUpstream message="该上游详情分区不存在；请从上方分区重新选择。" />;
   if (upstreams.isPending)
     return (
       <>
@@ -372,12 +388,16 @@ export default function UpstreamDetailPage() {
     );
   const upstream = upstreams.data.find((entry) => entry.id === upstreamId);
   if (!upstream) return <UnavailableUpstream message="该上游不存在或已归档，无法定位这个页面。" />;
+  const routeState = location.state as {
+    initialCapabilities?: readonly Capability[];
+    initialFetchState?: ModelFetchState;
+  } | null;
 
   return (
     <>
       <PageHeader
         title={upstream.name}
-        eyebrow="实时 · 上游详情"
+        eyebrow="上游 · 详情"
         description={upstreamId}
         back={<BackToUpstreams />}
       />
@@ -386,7 +406,8 @@ export default function UpstreamDetailPage() {
           {sections.map((entry) => (
             <Tooltip key={entry.id} content={entry.summary} side="bottom">
               <Link
-                to={`?section=${entry.id}`}
+                to={upstreamDetailPath(upstreamId, entry.id)}
+                state={location.state}
                 className="live-view-tab"
                 aria-current={section === entry.id ? "page" : undefined}
               >
@@ -401,23 +422,76 @@ export default function UpstreamDetailPage() {
             ? " · 记录只统计实际落到该上游的调用"
             : section === "route"
               ? " · 轨迹按请求去重；经过口径包含未终态落到该上游的尝试"
-              : " · 对话与模型只覆盖最近 5 分钟工作集，指标只统计实际落到该上游的调用"}
+              : section === "settings"
+                ? " · 修改保存后下一轮配置快照生效；API Key 只写不读"
+                : " · 对话与模型只覆盖最近 5 分钟工作集，指标只统计实际落到该上游的调用"}
         </p>
-        <UpstreamDetailChannel
-          key={`${upstreamId}|${listLimit}`}
-          upstreamId={upstreamId}
-          section={section}
-          limit={listLimit}
-          onLimit={setListLimit}
-          recordsLimit={recordsLimit}
-          onRecordsLimit={setRecordsLimit}
-          hidden={section === "route"}
-        />
+        {section === "settings" ? (
+          <UpstreamSettingsSection
+            key={`${upstream.id}|${location.key}`}
+            upstream={upstream}
+            initialCapabilities={routeState?.initialCapabilities}
+            initialFetch={routeState?.initialFetchState}
+            onSaved={async () => {
+              await queryClient.invalidateQueries({ queryKey: queryKeys.upstreams });
+              await queryClient.invalidateQueries({ queryKey: queryKeys.models });
+            }}
+          />
+        ) : (
+          <UpstreamDetailChannel
+            key={`${upstreamId}|${listLimit}`}
+            upstreamId={upstreamId}
+            section={section}
+            limit={listLimit}
+            onLimit={setListLimit}
+            recordsLimit={recordsLimit}
+            onRecordsLimit={setRecordsLimit}
+            hidden={section === "route"}
+          />
+        )}
         {section === "route" ? <UpstreamRouteSection upstreamId={upstreamId} /> : null}
       </div>
     </>
   );
 }
+
+/** The settings tab is the complete upstream editor; saving stays on the tab. */
+function UpstreamSettingsSection({
+  upstream,
+  initialCapabilities,
+  initialFetch,
+  onSaved,
+}: {
+  upstream: Upstream;
+  initialCapabilities?: readonly Capability[];
+  initialFetch?: ModelFetchState;
+  onSaved: () => Promise<void>;
+}) {
+  const [saveCount, setSaveCount] = useState(0);
+  return (
+    <section className="upstream-detail-settings" aria-label="上游设置">
+      {saveCount > 0 ? (
+        <p role="status" className="text-sm text-[var(--success)]">
+          已保存；配置将在下一轮快照生效。
+        </p>
+      ) : null}
+      <UpstreamEditor
+        key={saveCount}
+        upstream={upstream}
+        initialCapabilities={initialCapabilities}
+        initialFetch={initialFetch}
+        stayOpenOnSave
+        onClose={() => {}}
+        onSaved={async () => {
+          await onSaved();
+          setSaveCount((count) => count + 1);
+        }}
+      />
+    </section>
+  );
+}
+
+type UpstreamLiveTab = Exclude<UpstreamDetailTab, "settings">;
 
 /**
  * The live channel of one upstream at one page size. Remounting on either
@@ -435,7 +509,7 @@ function UpstreamDetailChannel({
   hidden,
 }: {
   upstreamId: string;
-  section: UpstreamSection;
+  section: UpstreamLiveTab;
   limit: 20 | 50 | 100;
   onLimit: (next: 20 | 50 | 100) => void;
   recordsLimit: 20 | 50 | 100;
@@ -446,7 +520,7 @@ function UpstreamDetailChannel({
     conversations: null,
     models: null,
   });
-  const topicSection = topicSectionFor(section);
+  const topicSection: UpstreamDetailSection = section === "models" ? "models" : "conversations";
   const cursor = cursors[topicSection];
   const topics: LiveTopicSpec[] = [
     {
@@ -497,7 +571,7 @@ function UpstreamDetailSections({
   onRecordsLimit,
 }: {
   upstreamId: string;
-  section: UpstreamSection;
+  section: UpstreamLiveTab;
   cursors: Record<UpstreamDetailSection, string | null>;
   listLimit: 20 | 50 | 100;
   onListLimit: (next: 20 | 50 | 100) => void;
@@ -505,6 +579,7 @@ function UpstreamDetailSections({
   recordsLimit: 20 | 50 | 100;
   onRecordsLimit: (next: 20 | 50 | 100) => void;
 }) {
+  const location = useLocation();
   const detail = useLiveTopic("live.upstream-detail");
   const [collection, setCollection] = useState<Collection>(emptyCollection);
   const payloadRef = useRef<LiveUpstreamDetailPayload | undefined>(undefined);
@@ -682,7 +757,9 @@ function UpstreamDetailSections({
               加载更早
             </Button>
             <span className="muted text-xs">{nextCursor ? "游标加载更早的行" : "已到最早"}</span>
-            <Link to="?section=records">查看该上游的记录</Link>
+            <Link to={upstreamDetailPath(upstreamId, "records")} state={location.state}>
+              查看该上游的记录
+            </Link>
           </div>
         </TopicGate>
       </div>

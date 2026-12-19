@@ -6,7 +6,7 @@
 
 - Context: 当前一级导航为 7 项，实时是 `/live` 单页内的五个二级视图（概览/会话/记录/分析/运行态）；请求页与实时记录、统计页与实时分析、上游管理页与实时上游网格分别维护相似界面。owner 要求把实时能力提升到一级导航，同时通过合并相似模块和降级管理模块减少导航层级，并让上游界面支持实时、列表及未来更多展示形式。
 - In scope: 一级导航、页面归属、路由与重定向、共享实时工作区与单 SSE 连接、总览/记录/分析的实时与历史范围、上游界面的实时/列表展示形式与模型展示形式入口（看板行为见 `../upstream-tier-board/SPEC.md`）、系统 → 访问密钥、命令面板/移动抽屉/页面标题、兼容深链、测试与文档。
-- Out of scope: 后端 API、SSE topic 与数据契约变更；请求/响应正文；会话历史检索；上游运行态详情与配置编辑页的合并；列偏好跨模式合并；权限/RBAC；新的实时指标；移动端原生能力。
+- Out of scope: 后端 API、SSE topic 与数据契约变更；请求/响应正文；会话历史检索；列偏好跨模式合并；权限/RBAC；新的实时指标；移动端原生能力。
 
 ## Terms and Interfaces
 
@@ -16,6 +16,7 @@
 - **Records** (记录): 合并 **Live records** 与 **Request log** 的页面；不是 **Request** 的同义词。
 - **Upstream surface** (上游界面): 一级导航“上游”承载的界面；包含运行态与管理，并以 **Presentation** 区分。
 - **Presentation** (展示形式): 上游界面中可 URL 寻址的形态，当前为实时、列表与模型；不是 **Live view**。
+- **Upstream detail** (上游详情): 单一上游的页面，路径 `/upstreams/:upstream_id/:tab`；分区依次为对话、模型、记录、路由与设置。设置分区承载完整配置编辑，不再保留独立编辑页。
 - **Access keys page** (访问密钥): 系统子导航中的一级页面，页内依次包含系统 API Key 与下游密钥两个区块；两个子项是页内锚点。
 - **Downstream keys section** (下游密钥): **Access keys page** 中的下游 Key 管理区块；不是独立页面。
 - Interfaces:
@@ -28,7 +29,8 @@
   - `/system/access-keys`：系统 → 访问密钥（系统 API Key / 下游密钥）。
   - `/system/downstream-keys`：旧路径，重定向到 `/system/access-keys#downstream-keys`。
   - `/live/conversations/:downstream_key_id/:prompt_cache_key`：会话详情。
-  - `/live/upstreams/:upstream_id`：上游运行态详情。
+  - `/upstreams/:upstream_id/:tab`：上游详情；`tab=conversations|models|records|route|settings`，默认 `conversations`。
+  - `/live/upstreams/:upstream_id` 与 `/upstreams/:upstream_id/edit`：旧路径，分别重定向到详情分区与设置分区。
   - `/live/records?mode=history&request=<request_id>`：请求详情深链。
 
 ## Requirements
@@ -49,7 +51,7 @@
 - 总览、会话、记录、分析、运行态与上游 MUST 共用同一个 **Live workspace** layout 与单一 **Live channel**。
 - 在这些一级页面之间切换 MUST NOT 重建 SSE 连接、MUST NOT 丢失当前在途快照。
 - 共享 provider MUST 订阅现有 topic 的并集；新增页面 MUST NOT 要求新增 SSE topic。
-- 会话详情与上游运行态详情 MAY 挂载自己的 topic provider，但 MUST NOT 导致返回一级页面时重建共享连接。
+- 会话详情与上游详情 MAY 挂载自己的 topic provider，但 MUST NOT 导致返回一级页面时重建共享连接。
 - 连接状态与新鲜度 MUST 仍可读；完整数据新鲜度与重连细节仍在运行态页。
 - Inputs: 一级导航切换、现有 SSE topic、详情路由。
 - Outputs: 跨一级导航存活的单连接与在途状态。
@@ -118,15 +120,16 @@
 
 - 上游 MUST 保留为一级导航，位于 `/upstreams`；MUST NOT 与会话合并。
 - 上游界面 MUST 提供 **Presentation**：`presentation=live|list|model`，默认实时；一级导航进入 MUST 使用 `?presentation=live`。
-- 实时展示形式 MUST 复用上游运行态网格：启用状态、代理运行态、绑定模型数、5m/1h 请求与成功/失败、最后错误与最近测试；点击卡片 MUST 进入 `/live/upstreams/:upstream_id`。
-- 列表展示形式 MUST 复用原 Upstreams 管理表：名称、base URL、认证方式、启用、绑定数量、最近测试结果，并保留创建、回收站、同步全部目录、编辑与删除入口；点击行 MUST 进入 `/upstreams/:upstream_id/edit`。
+- 实时展示形式 MUST 复用上游运行态网格：启用状态、代理运行态、绑定模型数、5m/1h 请求与成功/失败、最后错误与最近测试；点击卡片 MUST 进入 `/upstreams/:upstream_id/conversations`。
+- 列表展示形式 MUST 复用原 Upstreams 管理表：名称、base URL、认证方式、启用、绑定数量、最近测试结果，并保留创建、回收站、同步全部目录、详情、目录与策略、档位与归档入口；名称链接与“详情”按钮 MUST 进入 `/upstreams/:upstream_id/conversations`，不再提供独立编辑页。
 - 模型展示形式 MUST 由 `../upstream-tier-board/SPEC.md` 定义：行是系统模型、列是 **Binding tier**，芯片是绑定该模型的上游；拖动 MUST 只改该 `(上游, 系统模型)` 的绑定档位，MUST NOT 在看板内增删绑定。
-- 上游运行态详情 `/live/upstreams/:upstream_id` 的返回 MUST 回到 `/upstreams?presentation=live`；会话详情返回 `/live/sessions`。
-- `/upstreams` 无 `presentation` 时 MUST 重定向到 `?presentation=list`，保留旧管理书签的落点；`/upstreams/new`、`/upstreams/:upstream_id/edit`、`/upstreams/trash` MUST 保持为管理路由。
+- 上游详情 MUST 位于 `/upstreams/:upstream_id/:tab`，分区依次为 `conversations`、`models`、`records`、`route`、`settings`；裸 `/upstreams/:upstream_id` MUST 重定向到 `/upstreams/:upstream_id/conversations`，并保留查询、hash 与 location state；未知 tab MUST 显示明确的不可用状态。
+- 设置分区 MUST 承载完整上游编辑器（连接、请求策略、模型绑定与上游作用域模型路由），保存后 MUST 停留在当前分区并刷新上游与模型目录；实时与列表入口打开的详情返回 MUST 分别回到 `/upstreams?presentation=live` 与 `/upstreams?presentation=list`，直接深链默认返回列表；会话详情返回 `/live/sessions`。
+- `/upstreams` 无 `presentation` 时 MUST 重定向到 `?presentation=list`，保留旧管理书签的落点；`/upstreams/new`、`/upstreams/trash` MUST 保持为管理路由；`/upstreams/:upstream_id/edit` MUST 重定向到 `/upstreams/:upstream_id/settings` 并保留查询、hash 与 state。
 - 展示形式 MUST 写入 URL，刷新、前进/后退与分享 MUST 恢复同一形式；新增展示形式 MUST NOT 改变一级导航，只在上游界面内增加一个可寻址选项。
 - 会话页 MUST NOT 再提供上游子视图；旧 `work_set=upstreams` MUST 重定向到实时展示形式。
 - 命令面板 MUST 提供“上游 / 实时”“上游 / 列表”和“上游 / 模型”三个目的地。
-- 本需求 MUST NOT 把运行态详情与配置编辑页合并为同一页；两者仍是不同路由。
+- 本节 MUST NOT 引入独立的上游编辑路由；设置是详情的 `settings` 分区。
 - Inputs: `presentation`、`live.upstreams`、上游管理 API、旧 `work_set` 参数。
 - Outputs: 一级上游界面、三种展示形式、可恢复 URL 与兼容管理路由。
 - covers: `../../prd.md#fr-12-管理-web`
@@ -159,7 +162,9 @@
   - `/system/downstream-keys` → `/system/access-keys#downstream-keys`
   - `/keys` → `/system/access-keys#downstream-keys`
   - `/upstreams` → `/upstreams?presentation=list`
-- 旧深链 MUST 继续打开同一实体；`/live/conversations/:downstream_key_id/:prompt_cache_key` 与 `/live/upstreams/:upstream_id` MUST 保持可达。
+- `/live/upstreams/:upstream_id` → `/upstreams/:upstream_id/:tab`，`?section=conversations|models|records|route|settings` 映射为对应 tab（缺省 `conversations`），其余查询保留，`section` 移除
+- `/upstreams/:upstream_id/edit` → `/upstreams/:upstream_id/settings`
+- 旧深链 MUST 继续打开同一实体；`/live/conversations/:downstream_key_id/:prompt_cache_key`、`/live/upstreams/:upstream_id` 与 `/upstreams/:upstream_id/edit` MUST 保持可达。
 - 页面标题、返回链接、命令面板与移动抽屉 MUST 使用新目的地；旧标题 MUST NOT 继续出现。
 - 未知路径 MUST 仍显示“页面未找到”，MUST NOT 被重定向到总览。
 - Inputs: 旧 URL、查询参数、路由表。
@@ -170,7 +175,7 @@
 
 - 本主题 MUST NOT 修改后端 API、SSE topic、OpenAPI、数据库 schema 或 core 契约。
 - **Column preference** MUST 继续按 `requests` 与 `live.records` 分区；MUST NOT 把两套偏好合并。
-- 上游运行态详情与配置编辑页 MUST 保持分离；本主题 MUST NOT 引入统一的“上游详情/编辑”页。
+- 上游详情 MUST 采用路径分区，`settings` 分区承载完整编辑；MUST NOT 再保留独立的上游编辑页。
 - 会话 MUST 保持 5 分钟工作集语义；本主题 MUST NOT 增加历史会话检索。
 - 功能开关 MUST NOT 隐藏一级导航、页面、展示形式或重定向。
 - Inputs: 现有前后端契约。
@@ -223,8 +228,8 @@
 
 ### VER-NAV-008
 
-- Method: 渲染 `/upstreams`，切换 `presentation=live|list|model`；访问旧 `/upstreams`、创建/编辑/回收站；点击实时卡片与列表行；确认模型展示形式入口可寻址。
-- Pass condition: 三种展示形式入口与 URL 正确；旧 `/upstreams` 落到列表；管理动作仍可用；卡片进运行态详情、行进编辑页；新增展示形式不改一级导航；看板内容与拖动由 `../upstream-tier-board/SPEC.md` 的 `VER-UTB-007` 与 `VER-UTB-008` 覆盖。
+- Method: 渲染 `/upstreams`，切换 `presentation=live|list|model`；访问旧 `/upstreams`、创建/详情/回收站；点击实时卡片与列表详情入口；确认模型展示形式入口可寻址。
+- Pass condition: 三种展示形式入口与 URL 正确；旧 `/upstreams` 落到列表；管理动作仍可用；实时卡片与列表详情入口都进入 `/upstreams/:upstream_id/conversations`，设置分区承载完整编辑且保存后留在当前分区；旧 `/upstreams/:upstream_id/edit` 与 `/live/upstreams/:upstream_id?section=` 正确重定向；新增展示形式不改一级导航；看板内容与拖动由 `../upstream-tier-board/SPEC.md` 的 `VER-UTB-007` 与 `VER-UTB-008` 覆盖。
 - covers: `REQ-NAV-008`
 
 ### VER-NAV-009
@@ -253,3 +258,4 @@
 - [ADR 0047: 实时记录在前端合并活跃快照与终态记录](../../adr/0047-live-records-merge-active-client-side.md)
 - [ADR 0050: 一级导航收敛为七个目标页](../../adr/0050-top-level-navigation-convergence.md)
 - [ADR 0052: 绑定档位以上游档位为缺省](../../adr/0052-binding-tier-default-and-override.md)
+- [ADR 0054: 上游详情采用路径分区并吸收设置页](../../adr/0054-upstream-detail-tabs-and-settings.md)

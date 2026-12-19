@@ -3,7 +3,9 @@ import { fireEvent, render, screen, within } from "@testing-library/react";
 import type { ComponentType } from "react";
 import { createMemoryRouter, RouterProvider } from "react-router";
 import { vi } from "vitest";
+import { UpstreamEditRedirect } from "../../app/legacy-redirects";
 import { createQueryClient } from "../../lib/query-client";
+import UpstreamDetailPage from "../upstreams/detail";
 import UpstreamsPage from "../upstreams/page";
 
 /** `fetch` as the component sees it, written against plain strings. */
@@ -120,7 +122,9 @@ export function mount(Page: ComponentType) {
       { path: "/", Component: Page },
       { path: "/upstreams", Component: Page },
       { path: "/upstreams/new", Component: Page },
-      { path: "/upstreams/:upstream_id/edit", Component: Page },
+      { path: "/upstreams/:upstream_id/edit", Component: UpstreamEditRedirect },
+      { path: "/upstreams/:upstream_id", Component: UpstreamDetailPage },
+      { path: "/upstreams/:upstream_id/:tab", Component: UpstreamDetailPage },
       { path: "/other", element: <h1>Other</h1> },
     ],
     { initialEntries: ["/"] },
@@ -147,7 +151,9 @@ export function mountUpstreams(path = "/upstreams", state?: unknown) {
     [
       { path: "/upstreams", Component: UpstreamsPage },
       { path: "/upstreams/new", Component: UpstreamsPage },
-      { path: "/upstreams/:upstream_id/edit", Component: UpstreamsPage },
+      { path: "/upstreams/:upstream_id/edit", Component: UpstreamEditRedirect },
+      { path: "/upstreams/:upstream_id", Component: UpstreamDetailPage },
+      { path: "/upstreams/:upstream_id/:tab", Component: UpstreamDetailPage },
       { path: "/other", element: <h1>Other</h1> },
     ],
     { initialEntries: [{ pathname: path, state }] },
