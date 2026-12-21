@@ -11,6 +11,7 @@ export interface ReporterSettings {
 export interface SessionSnapshot {
   sessionId: string;
   title?: string;
+  titleSource?: string;
   cwd?: string;
   model?: string;
   provider?: string;
@@ -29,7 +30,7 @@ export interface ConversationReportBody {
   client_name: "omp";
   client_version: string;
   title?: string;
-  title_source?: "user";
+  title_source?: "user" | "auto";
   cwd?: string;
   project_label?: string;
   parent_session?: string;
@@ -99,7 +100,7 @@ export function buildReport(snapshot: SessionSnapshot, settings: ReporterSetting
   if (snapshot.thinkingLevel) report.thinking_level = snapshot.thinkingLevel;
   if (snapshot.agentKind) report.agent_kind = snapshot.agentKind;
   if (snapshot.agentName) report.agent_name = snapshot.agentName;
-  if (settings.reportTitle && snapshot.title) {
+  if (settings.reportTitle && snapshot.title && snapshot.titleSource === "user") {
     report.title = snapshot.title;
     report.title_source = "user";
   }

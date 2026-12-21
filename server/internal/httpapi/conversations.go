@@ -4,11 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/IvanLi-CN/token-ne/server/internal/store"
 	"github.com/IvanLi-CN/token-ne/server/internal/usage"
@@ -43,6 +45,11 @@ func (a *API) allowConversationReport(keyID string, now time.Time) bool {
 	defer a.reportMu.Unlock()
 	if a.reports == nil {
 		a.reports = map[string]reportWindow{}
+	}
+	for id, window := range a.reports {
+		if now.Sub(window.start) >= time.Minute {
+			delete(a.reports, id)
+		}
 	}
 	w := a.reports[keyID]
 	if w.start.IsZero() || now.Sub(w.start) >= time.Minute {
@@ -96,10 +103,38 @@ func reportString(raw map[string]json.RawMessage, key string, max int) (*string,
 	if len([]rune(s)) > max {
 		return nil, &store.FieldError{Path: key, Reason: "is too long"}
 	}
+	if hasControl(s) {
+		return nil, &store.FieldError{Path: key, Reason: "must not contain control characters"}
+	}
 	if s == "" {
 		return nil, nil
 	}
 	return &s, nil
+}
+
+func hasControl(s string) bool {
+	return strings.ContainsFunc(s, unicode.IsControl)
+}
+
+func validateMetadataContent(value any, path string) *store.FieldError {
+	switch typed := value.(type) {
+	case map[string]any:
+		for key, child := range typed {
+			if conversationContentFields[strings.ToLower(key)] {
+				return &store.FieldError{Path: path + "." + key, Reason: "content fields are not accepted; reports are metadata only"}
+			}
+			if field := validateMetadataContent(child, path+"."+key); field != nil {
+				return field
+			}
+		}
+	case []any:
+		for i, child := range typed {
+			if field := validateMetadataContent(child, fmt.Sprintf("%s[%d]", path, i)); field != nil {
+				return field
+			}
+		}
+	}
+	return nil
 }
 
 func reportTime(raw map[string]json.RawMessage, key string) (*time.Time, error) {
@@ -212,9 +247,12 @@ func decodeConversationReport(r *http.Request) (store.ConversationReport, error)
 		return out, err
 	}
 	if meta, ok := raw["metadata"]; ok && string(meta) != "null" {
-		var obj map[string]json.RawMessage
+		var obj map[string]any
 		if err = json.Unmarshal(meta, &obj); err != nil || obj == nil {
 			return out, &store.FieldError{Path: "metadata", Reason: "must be a JSON object"}
+		}
+		if field := validateMetadataContent(obj, "metadata"); field != nil {
+			return out, field
 		}
 		out.Metadata = append(json.RawMessage(nil), meta...)
 	} else {
@@ -291,7 +329,13 @@ func conversationFilterFromQuery(r *http.Request) (store.ConversationFilter, *st
 		f.Source = raw
 	}
 	f.Model = strings.TrimSpace(q.Get("model"))
+	if hasControl(f.Model) {
+		return f, &store.FieldError{Path: "model", Reason: "must not contain control characters"}
+	}
 	f.Query = strings.TrimSpace(q.Get("q"))
+	if hasControl(f.Query) {
+		return f, &store.FieldError{Path: "q", Reason: "must not contain control characters"}
+	}
 	for _, item := range []struct {
 		key string
 		dst **time.Time
@@ -462,6 +506,14 @@ func (a *API) conversationAffinities(ctx context.Context, list []store.Conversat
 				b := &state.Exacts[j]
 				if b.ResolvedModelID == model && (exact == nil || b.Generation > exact.Generation) {
 					exact = b
+				}
+			}
+			if exact == nil {
+				for j := range state.Exacts {
+					b := &state.Exacts[j]
+					if b.RequestedModel == model && (exact == nil || b.Generation > exact.Generation) {
+						exact = b
+					}
 				}
 			}
 			switch {

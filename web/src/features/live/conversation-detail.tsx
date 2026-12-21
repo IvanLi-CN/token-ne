@@ -494,7 +494,7 @@ function ConversationOmpSection({ affinityKey }: { affinityKey: ConversationAffi
       ) : detail.isError ? (
         notFound ? (
           <p className="muted">
-            该会话没有关联的 OMP 元数据（未安装插件、会话键不同源，或记录已过期）。
+            该会话记录不存在或已超过保留期（会话尚未写入网关、已被清理，或链接无效）。
           </p>
         ) : (
           <Alert title="无法读取 OMP 会话元数据" tone="warning">

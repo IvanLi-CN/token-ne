@@ -45,6 +45,7 @@ describe("buildReport", () => {
       {
         sessionId: SESSION.toUpperCase(),
         title: "Fix login",
+        titleSource: "user",
         cwd: "/Users/ivan/work/token-ne",
         model: "claude-sonnet",
         provider: "anthropic",
@@ -76,6 +77,15 @@ describe("buildReport", () => {
     expect(body?.title).toBeUndefined();
     expect(body?.cwd).toBeUndefined();
     expect(body?.project_label).toBeUndefined();
+  });
+
+  test("omits auto-generated titles even when title reporting is enabled", () => {
+    const body = buildReport(
+      { sessionId: SESSION, title: "Auto summary", titleSource: "auto", status: "active" },
+      settings,
+    );
+    expect(body?.title).toBeUndefined();
+    expect(body?.title_source).toBeUndefined();
   });
 
   test("rejects non-UUID session ids", () => {

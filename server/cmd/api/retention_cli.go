@@ -69,6 +69,24 @@ func retentionCommand(args []string) error {
 	pruneCtx, pruneCancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer pruneCancel()
 	var usage, rollups, audit, rejections int64
+	var conversations, conversationsAdvanced int64
+	conversationDays := cfg.ConversationRetentionDays
+	if conversationDays <= 0 {
+		conversationDays = 30
+	}
+	idleAfter := time.Duration(cfg.ConversationIdleAfterMinutes) * time.Minute
+	if idleAfter <= 0 {
+		idleAfter = 5 * time.Minute
+	}
+	endAfter := time.Duration(cfg.ConversationEndAfterMinutes) * time.Minute
+	if endAfter <= 0 {
+		endAfter = 30 * time.Minute
+	}
+	if advanced, err := repo.AdvanceConversationStatuses(pruneCtx, now, idleAfter, endAfter); err != nil {
+		return fmt.Errorf("advance conversation statuses: %w", err)
+	} else {
+		conversationsAdvanced = advanced
+	}
 	for range maxBatches {
 		u, err := repo.PruneUsage(pruneCtx, now, batch)
 		if err != nil {
@@ -89,15 +107,20 @@ func retentionCommand(args []string) error {
 		if err != nil {
 			return fmt.Errorf("prune route rejections: %w", err)
 		}
+		c, err := repo.PruneConversations(pruneCtx, now.AddDate(0, 0, -conversationDays), batch)
+		if err != nil {
+			return fmt.Errorf("prune conversations: %w", err)
+		}
 		usage += u
 		rollups += rollupCount
 		audit += a
 		rejections += r
-		if u == 0 && rollupCount == 0 && a == 0 && r == 0 {
+		conversations += c
+		if u == 0 && rollupCount == 0 && a == 0 && r == 0 && c == 0 {
 			break
 		}
 	}
-	fmt.Printf("usage_events pruned: %d\nusage_rollups pruned: %d\naudit_events pruned: %d\nroute_rejections pruned: %d\n", usage, rollups, audit, rejections)
+	fmt.Printf("usage_events pruned: %d\nusage_rollups pruned: %d\naudit_events pruned: %d\nroute_rejections pruned: %d\nconversations pruned: %d\nconversations advanced: %d\n", usage, rollups, audit, rejections, conversations, conversationsAdvanced)
 	return nil
 }
 

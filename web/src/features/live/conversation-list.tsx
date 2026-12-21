@@ -38,12 +38,14 @@ function columnCount(width: number) {
 export function ConversationList({
   conversations,
   hasMore,
+  capped = false,
   limit,
   onLoadMore,
   detailSearch = "",
 }: {
   conversations: LiveConversation[];
   hasMore: boolean;
+  capped?: boolean;
   limit: number;
   onLoadMore: () => void;
   detailSearch?: string;
@@ -67,9 +69,12 @@ export function ConversationList({
     update();
     const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(update);
     observer?.observe(host);
+    const bodyObserver = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(update);
+    bodyObserver?.observe(document.body);
     window.addEventListener("resize", update);
     return () => {
       observer?.disconnect();
+      bodyObserver?.disconnect();
       window.removeEventListener("resize", update);
     };
   }, []);
@@ -163,7 +168,7 @@ export function ConversationList({
       </ul>
       <p className="muted text-xs" role="status">
         {conversations.length} 条 · 上限 100
-        {hasMore ? " · 向下滚动继续加载" : " · 已加载全部"}
+        {hasMore ? " · 向下滚动继续加载" : capped ? " · 已达到 100 条上限" : " · 已加载全部"}
       </p>
     </div>
   );

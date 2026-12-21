@@ -3,6 +3,7 @@ package live
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"testing"
 	"time"
 
@@ -66,5 +67,36 @@ func TestSessionsTopicRejectsInvalidParams(t *testing.T) {
 		if spec.paramErr == nil {
 			t.Fatalf("params %s accepted, want invalid_params", raw)
 		}
+	}
+}
+
+func TestSessionsTopicDegradesAffinityToUnknown(t *testing.T) {
+	now := time.Date(2026, 12, 21, 10, 0, 0, 0, time.UTC)
+	last := now.Add(-time.Minute)
+	session := "0193f0c2-7b1a-7c3e-9f00-000000000006"
+	model := "atlas-1"
+	q := &fakeQueries{
+		affinityErr: errors.New("affinity read failed"),
+		conversations: []store.Conversation{{
+			ID: "conv-1", DownstreamKeyID: "key-1", SessionKey: session,
+			Source: "gateway", Models: []string{model}, Model: &model, Status: "active",
+			Requests: 1, SuccessRequests: 1, LastActivityAt: &last,
+			CreatedAt: now, UpdatedAt: now, Metadata: json.RawMessage(`{}`),
+		}},
+	}
+	h := NewHub(Options{Queries: q, Now: func() time.Time { return now }})
+	payload, uerr := h.build(context.Background(), parseSpec("live.sessions", json.RawMessage(`{"limit":20}`)), ActivePayload{})
+	if uerr != nil {
+		t.Fatalf("live.sessions unavailable: %+v", uerr)
+	}
+	var out SessionsPayload
+	if err := json.Unmarshal(payload, &out); err != nil {
+		t.Fatal(err)
+	}
+	if len(out.Conversations) != 1 {
+		t.Fatalf("conversations = %d, want 1", len(out.Conversations))
+	}
+	if out.Conversations[0].Affinity != nil {
+		t.Fatalf("affinity = %+v, want null on affinity read failure", out.Conversations[0].Affinity)
 	}
 }

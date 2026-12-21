@@ -60,4 +60,4 @@
 |usage-rollup|active|后端小时汇总、延迟直方图、断点续跑、迟到小时重算、可配置汇总保留、汇总读面与思考等级统计区已实现；长区间保留期外自动切汇总已验证，PostgreSQL 19 全量通过|`usage-rollup/SPEC.md`|-|网关小时汇总、思考等级维度、幂等重算、清理前保护与长期查询|
 |egress-proxy-pool|active|已实现迁移、控制面、快照门禁、core 选路与冷却、Web 表单与 demo；真实 XP/Xray/Compose 端到端验证待部署环境|`egress-proxy-pool/SPEC.md`|-|上游绑定出站代理池、`sticky`/`lru`/`load_balance` 成员选择、代理侧失败计数与冷却|
 |record-filters|active|已实现；Web 共享筛选栏与 URL 状态、服务端请求/话题参数扩展，本地检查通过|`record-filters/SPEC.md`|-|实时/历史共享筛选条件、结果分类与 HTTP 状态拆分、即时生效与在途过滤|
-|conversation-persistence|active|未开始：仅落地 Spec 与 ADR 0055|`conversation-persistence/SPEC.md`|-|会话持久化实体、网关增量计数、可选 OMP 插件元数据上报、`live.sessions` 持久列表与详情；取代 realtime-dashboard/navigation-ia 的「只在工作集」条款|
+|conversation-persistence|active|已实现核心链路（迁移、摄入计数、报告/列表/详情 API、`live.sessions`、Web、OMP 插件）；真实 PostgreSQL 与实机 OMP 会话验证待完成|`conversation-persistence/SPEC.md`|-|会话持久化实体、网关增量计数、可选 OMP 插件元数据上报、`live.sessions` 持久列表与详情；取代 realtime-dashboard/navigation-ia 的「只在工作集」条款|

@@ -143,7 +143,7 @@
 ### VER-CONV-003
 
 - Method: 报告端点契约测试（scope 缺失/错误、超大请求体、超速率、正文类字段）。
-- covers: `REQ-CONV-003`, `REQ-CONV-011`
+- covers: `REQ-CONV-003`
 - Pass condition: 无 `conversations:write` 返回未授权；超限返回结构化错误且无写入；正文类字段被拒绝；同一 `omp_session_id` 后报覆盖前报。
 
 ### VER-CONV-004
@@ -187,6 +187,12 @@
 - Method: 报告字段白名单与隐私测试（默认标题/路径策略、总开关）。
 - covers: `REQ-CONV-010`
 - Pass condition: 默认只发用户标题与路径基名；关闭开关后不发对应字段；正文类字段不会被构造。
+
+### VER-CONV-011
+
+- Method: 权限边界与脱敏测试（缺少/错误 scope、System API Key 访问读接口、日志/审计检查）。
+- covers: `REQ-CONV-011`
+- Pass condition: 无 `conversations:write` 的报告请求返回未授权；System API Key 访问 `GET /api/conversations` 与详情被拒；管理员会话可读；URL、访问日志与审计中不出现原始敏感字段，会话键脱敏沿用既有约定。
 
 ### VER-CONV-012
 

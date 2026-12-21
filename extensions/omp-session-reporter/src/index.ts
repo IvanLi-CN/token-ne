@@ -14,7 +14,13 @@ type ExtensionContextLike = {
   cwd?: string;
   agent?: { kind?: "main" | "sub"; name?: string; parentId?: string };
   model?: { id?: string; model?: string; provider?: string };
-  sessionManager?: { getSessionId?: () => string; getHeader?: () => Record<string, unknown> };
+  sessionManager?: {
+    getSessionId?: () => string;
+    getCwd?: () => string | undefined;
+    titleSource?: string;
+    getTitleSource?: () => string | undefined;
+    getHeader?: () => Record<string, unknown>;
+  };
   getContextUsage?: () => { tokens?: number; limit?: number; contextWindow?: number } | undefined;
   getContextBreakdown?: () => Promise<Record<string, unknown>> | Record<string, unknown>;
   setInterval?: (fn: () => void, ms: number) => unknown;
@@ -47,6 +53,28 @@ export default function tokenNeSessionReporter(pi: ExtensionApiLike) {
   let startedAt: string | undefined;
   let sessionId = "";
   let queue: ReportQueue | null = null;
+  let latestCtx: ExtensionContextLike | null = null;
+
+  const titleSourceOf = (ctx: ExtensionContextLike): string | undefined => {
+    const direct = ctx.sessionManager?.titleSource ?? ctx.sessionManager?.getTitleSource?.();
+    if (direct) return direct;
+    const header = ctx.sessionManager?.getHeader?.();
+    return typeof header?.titleSource === "string" ? header.titleSource : undefined;
+  };
+
+  const ensureQueue = (): ReportQueue => {
+    if (queue) return queue;
+    queue = createReportQueue({
+      send: (body) => {
+        const current = settings;
+        if (!current?.gatewayUrl || !current.systemApiKey) {
+          return Promise.reject(new Error("token-ne reporter is not configured"));
+        }
+        return sendReport(current.gatewayUrl, current.systemApiKey, body);
+      },
+    });
+    return queue;
+  };
 
   const snapshot = (ctx: ExtensionContextLike, status: SessionSnapshot["status"]): SessionSnapshot => {
     const id = ctx.sessionManager?.getSessionId?.() ?? sessionId;
@@ -58,7 +86,8 @@ export default function tokenNeSessionReporter(pi: ExtensionApiLike) {
     return {
       sessionId: id,
       title: pi.getSessionName?.(),
-      cwd: ctx.cwd,
+      titleSource: titleSourceOf(ctx),
+      cwd: ctx.sessionManager?.getCwd?.() ?? ctx.cwd,
       model: model?.id ?? model?.model,
       provider: model?.provider,
       thinkingLevel: pi.getThinkingLevel?.(),
@@ -76,7 +105,7 @@ export default function tokenNeSessionReporter(pi: ExtensionApiLike) {
   };
 
   const report = (ctx: ExtensionContextLike, status: SessionSnapshot["status"], target: ReportQueue | null = queue) => {
-    if (!settings || !target) return;
+    if (!settings?.gatewayUrl || !settings.systemApiKey || !target) return;
     if (ctx.agent?.kind === "sub") return;
     const body = buildReport(snapshot(ctx, status), settings);
     if (body) target.enqueue(body);
@@ -86,40 +115,56 @@ export default function tokenNeSessionReporter(pi: ExtensionApiLike) {
     startedAt = new Date().toISOString();
     sessionId = ctx.sessionManager?.getSessionId?.() ?? "";
     if (ctx.agent?.kind === "sub") return;
-    settings = await loadSettings(ctx.cwd ?? process.cwd());
+    latestCtx = ctx;
+    settings = await loadSettings(ctx.sessionManager?.getCwd?.() ?? ctx.cwd ?? process.cwd());
     if (!settings.gatewayUrl || !settings.systemApiKey) {
       pi.logger?.debug?.("token-ne reporter: gateway_url or system_api_key is not configured; reporting disabled");
       return;
     }
-    const current = settings;
-    queue = createReportQueue({
-      send: (body) => sendReport(current.gatewayUrl, current.systemApiKey, body),
-    });
+    ensureQueue();
     report(ctx, "active");
-    heartbeat = ctx.setInterval?.(() => report(ctx, "active"), 30_000) ?? null;
+    heartbeat = ctx.setInterval?.(() => {
+      if (latestCtx) report(latestCtx, "active");
+    }, 30_000) ?? null;
   });
 
   pi.on("turn_end", (_event, ctx) => {
+    if (ctx.agent?.kind === "sub") return;
+    latestCtx = ctx;
     report(ctx, "active");
   });
 
   pi.on("agent_end", (_event, ctx) => {
+    if (ctx.agent?.kind === "sub") return;
+    latestCtx = ctx;
     report(ctx, "active");
   });
 
-  pi.on("session_switch", (_event, ctx) => {
+  pi.on("session_switch", async (_event, ctx) => {
     startedAt = new Date().toISOString();
     sessionId = ctx.sessionManager?.getSessionId?.() ?? "";
+    if (ctx.agent?.kind === "sub") return;
+    latestCtx = ctx;
+    settings = await loadSettings(ctx.sessionManager?.getCwd?.() ?? ctx.cwd ?? process.cwd());
+    if (!settings.gatewayUrl || !settings.systemApiKey) return;
+    ensureQueue();
     report(ctx, "active");
   });
 
-  pi.on("session_branch", (_event, ctx) => {
+  pi.on("session_branch", async (_event, ctx) => {
     startedAt = new Date().toISOString();
     sessionId = ctx.sessionManager?.getSessionId?.() ?? "";
+    if (ctx.agent?.kind === "sub") return;
+    latestCtx = ctx;
+    settings = await loadSettings(ctx.sessionManager?.getCwd?.() ?? ctx.cwd ?? process.cwd());
+    if (!settings.gatewayUrl || !settings.systemApiKey) return;
+    ensureQueue();
     report(ctx, "active");
   });
 
   pi.on("session_shutdown", async (_event, ctx) => {
+    if (ctx.agent?.kind === "sub") return;
+    latestCtx = ctx;
     if (heartbeat && ctx.clearTimer) ctx.clearTimer(heartbeat);
     heartbeat = null;
     const current = queue;

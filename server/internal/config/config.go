@@ -304,6 +304,8 @@ func LoadForRetentionCLI() (Config, error) {
 	c.RouteRejectionRetentionDays = 7
 	c.UsageRollupRetentionDays = 0
 	c.ConversationRetentionDays = 30
+	c.ConversationIdleAfterMinutes = 5
+	c.ConversationEndAfterMinutes = 30
 	for _, item := range []struct {
 		name string
 		dst  *int
@@ -314,6 +316,8 @@ func LoadForRetentionCLI() (Config, error) {
 		{"ROUTE_REJECTION_RETENTION_DAYS", &c.RouteRejectionRetentionDays, 1, 3650},
 		{"USAGE_ROLLUP_RETENTION_DAYS", &c.UsageRollupRetentionDays, 0, 36500},
 		{"CONVERSATION_RETENTION_DAYS", &c.ConversationRetentionDays, 1, 3650},
+		{"CONVERSATION_IDLE_AFTER_MINUTES", &c.ConversationIdleAfterMinutes, 1, 1440},
+		{"CONVERSATION_END_AFTER_MINUTES", &c.ConversationEndAfterMinutes, 1, 10080},
 	} {
 		if value, ok := lookup(item.name); ok {
 			n, err := strconv.Atoi(value)
@@ -322,6 +326,9 @@ func LoadForRetentionCLI() (Config, error) {
 			}
 			*item.dst = n
 		}
+	}
+	if c.ConversationEndAfterMinutes <= c.ConversationIdleAfterMinutes {
+		return c, errors.New("CONVERSATION_END_AFTER_MINUTES must be greater than CONVERSATION_IDLE_AFTER_MINUTES")
 	}
 	return c, nil
 }
@@ -395,6 +402,9 @@ func (c Config) Validate() error {
 	}
 	if _, e := businesstime.Normalize(c.Timezone); e != nil {
 		return errors.New("TZ must be an IANA timezone region name")
+	}
+	if c.ConversationEndAfterMinutes <= c.ConversationIdleAfterMinutes {
+		return errors.New("CONVERSATION_END_AFTER_MINUTES must be greater than CONVERSATION_IDLE_AFTER_MINUTES")
 	}
 	return nil
 }

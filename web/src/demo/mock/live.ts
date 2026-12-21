@@ -29,6 +29,7 @@ import type { DemoRuntime } from "../runtime";
 import { demoConversationAffinity, withAffinityCounts } from "./live-affinity";
 import { createDemoInflightTracker, demoPhase } from "./live-inflight";
 import { demoLiveRecords } from "./live-records";
+import { persistentSessionsPayload } from "./live-sessions";
 import { upstreamDetailPage } from "./live-upstream-detail";
 import { type DemoState, fixtureId } from "./state";
 import { rememberedAffinity } from "./transport-affinity";
@@ -684,20 +685,11 @@ function payloadFor(topic: LiveTopicSpec, fixture: LiveFixture, now: number): un
       };
     }
     case "live.sessions": {
-      const limit = typeof params?.limit === "number" ? params.limit : 20;
-      const conversations = fixture.conversations.slice(0, limit).map((conversation) => ({
-        ...conversation,
-        session_key: conversation.prompt_cache_key ?? conversation.key,
-        source: "gateway" as const,
-        status: "active" as const,
-        status_inferred: true,
-        omp: null,
-      }));
-      return {
-        captured_at: fixture.capturedAt,
-        conversations,
-        has_more: fixture.conversations.length > limit,
-      };
+      return persistentSessionsPayload(
+        fixture.conversations,
+        params as Record<string, unknown> | undefined,
+        fixture.capturedAt,
+      );
     }
     case "live.models":
       return { models: fixture.models } satisfies LiveModelsPayload;
@@ -929,6 +921,16 @@ export function createDemoLiveTransport(runtime: DemoRuntime): OpenLiveStream {
           has_more: conversations.length > limitedLimit,
           captured_at: iso(at),
         });
+        const sessionsTopic = options.topics.find((topic) => topic.name === "live.sessions");
+        frame(
+          "live.sessions",
+          "live",
+          persistentSessionsPayload(
+            conversations,
+            sessionsTopic?.params as Record<string, unknown> | undefined,
+            iso(at),
+          ),
+        );
         frame("live.models", "live", {
           models: empty ? [] : makeModels(fixture.records, at),
         } satisfies LiveModelsPayload);

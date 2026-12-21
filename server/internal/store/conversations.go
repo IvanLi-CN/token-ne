@@ -5,6 +5,9 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"math"
+	"math/big"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -149,14 +152,15 @@ type conversationUsageRow struct {
 	FailureRequests     int64     `json:"failure_requests"`
 	CostKnownRequests   int64     `json:"cost_known_requests"`
 	CostUnknownRequests int64     `json:"cost_unknown_requests"`
-	TotalTokens         *int64    `json:"total_tokens"`
-	InputTokens         *int64    `json:"input_tokens"`
-	CachedInputTokens   *int64    `json:"cached_input_tokens"`
-	CacheWriteTokens    *int64    `json:"cache_write_tokens"`
-	OutputTokens        *int64    `json:"output_tokens"`
-	ReasoningTokens     *int64    `json:"reasoning_tokens"`
+	TotalTokens         int64     `json:"total_tokens"`
+	InputTokens         int64     `json:"input_tokens"`
+	CachedInputTokens   int64     `json:"cached_input_tokens"`
+	CacheWriteTokens    int64     `json:"cache_write_tokens"`
+	OutputTokens        int64     `json:"output_tokens"`
+	ReasoningTokens     int64     `json:"reasoning_tokens"`
 	CostUSD             *string   `json:"cost_usd"`
-	OccurredAt          time.Time `json:"occurred_at"`
+	FirstOccurredAt     time.Time `json:"first_occurred_at"`
+	LastOccurredAt      time.Time `json:"last_occurred_at"`
 }
 
 const conversationUpsert = `
@@ -167,7 +171,7 @@ insert into conversations (
  total_tokens, input_tokens, cached_input_tokens, cache_write_tokens, output_tokens, reasoning_tokens, cost_usd
 )
 select e.id, e.downstream_key_id, e.session_key, e.model, coalesce(e.models, '{}'::text[]), 'active',
- e.occurred_at, e.occurred_at, e.occurred_at, e.occurred_at,
+ e.first_occurred_at, e.last_occurred_at, e.first_occurred_at, e.last_occurred_at,
  e.requests, e.success_requests, e.failure_requests, e.cost_known_requests, e.cost_unknown_requests,
  coalesce(e.total_tokens, 0), coalesce(e.input_tokens, 0), coalesce(e.cached_input_tokens, 0),
  coalesce(e.cache_write_tokens, 0), coalesce(e.output_tokens, 0), coalesce(e.reasoning_tokens, 0),
@@ -177,15 +181,15 @@ from jsonb_to_recordset($1::jsonb) as e (
  requests bigint, success_requests bigint, failure_requests bigint,
  cost_known_requests bigint, cost_unknown_requests bigint,
  total_tokens bigint, input_tokens bigint, cached_input_tokens bigint, cache_write_tokens bigint,
- output_tokens bigint, reasoning_tokens bigint, cost_usd numeric(14,6), occurred_at timestamptz
+ output_tokens bigint, reasoning_tokens bigint, cost_usd numeric(14,6),
+ first_occurred_at timestamptz, last_occurred_at timestamptz
 )
 on conflict (downstream_key_id, session_key) do update set
  model = coalesce(excluded.model, conversations.model),
- models = case
-   when coalesce(array_length(excluded.models, 1), 0) = 0 then conversations.models
-   when excluded.models[1] = any(conversations.models) then conversations.models
-   else array_append(conversations.models, excluded.models[1])
- end,
+ models = array(
+   select distinct m from unnest(conversations.models || excluded.models) as m
+   where m is not null and m <> '' order by m
+ ),
  status = 'active',
  ended_at = null,
  started_at = least(conversations.started_at, excluded.started_at),
@@ -217,9 +221,40 @@ func upsertConversationsTx(ctx context.Context, tx pgx.Tx, events []usage.Accept
 	if len(events) == 0 {
 		return nil
 	}
-	rows := make([]conversationUsageRow, 0, len(events))
+	rows, keys, err := buildConversationUsageRows(events)
+	if len(rows) == 0 {
+		return nil
+	}
+	data, err := json.Marshal(rows)
+	if err != nil {
+		return err
+	}
+	if _, err = tx.Exec(ctx, conversationUpsert, data); err != nil {
+		return err
+	}
+	// A plugin may have reported before the first request. Merge the staged
+	// report into rows that have never received metadata yet; later reports
+	// update through SaveConversationReport.
+	return mergeConversationReportsTx(ctx, tx, keys, true)
+}
+
+// buildConversationUsageRows aggregates events by their durable conversation
+// key before the single INSERT ... ON CONFLICT statement. PostgreSQL rejects a
+// command that affects the same conflict key twice, so one usage batch with
+// several events for one conversation must produce exactly one row.
+func buildConversationUsageRows(events []usage.AcceptedEvent) ([]conversationUsageRow, []string, error) {
+	type aggregate struct {
+		row     conversationUsageRow
+		first   time.Time
+		last    time.Time
+		modelAt time.Time
+		models  map[string]bool
+		cost    *big.Rat
+		hasCost bool
+	}
+	aggregates := make(map[string]*aggregate, len(events))
 	keys := make([]string, 0, len(events))
-	seen := map[string]bool{}
+	keySeen := map[string]bool{}
 	for _, obs := range events {
 		e := obs.Event
 		if e.DownstreamKeyID == nil || strings.TrimSpace(*e.DownstreamKeyID) == "" {
@@ -236,6 +271,32 @@ func upsertConversationsTx(ctx context.Context, tx pgx.Tx, events []usage.Accept
 		if model == nil || strings.TrimSpace(*model) == "" {
 			model = e.RequestedModel
 		}
+		occurred := e.OccurredAt.UTC()
+		key := *e.DownstreamKeyID + "\x00" + *prompt
+		agg := aggregates[key]
+		if agg == nil {
+			agg = &aggregate{
+				row: conversationUsageRow{
+					ID: uuid.NewString(), DownstreamKeyID: *e.DownstreamKeyID, SessionKey: *prompt,
+				},
+				first: occurred, last: occurred, models: map[string]bool{},
+			}
+			aggregates[key] = agg
+		}
+		if occurred.Before(agg.first) {
+			agg.first = occurred
+		}
+		if occurred.After(agg.last) {
+			agg.last = occurred
+		}
+		if model != nil && strings.TrimSpace(*model) != "" {
+			agg.models[*model] = true
+			if agg.row.Model == nil || occurred.After(agg.modelAt) {
+				m := *model
+				agg.row.Model = &m
+				agg.modelAt = occurred
+			}
+		}
 		success := int64(0)
 		if e.Outcome == "success" {
 			success = 1
@@ -243,39 +304,62 @@ func upsertConversationsTx(ctx context.Context, tx pgx.Tx, events []usage.Accept
 		known := int64(0)
 		if obs.Cost != nil {
 			known = 1
+			cost, ok := new(big.Rat).SetString(strings.TrimSpace(*obs.Cost))
+			if !ok {
+				return nil, nil, fmt.Errorf("invalid conversation cost_usd %q", *obs.Cost)
+			}
+			if agg.cost == nil {
+				agg.cost = new(big.Rat)
+			}
+			agg.cost.Add(agg.cost, cost)
+			agg.hasCost = true
 		}
-		models := []string{}
-		if model != nil && strings.TrimSpace(*model) != "" {
-			models = append(models, *model)
-		}
-		rows = append(rows, conversationUsageRow{
-			ID: uuid.NewString(), DownstreamKeyID: *e.DownstreamKeyID, SessionKey: *prompt,
-			Model: model, Models: models,
-			Requests: 1, SuccessRequests: success, FailureRequests: 1 - success,
-			CostKnownRequests: known, CostUnknownRequests: 1 - known,
-			TotalTokens: e.TotalTokens, InputTokens: e.InputTokens, CachedInputTokens: e.CachedInputTokens,
-			CacheWriteTokens: e.CacheWriteTokens, OutputTokens: e.OutputTokens, ReasoningTokens: e.ReasoningTokens,
-			CostUSD: obs.Cost, OccurredAt: e.OccurredAt.UTC(),
-		})
-		if !seen[*prompt] {
-			seen[*prompt] = true
+		agg.row.Requests++
+		agg.row.SuccessRequests += success
+		agg.row.FailureRequests += 1 - success
+		agg.row.CostKnownRequests += known
+		agg.row.CostUnknownRequests += 1 - known
+		agg.row.TotalTokens += int64Value(e.TotalTokens)
+		agg.row.InputTokens += int64Value(e.InputTokens)
+		agg.row.CachedInputTokens += int64Value(e.CachedInputTokens)
+		agg.row.CacheWriteTokens += int64Value(e.CacheWriteTokens)
+		agg.row.OutputTokens += int64Value(e.OutputTokens)
+		agg.row.ReasoningTokens += int64Value(e.ReasoningTokens)
+		if !keySeen[*prompt] {
+			keySeen[*prompt] = true
 			keys = append(keys, *prompt)
 		}
 	}
-	if len(rows) == 0 {
-		return nil
+	rows := make([]conversationUsageRow, 0, len(aggregates))
+	for _, agg := range aggregates {
+		row := agg.row
+		row.FirstOccurredAt = agg.first
+		row.LastOccurredAt = agg.last
+		row.Models = make([]string, 0, len(agg.models))
+		for model := range agg.models {
+			row.Models = append(row.Models, model)
+		}
+		sort.Strings(row.Models)
+		if agg.hasCost {
+			value := agg.cost.FloatString(6)
+			row.CostUSD = &value
+		}
+		rows = append(rows, row)
 	}
-	data, err := json.Marshal(rows)
-	if err != nil {
-		return err
+	sort.Slice(rows, func(i, j int) bool {
+		if rows[i].DownstreamKeyID != rows[j].DownstreamKeyID {
+			return rows[i].DownstreamKeyID < rows[j].DownstreamKeyID
+		}
+		return rows[i].SessionKey < rows[j].SessionKey
+	})
+	return rows, keys, nil
+}
+
+func int64Value(v *int64) int64 {
+	if v == nil {
+		return 0
 	}
-	if _, err = tx.Exec(ctx, conversationUpsert, data); err != nil {
-		return err
-	}
-	// A plugin may have reported before the first request. Merge the staged
-	// report into rows that have never received metadata yet; later reports
-	// update through SaveConversationReport.
-	return mergeConversationReportsTx(ctx, tx, keys, true)
+	return *v
 }
 
 func mergeConversationReportsTx(ctx context.Context, tx pgx.Tx, sessionKeys []string, onlyStaged bool) error {
@@ -308,16 +392,16 @@ set source = 'omp',
    else array_append(c.models, r.model)
  end,
  status = case
-   when c.last_request_at is not null and (r.last_activity_at is null or c.last_request_at > r.last_activity_at) then 'active'
+   when c.last_request_at is not null and c.last_request_at > coalesce(r.last_activity_at, r.reported_at) then 'active'
    else r.status
  end,
  ended_at = case
-   when c.last_request_at is not null and (r.last_activity_at is null or c.last_request_at > r.last_activity_at) then null
+   when c.last_request_at is not null and c.last_request_at > coalesce(r.last_activity_at, r.reported_at) then null
    when r.status = 'ended' then coalesce(r.ended_at, c.ended_at, r.reported_at)
    else null
  end,
  started_at = least(c.started_at, r.started_at),
- last_activity_at = greatest(c.last_activity_at, r.last_activity_at, c.last_request_at),
+ last_activity_at = greatest(c.last_activity_at, r.last_activity_at, r.reported_at, c.last_request_at),
  metadata = c.metadata || r.metadata,
  plugin_reported_at = r.reported_at,
  updated_at = now()
@@ -455,7 +539,11 @@ func (s *Store) Conversations(ctx context.Context, f ConversationFilter) (Conver
 			v := arg(n)
 			where = append(where, "(total_tokens, id) < ("+v+"::bigint, "+idArg+"::uuid)")
 		case "cost":
-			v := arg(cursor.Value)
+			value, e := strconv.ParseFloat(cursor.Value, 64)
+			if e != nil || math.IsNaN(value) || math.IsInf(value, 0) {
+				return ConversationPage{}, invalidConversationCursor()
+			}
+			v := arg(strconv.FormatFloat(value, 'f', -1, 64))
 			where = append(where, "(coalesce(cost_usd, -1), id) < ("+v+"::numeric, "+idArg+"::uuid)")
 		default:
 			return ConversationPage{}, &FieldError{Path: "sort", Reason: "must be last_activity, cost, tokens or created_at"}
@@ -570,7 +658,7 @@ func (s *Store) PruneConversations(ctx context.Context, cutoff time.Time, limit 
 delete from conversations where id in (
  select id from conversations
  where coalesce(last_activity_at, created_at) < $1
- order by coalesce(last_activity_at, created_at) limit $2
+ order by coalesce(last_activity_at, created_at) limit $2 for update skip locked
 )`, cutoff, limit)
 	if err != nil {
 		return 0, normalize(err)
@@ -578,7 +666,8 @@ delete from conversations where id in (
 	total += tag.RowsAffected()
 	tag, err = s.Pool.Exec(ctx, `
 delete from conversation_reports where omp_session_id in (
- select omp_session_id from conversation_reports where reported_at < $1 limit $2
+ select omp_session_id from conversation_reports where reported_at < $1
+ order by reported_at limit $2 for update skip locked
 )`, cutoff, limit)
 	if err != nil {
 		return total, normalize(err)

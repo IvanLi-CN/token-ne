@@ -25,7 +25,7 @@ function makeCtx(overrides: Record<string, unknown> = {}) {
   const cleared: unknown[] = [];
   const ctx: Record<string, unknown> = {
     cwd: "/work/project",
-    sessionManager: { getSessionId: () => SESSION },
+    sessionManager: { getSessionId: () => SESSION, titleSource: "user" },
     model: { id: "atlas-1", provider: "token-ne" },
     getContextUsage: () => ({ tokens: 1200, limit: 200000 }),
     setInterval: (fn: () => void, ms: number) => {
@@ -181,5 +181,45 @@ describe("token-ne OMP extension handlers", () => {
     const statuses = sent.map((item) => item.body.status);
     expect(statuses.filter((status) => status === "active").length).toBeGreaterThanOrEqual(3);
     expect(statuses[statuses.length - 1]).toBe("ended");
+  });
+
+  test("omits auto-generated titles from reports", async () => {
+    const { invoke } = setup();
+    const { ctx } = makeCtx({
+      sessionManager: { getSessionId: () => SESSION, titleSource: "auto" },
+    });
+    await invoke("session_start", ctx);
+    await invoke("session_shutdown", ctx);
+    expect(sent[0]?.body.title).toBeUndefined();
+    expect(sent[0]?.body.title_source).toBeUndefined();
+  });
+
+  test("uses the switched context for heartbeats and reloads project settings", async () => {
+    const { invoke } = setup();
+    const { ctx, intervals } = makeCtx();
+    await invoke("session_start", ctx);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    settingsRecord = {
+      gateway_url: "https://other-gateway.example.com",
+      system_api_key: "tn_other",
+      report_title: true,
+      report_cwd: true,
+    };
+    const nextSession = "0193f0c2-7b1a-7c3e-9f00-000000000007";
+    const nextCtx = makeCtx({
+      cwd: "/work/other-project",
+      sessionManager: { getSessionId: () => nextSession, titleSource: "user" },
+    }).ctx;
+    await invoke("session_switch", nextCtx);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    intervals[0]?.fn();
+    await invoke("session_shutdown", nextCtx);
+    const switched = sent.filter((item) => item.body.omp_session_id === nextSession);
+    expect(switched.length).toBeGreaterThanOrEqual(2);
+    for (const item of switched) {
+      expect(item.body.cwd).toBe("other-project");
+      expect(item.url).toBe("https://other-gateway.example.com/api/conversation-reports");
+      expect(item.authorization).toBe("Bearer tn_other");
+    }
   });
 });

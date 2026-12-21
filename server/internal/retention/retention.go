@@ -159,6 +159,7 @@ func (s *Service) runOnce(ctx context.Context, trigger string, audit store.Audit
 	var conversationsAdvanced int64
 	batches := 0
 	var firstErr error
+	var statusErr error
 	if rollupErr != nil {
 		firstErr = fmt.Errorf("rollup usage before prune: %w", rollupErr)
 	}
@@ -173,7 +174,7 @@ func (s *Service) runOnce(ctx context.Context, trigger string, audit store.Audit
 		}
 		advanced, err := s.Store.AdvanceConversationStatuses(ctx, now, idleAfter, endAfter)
 		if err != nil {
-			firstErr = fmt.Errorf("advance conversation statuses: %w", err)
+			statusErr = fmt.Errorf("advance conversation statuses: %w", err)
 		} else {
 			conversationsAdvanced = advanced
 		}
@@ -226,6 +227,13 @@ func (s *Service) runOnce(ctx context.Context, trigger string, audit store.Audit
 		batches++
 		if usage == 0 && rollupCount == 0 && auditCount == 0 && rejectionCount == 0 && conversationCount == 0 {
 			break
+		}
+	}
+	if statusErr != nil {
+		if firstErr == nil {
+			firstErr = statusErr
+		} else {
+			firstErr = errors.Join(firstErr, statusErr)
 		}
 	}
 

@@ -97,6 +97,19 @@
   color: var(--live-tone-primary);
   font-family: var(--mono);
 }
+.live-badge {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid color-mix(in oklab, var(--live-tone-primary) 26%, transparent);
+  border-radius: 999px;
+  padding: 1px 7px;
+  background: color-mix(in oklab, var(--live-tone-primary) 8%, transparent);
+  color: var(--live-tone-primary);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.4;
+  white-space: nowrap;
+}
 
 /* Shared status and timing readouts. */
 .live-status-icon {

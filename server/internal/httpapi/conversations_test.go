@@ -149,6 +149,17 @@ func TestConversationReportRequiresScopedSystemKeyAndRejectsContent(t *testing.T
 		t.Fatalf("content field: %d %s", w.Code, w.Body.String())
 	}
 
+	// Nested content fields under metadata are refused as well.
+	nested := `{"omp_session_id":"` + session + `","metadata":{"prompt":"secret"}}`
+	r = httptest.NewRequest("POST", "/api/conversation-reports", strings.NewReader(nested))
+	r.Header.Set("Authorization", "Bearer "+key.Plaintext)
+	r.Header.Set("Content-Type", "application/json")
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	if w.Code != 422 || !strings.Contains(w.Body.String(), "metadata.prompt") {
+		t.Fatalf("nested content field: %d %s", w.Code, w.Body.String())
+	}
+
 	// An administrator cookie is not accepted for report ingestion.
 	w = request(h, cfg, cookie, "POST", "/api/conversation-reports", body)
 	if w.Code != 403 {
@@ -164,7 +175,7 @@ func TestConversationListAndDetail(t *testing.T) {
 	last := first.Add(5 * time.Minute)
 	repo.conversations[conversationKeyOf(downstream, session)] = store.Conversation{
 		ID: uuid.NewString(), DownstreamKeyID: downstream, SessionKey: session,
-		Source: "gateway", Models: []string{"atlas-1"}, Model: new("atlas-1"),
+		Source: "gateway", Models: []string{"atlas-1"}, Model: stringPtr("atlas-1"),
 		Status: "active", StartedAt: &first, FirstRequestAt: &first,
 		LastActivityAt: &last, LastRequestAt: &last,
 		Requests: 2, SuccessRequests: 1, FailureRequests: 1,

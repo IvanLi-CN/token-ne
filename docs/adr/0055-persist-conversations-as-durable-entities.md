@@ -27,7 +27,7 @@ OMP 19.4.1 只在请求头发送 `X-Session-Id`（值等于 OMP 会话文件 UUI
 
 ## Consequences
 
-- `realtime-dashboard` 的 REQ-LIVE-006/010/021/027 与 `navigation-ia` 的 REQ-NAV-004 中「只在内存」「只来自工作集」「无历史会话」的条款由 `conversation-persistence` 取代；工作集视图与亲和行为本身不变。
+- `realtime-dashboard` 的 REQ-LIVE-006/010/021/027 与 `navigation-ia` 的 REQ-NAV-002/004/011 中「只在内存」「只来自工作集」「无历史会话」的条款由 `conversation-persistence` 取代；工作集视图与亲和行为本身不变。
 - `X-Session-Id` 只是最后回退：客户端发显式 `prompt_cache_key` 时 `session_key ≠ OMP UUID`，插件报告无法关联到用量行，只能显示为「元数据未关联」；依赖 OMP 保持默认发送 `X-Session-Id`。
 - 同一 OMP 会话若切到不同下游 Key，会产生多行会话（按 Key 隔离的安全模型），不跨 Key 合并。
 - 新增一个可选分发包与一个最小写 scope；不安装插件不影响既有网关行为。

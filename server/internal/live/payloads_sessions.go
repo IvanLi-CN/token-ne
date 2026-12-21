@@ -12,23 +12,22 @@ import (
 // SessionOMP is the client metadata block of a durable conversation. It is
 // present only when an OMP plugin report has been merged into the row.
 type SessionOMP struct {
-	SessionID        string          `json:"session_id"`
-	Title            *string         `json:"title"`
-	TitleSource      *string         `json:"title_source"`
-	Cwd              *string         `json:"cwd"`
-	ProjectLabel     *string         `json:"project_label"`
-	ParentSession    *string         `json:"parent_session"`
-	ForkTrigger      *string         `json:"fork_trigger"`
-	AgentKind        *string         `json:"agent_kind"`
-	AgentName        *string         `json:"agent_name"`
-	Model            *string         `json:"model"`
-	Provider         *string         `json:"provider"`
-	ThinkingLevel    *string         `json:"thinking_level"`
-	Status           string          `json:"status"`
-	StartedAt        *time.Time      `json:"started_at"`
-	EndedAt          *time.Time      `json:"ended_at"`
-	PluginReportedAt *time.Time      `json:"plugin_reported_at"`
-	Metadata         json.RawMessage `json:"metadata"`
+	SessionID        string     `json:"session_id"`
+	Title            *string    `json:"title"`
+	TitleSource      *string    `json:"title_source"`
+	Cwd              *string    `json:"cwd"`
+	ProjectLabel     *string    `json:"project_label"`
+	ParentSession    *string    `json:"parent_session"`
+	ForkTrigger      *string    `json:"fork_trigger"`
+	AgentKind        *string    `json:"agent_kind"`
+	AgentName        *string    `json:"agent_name"`
+	Model            *string    `json:"model"`
+	Provider         *string    `json:"provider"`
+	ThinkingLevel    *string    `json:"thinking_level"`
+	Status           string     `json:"status"`
+	StartedAt        *time.Time `json:"started_at"`
+	EndedAt          *time.Time `json:"ended_at"`
+	PluginReportedAt *time.Time `json:"plugin_reported_at"`
 }
 
 // SessionCard is one durable conversation in the live.sessions payload. It is
@@ -70,7 +69,6 @@ type SessionCard struct {
 	StartedAt           *time.Time             `json:"started_at"`
 	EndedAt             *time.Time             `json:"ended_at"`
 	PluginReportedAt    *time.Time             `json:"plugin_reported_at"`
-	Metadata            json.RawMessage        `json:"metadata"`
 	Affinity            []ConversationAffinity `json:"affinity"`
 }
 
@@ -104,21 +102,28 @@ func (h *Hub) buildSessions(ctx context.Context, p SessionsParams) (any, error) 
 	if err != nil {
 		return nil, err
 	}
-	upstreams, err := h.q.Upstreams(ctx)
-	if err != nil {
-		return nil, err
+	// Affinity is auxiliary. A failing upstream or binding read degrades every
+	// card to affinity: null (unknown), never hides the durable conversations.
+	names := map[string]string{}
+	states := map[store.AffinityKey]store.AffinitySnapshotKey{}
+	affinityAvailable := true
+	if upstreams, err := h.q.Upstreams(ctx); err != nil {
+		affinityAvailable = false
+	} else {
+		for _, u := range upstreams {
+			names[u.ID] = u.Name
+		}
 	}
-	names := make(map[string]string, len(upstreams))
-	for _, u := range upstreams {
-		names[u.ID] = u.Name
-	}
-	keys := make([]store.AffinityKey, 0, len(page.Conversations))
-	for _, c := range page.Conversations {
-		keys = append(keys, store.AffinityKey{DownstreamKeyID: c.DownstreamKeyID, PromptCacheKey: c.SessionKey})
-	}
-	states, err := h.q.AffinityStatesFor(ctx, keys)
-	if err != nil {
-		return nil, err
+	if affinityAvailable {
+		keys := make([]store.AffinityKey, 0, len(page.Conversations))
+		for _, c := range page.Conversations {
+			keys = append(keys, store.AffinityKey{DownstreamKeyID: c.DownstreamKeyID, PromptCacheKey: c.SessionKey})
+		}
+		if loaded, err := h.q.AffinityStatesFor(ctx, keys); err != nil {
+			affinityAvailable = false
+		} else {
+			states = loaded
+		}
 	}
 	cards := make([]SessionCard, 0, len(page.Conversations))
 	for _, c := range page.Conversations {
@@ -145,15 +150,18 @@ func (h *Hub) buildSessions(ctx context.Context, p SessionsParams) (any, error) 
 				ForkTrigger: c.ForkTrigger, AgentKind: c.AgentKind, AgentName: c.AgentName,
 				Model: c.Model, Provider: c.Provider, ThinkingLevel: c.ThinkingLevel,
 				Status: c.Status, StartedAt: c.StartedAt, EndedAt: c.EndedAt,
-				PluginReportedAt: c.PluginReportedAt, Metadata: c.Metadata,
+				PluginReportedAt: c.PluginReportedAt,
 			}
 		}
-		state := states[store.AffinityKey{DownstreamKeyID: c.DownstreamKeyID, PromptCacheKey: c.SessionKey}]
-		affinity := make([]ConversationAffinity, 0, len(models))
-		sorted := append([]string(nil), models...)
-		sort.Strings(sorted)
-		for _, model := range sorted {
-			affinity = append(affinity, conversationAffinity(model, state, store.LiveEvent{}, names))
+		var affinity []ConversationAffinity
+		if affinityAvailable {
+			state := states[store.AffinityKey{DownstreamKeyID: c.DownstreamKeyID, PromptCacheKey: c.SessionKey}]
+			affinity = make([]ConversationAffinity, 0, len(models))
+			sorted := append([]string(nil), models...)
+			sort.Strings(sorted)
+			for _, model := range sorted {
+				affinity = append(affinity, conversationAffinity(model, state, store.LiveEvent{}, names))
+			}
 		}
 		downstream := c.DownstreamKeyID
 		prompt := c.SessionKey
@@ -169,13 +177,32 @@ func (h *Hub) buildSessions(ctx context.Context, p SessionsParams) (any, error) 
 			TotalTokens: c.TotalTokens, InputTokens: c.InputTokens, CachedInputTokens: c.CachedInputTokens,
 			CacheWriteTokens: c.CacheWriteTokens, OutputTokens: c.OutputTokens, ReasoningTokens: c.ReasoningTokens,
 			CostUSD: c.CostUSD, FirstAt: first, LastAt: last, StartedAt: c.StartedAt, EndedAt: c.EndedAt,
-			PluginReportedAt: c.PluginReportedAt, Metadata: c.Metadata, Affinity: affinity,
+			PluginReportedAt: c.PluginReportedAt, Affinity: affinity,
 		})
 	}
 	out := SessionsPayload{CapturedAt: now, Conversations: cards, HasMore: page.NextCursor != ""}
 	if page.NextCursor != "" {
 		cursor := page.NextCursor
 		out.NextCursor = &cursor
+	}
+	// Keep the frame within the hub budget even if many large cards accumulate.
+	const sessionsFrameHeadroom = 512
+	budget := h.opts.MaxFrameBytes - sessionsFrameHeadroom
+	if budget < 0 {
+		budget = 0
+	}
+	trimmed := false
+	for {
+		raw, err := json.Marshal(out)
+		if err != nil || len(raw) <= budget || len(out.Conversations) == 0 {
+			break
+		}
+		out.Conversations = out.Conversations[:len(out.Conversations)-1]
+		trimmed = true
+	}
+	if trimmed {
+		out.HasMore = true
+		out.NextCursor = nil
 	}
 	return out, nil
 }

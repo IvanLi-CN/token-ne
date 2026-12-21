@@ -360,7 +360,8 @@ export function PersistentSessionsSection({
         ) : (
           <ConversationList
             conversations={conversations}
-            hasMore={sessions.payload?.has_more ?? false}
+            hasMore={(sessions.payload?.has_more ?? false) && limit < 100}
+            capped={(sessions.payload?.has_more ?? false) && limit >= 100}
             limit={limit}
             onLoadMore={() => onLimit(Math.min(100, limit + 20))}
             detailSearch={detailSearch}
