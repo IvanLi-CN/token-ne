@@ -32,6 +32,7 @@ type conversationRepository interface {
 // staged reports for the explicit unlinked state.
 type conversationReportLinkageRepository interface {
 	StagedConversationReport(context.Context, string) (bool, error)
+	StagedConversationReports(context.Context, []string) (map[string]bool, error)
 }
 
 // conversationAffinityRepository is the optional read surface used to attach
@@ -476,7 +477,7 @@ func conversationViewOf(c store.Conversation) conversationView {
 		DownstreamKeyID: c.DownstreamKeyID, PromptCacheKey: c.SessionKey, SessionKey: c.SessionKey,
 		Source: c.Source, Title: c.Title, TitleSource: c.TitleSource, Cwd: c.Cwd,
 		ProjectLabel: c.ProjectLabel, Models: models, Model: c.Model, Provider: c.Provider,
-		ThinkingLevel: c.ThinkingLevel, Status: c.Status, StatusInferred: c.Source != "omp",
+		ThinkingLevel: c.ThinkingLevel, Status: c.Status, StatusInferred: omp == nil,
 		ClientName: c.ClientName, ClientVersion: c.ClientVersion, OMP: omp,
 		Requests: c.Requests, SuccessRequests: c.SuccessRequests, FailureRequests: c.FailureRequests,
 		CostKnownRequests: c.CostKnownRequests, CostUnknownRequests: c.CostUnknownRequests,
@@ -585,6 +586,26 @@ func (a *API) listConversations(w http.ResponseWriter, r *http.Request) {
 	for _, c := range page.Conversations {
 		views = append(views, conversationViewOf(c))
 	}
+	candidates := make([]string, 0)
+	for i := range views {
+		if views[i].MetadataLinkage == "none" && usage.CanonicalUUID(views[i].SessionKey, false) {
+			candidates = append(candidates, views[i].SessionKey)
+		}
+	}
+	if len(candidates) > 0 {
+		if repo, ok := a.repo.(conversationReportLinkageRepository); ok {
+			staged, err := repo.StagedConversationReports(r.Context(), candidates)
+			if err != nil {
+				storageError(w, r, err, "")
+				return
+			}
+			for i := range views {
+				if views[i].MetadataLinkage == "none" && staged[strings.ToLower(views[i].SessionKey)] {
+					views[i].MetadataLinkage = "unlinked"
+				}
+			}
+		}
+	}
 	affinities := a.conversationAffinities(r.Context(), page.Conversations)
 	for i := range views {
 		if affinities == nil {
@@ -626,7 +647,12 @@ func (a *API) getConversation(w http.ResponseWriter, r *http.Request) {
 	view := conversationViewOf(c)
 	if view.MetadataLinkage == "none" && usage.CanonicalUUID(c.SessionKey, false) {
 		if repo, ok := a.repo.(conversationReportLinkageRepository); ok {
-			if staged, err := repo.StagedConversationReport(r.Context(), c.SessionKey); err == nil && staged {
+			staged, err := repo.StagedConversationReport(r.Context(), c.SessionKey)
+			if err != nil {
+				storageError(w, r, err, "")
+				return
+			}
+			if staged {
 				view.MetadataLinkage = "unlinked"
 			}
 		}

@@ -41,6 +41,29 @@ function inferredStatus(conversation: LiveConversation, capturedAt: string): "ac
   return captured - last > IDLE_AFTER_MS ? "idle" : "active";
 }
 
+function resolvedStatus(
+  conversation: LiveConversation,
+  capturedAt: string,
+): { status: NonNullable<LiveConversation["status"]>; statusInferred: boolean } {
+  const explicit = conversation.status;
+  const ompStatus = conversation.omp?.status;
+  if (explicit === "ended" || conversation.ended_at || ompStatus === "ended") {
+    return { status: "ended", statusInferred: false };
+  }
+  if (explicit && conversation.status_inferred !== true) {
+    return { status: explicit, statusInferred: false };
+  }
+  if (
+    ompStatus === "active" ||
+    ompStatus === "idle" ||
+    ompStatus === "ended" ||
+    ompStatus === "unknown"
+  ) {
+    return { status: ompStatus, statusInferred: false };
+  }
+  return { status: inferredStatus(conversation, capturedAt), statusInferred: true };
+}
+
 export function persistentSessionsPayload(
   conversations: LiveConversation[],
   params: Record<string, unknown> | undefined,
@@ -56,14 +79,17 @@ export function persistentSessionsPayload(
   const from = typeof params?.from === "string" ? Date.parse(params.from) : Number.NaN;
   const to = typeof params?.to === "string" ? Date.parse(params.to) : Number.NaN;
 
-  const normalized = conversations.map((conversation) => ({
-    ...conversation,
-    session_key: conversation.session_key ?? conversation.prompt_cache_key ?? conversation.key,
-    source: (conversation.source ?? "gateway") as "gateway" | "omp",
-    status: inferredStatus(conversation, capturedAt),
-    status_inferred: true,
-    omp: conversation.omp ?? null,
-  }));
+  const normalized = conversations.map((conversation) => {
+    const resolved = resolvedStatus(conversation, capturedAt);
+    return {
+      ...conversation,
+      session_key: conversation.session_key ?? conversation.prompt_cache_key ?? conversation.key,
+      source: (conversation.source ?? "gateway") as "gateway" | "omp",
+      status: resolved.status,
+      status_inferred: resolved.statusInferred,
+      omp: conversation.omp ?? null,
+    };
+  });
 
   const filtered = normalized.filter((conversation) => {
     if (statuses.length > 0 && !statuses.includes(conversation.status)) return false;

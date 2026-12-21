@@ -22,7 +22,7 @@
 | REQ-CONV-001 | 已实现 | `server/migrations/00059_conversations.sql` 建 `conversations`（唯一键 `(downstream_key_id, session_key)`）与 `conversation_reports`；`server/internal/store/conversations.go` 读写；无正文列 |
 | REQ-CONV-002 | 已实现 | `usage_ingest.go` 在摄入事务内调用 `upsertConversationsTx`，仅对 `result.Inserted` 增量累加；重复事件由 `usage_events` 的 `event_id` 去重跳过 |
 | REQ-CONV-003 | 已实现 | `server/internal/httpapi/conversations.go` 的 `reportConversation`：Bearer + `conversations:write`、64 KiB 上限、120 次/分钟限流、内容字段拒绝、最新快照覆盖 |
-| REQ-CONV-004 | 已实现 | `conversation_reports` 暂存；`SaveConversationReport` 按 `omp_session_id::text = session_key` 合并全部匹配行；报告不创建会话行；详情 API 返回 `metadata_linkage`，暂存报告未命中时 UI 显示「元数据未关联」 |
+| REQ-CONV-004 | 已实现 | `conversation_reports` 暂存；`SaveConversationReport` 按 `omp_session_id::text = session_key` 合并全部匹配行；报告不创建会话行；列表与详情 API 返回 `metadata_linkage`，暂存报告未命中时 UI 显示「元数据未关联」 |
 | REQ-CONV-005 | 已实现 | `AdvanceConversationStatuses` 在既有 `retention.prune` 计划任务中推进 active/idle/ended；无插件只产生 active/idle 推断，详情标 `status_inferred` |
 | REQ-CONV-006 | 已实现 | `GET /api/conversations` 支持 range/status/source/model/q/sort/cursor/limit；亲和摘要由 `conversationAffinities` 计算，不可用为 `null` |
 | REQ-CONV-007 | 已实现 | `GET /api/conversations/{downstream_key_id}/{session_key}`；详情页复用亲和记录接口；`web/src/features/live/conversation-detail.tsx` 新增 OMP 区块 |
@@ -44,7 +44,6 @@
 
 - 真实 PostgreSQL 迁移与 `conversations`/`conversation_reports` SQL 集成测试（CI 或部署环境）。
 - 真实 OMP 会话端到端验证：handler 触发、心跳、`session_shutdown` 合并与状态流转。
-- 暂无（“元数据未关联”状态已通过详情 API 的 `metadata_linkage` 与专门提示表达）。
 
 ## Related Changes
 

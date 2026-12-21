@@ -159,7 +159,9 @@ func (h *Hub) buildSessions(ctx context.Context, p SessionsParams) (any, error) 
 			sorted := append([]string(nil), models...)
 			sort.Strings(sorted)
 			for _, model := range sorted {
-				affinity = append(affinity, conversationAffinity(model, state, store.LiveEvent{}, names))
+				// Durable rows carry no per-attempt affinity source, so switch
+				// state is intentionally unknown instead of derived from zero values.
+				affinity = append(affinity, conversationAffinity(model, state, nil, names))
 			}
 		}
 		downstream := c.DownstreamKeyID
@@ -169,7 +171,7 @@ func (h *Hub) buildSessions(ctx context.Context, p SessionsParams) (any, error) 
 			DownstreamKeyID: &downstream, PromptCacheKey: &prompt, SessionKey: c.SessionKey,
 			Source: c.Source, Title: c.Title, TitleSource: c.TitleSource, Cwd: c.Cwd,
 			ProjectLabel: c.ProjectLabel, Models: models, Model: c.Model, Provider: c.Provider,
-			ThinkingLevel: c.ThinkingLevel, Status: c.Status, StatusInferred: c.Source != "omp",
+			ThinkingLevel: c.ThinkingLevel, Status: c.Status, StatusInferred: omp == nil,
 			ClientName: c.ClientName, ClientVersion: c.ClientVersion, OMP: omp,
 			Requests: c.Requests, SuccessRequests: c.SuccessRequests, FailureRequests: c.FailureRequests,
 			CostKnownRequests: c.CostKnownRequests, CostUnknownRequests: c.CostUnknownRequests,

@@ -185,13 +185,25 @@ from jsonb_to_recordset($1::jsonb) as e (
  first_occurred_at timestamptz, last_occurred_at timestamptz
 )
 on conflict (downstream_key_id, session_key) do update set
- model = coalesce(excluded.model, conversations.model),
+ model = case
+   when conversations.last_request_at is null or excluded.last_request_at >= conversations.last_request_at
+     then coalesce(excluded.model, conversations.model)
+   else conversations.model
+ end,
  models = array(
    select distinct m from unnest(conversations.models || excluded.models) as m
    where m is not null and m <> '' order by m
  ),
- status = 'active',
- ended_at = null,
+ status = case
+   when conversations.last_request_at is null or excluded.last_request_at >= conversations.last_request_at
+     then 'active'
+   else conversations.status
+ end,
+ ended_at = case
+   when conversations.last_request_at is null or excluded.last_request_at >= conversations.last_request_at
+     then null
+   else conversations.ended_at
+ end,
  started_at = least(conversations.started_at, excluded.started_at),
  last_activity_at = greatest(conversations.last_activity_at, excluded.last_activity_at),
  first_request_at = least(conversations.first_request_at, excluded.first_request_at),
@@ -497,16 +509,50 @@ on conflict (omp_session_id) do update set
 	return normalize(tx.Commit(ctx))
 }
 
+// StagedConversationReports reports which plugin snapshots are still waiting
+// for a usage row. A report row remains after merging so it can enrich a
+// conversation created later for another downstream key; it is staged only
+// while no conversation row has linked that report yet.
+func (s *Store) StagedConversationReports(ctx context.Context, ompSessionIDs []string) (map[string]bool, error) {
+	out := make(map[string]bool, len(ompSessionIDs))
+	if len(ompSessionIDs) == 0 {
+		return out, nil
+	}
+	rows, err := s.Pool.Query(ctx, `
+select r.omp_session_id::text
+from conversation_reports r
+where r.omp_session_id = any($1::uuid[])
+  and not exists (
+    select 1 from conversations c
+    where c.session_key = r.omp_session_id::text
+      and c.plugin_reported_at is not null
+  )`, ompSessionIDs)
+	if err != nil {
+		return nil, normalize(err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id string
+		if err = rows.Scan(&id); err != nil {
+			return nil, normalize(err)
+		}
+		out[strings.ToLower(id)] = true
+	}
+	if err = rows.Err(); err != nil {
+		return nil, normalize(err)
+	}
+	return out, nil
+}
+
 // StagedConversationReport reports whether a plugin snapshot for this OMP
 // session id is waiting for a usage row. It lets the detail view distinguish a
 // report that has not linked yet from a conversation that never had one.
 func (s *Store) StagedConversationReport(ctx context.Context, ompSessionID string) (bool, error) {
-	var exists bool
-	err := s.Pool.QueryRow(ctx, `select exists(select 1 from conversation_reports where omp_session_id = $1::uuid)`, ompSessionID).Scan(&exists)
+	staged, err := s.StagedConversationReports(ctx, []string{ompSessionID})
 	if err != nil {
-		return false, normalize(err)
+		return false, err
 	}
-	return exists, nil
+	return staged[strings.ToLower(ompSessionID)], nil
 }
 
 // Conversations lists durable conversations with filters, sort and keyset
@@ -779,6 +825,14 @@ func decodeConversationCursor(raw string) (*conversationCursor, error) {
 // parsed once at subscribe time, so a bad cursor must fail as invalid_params
 // instead of turning the whole topic unavailable on every refresh.
 func ValidateConversationCursor(raw, sort string) error {
+	if sort == "" {
+		sort = "last_activity"
+	}
+	switch sort {
+	case "last_activity", "created_at", "tokens", "cost":
+	default:
+		return &FieldError{Path: "sort", Reason: "must be last_activity, cost, tokens or created_at"}
+	}
 	cursor, err := decodeConversationCursor(raw)
 	if err != nil {
 		return err
@@ -789,7 +843,7 @@ func ValidateConversationCursor(raw, sort string) error {
 	if cursor.Sort != sort {
 		return &FieldError{Path: "cursor", Reason: "must be a cursor returned by this endpoint"}
 	}
-	switch cursor.Sort {
+	switch sort {
 	case "last_activity", "created_at":
 		if _, err := time.Parse(time.RFC3339Nano, cursor.Value); err != nil {
 			return invalidConversationCursor()
@@ -803,8 +857,6 @@ func ValidateConversationCursor(raw, sort string) error {
 		if err != nil || math.IsNaN(value) || math.IsInf(value, 0) {
 			return invalidConversationCursor()
 		}
-	default:
-		return &FieldError{Path: "sort", Reason: "must be last_activity, cost, tokens or created_at"}
 	}
 	return nil
 }

@@ -1889,7 +1889,8 @@ func TestAffinitySwitchDerivation(t *testing.T) {
 			if standing != nil {
 				bucket = &store.AffinityBinding{UpstreamID: *standing, Source: "automatic", Generation: 1}
 			}
-			got := affinitySwitch(event(tc.source, tc.actual, tc.binding), names, bucket)
+			newest := event(tc.source, tc.actual, tc.binding)
+			got := affinitySwitch(&newest, names, bucket)
 			if tc.wantReason == "" {
 				if got != nil {
 					t.Fatalf("switch = %s from %s to %s, want nil", got.Reason, show(got.FromUpstreamID), show(got.ToUpstreamID))

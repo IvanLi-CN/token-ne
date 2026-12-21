@@ -120,7 +120,7 @@
 
 ### REQ-CONV-013
 
-- 本主题 MUST 取代 `realtime-dashboard` 中「会话只在内存、只来自工作集、无历史会话」的相关子句与 `navigation-ia` 中「会话仍只来自在途与最近 5 分钟」的条款；工作集实时视图本身 MUST 保留为「实时」范围。
+- 本主题 MUST 取代 `realtime-dashboard` 中「会话只在内存、只来自工作集、无历史会话」的相关子句与 `navigation-ia` 中「会话仍只来自在途与最近 5 分钟」以及新增页面不新增 SSE topic、会话不增加历史检索的相关限制（完整被取代条款见 `./HISTORY.md`）；工作集实时视图本身 MUST 保留为「实时」范围。
 - 未安装插件的部署 MUST 表现为仅网关派生的持久会话（`source=gateway`），MUST NOT 出现额外必需配置、附加网络请求或行为变化。
 - 既有会话详情 URL、亲和链路、工作集话题与 `usage_events.prompt_cache_key` 语义 MUST 保持不变。
 - Inputs: 旧契约、既有 URL 与 API。

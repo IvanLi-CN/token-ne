@@ -65,3 +65,22 @@ func TestBuildConversationUsageRowsAggregatesSameSession(t *testing.T) {
 		t.Fatalf("times = %s..%s", row.FirstOccurredAt, row.LastOccurredAt)
 	}
 }
+
+func TestValidateConversationCursorSortBinding(t *testing.T) {
+	last := time.Date(2026, 12, 21, 10, 0, 0, 0, time.UTC)
+	cursor := encodeConversationCursor("last_activity", Conversation{
+		ID: "00000000-0000-0000-0000-000000000001", LastActivityAt: &last,
+	})
+	if err := ValidateConversationCursor(cursor, ""); err != nil {
+		t.Fatalf("default sort rejected a valid cursor: %v", err)
+	}
+	if err := ValidateConversationCursor(cursor, "last_activity"); err != nil {
+		t.Fatalf("matching sort rejected a valid cursor: %v", err)
+	}
+	if err := ValidateConversationCursor(cursor, "cost"); err == nil {
+		t.Fatal("mismatched sort accepted a cursor")
+	}
+	if err := ValidateConversationCursor("", "bogus"); err == nil {
+		t.Fatal("invalid sort accepted without a cursor")
+	}
+}

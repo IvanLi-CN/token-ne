@@ -3,8 +3,12 @@ import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test";
 const SESSION = "0193f0c2-7b1a-7c3e-9f00-000000000006";
 
 let settingsRecord: Record<string, unknown> = {};
+let settingsGate: Promise<void> | null = null;
 mock.module("@oh-my-pi/pi-coding-agent", () => ({
-  getPluginSettings: async () => settingsRecord,
+  getPluginSettings: async () => {
+    if (settingsGate) await settingsGate;
+    return settingsRecord;
+  },
 }));
 const { default: tokenNeSessionReporter } = await import("../src/index");
 
@@ -68,8 +72,25 @@ beforeEach(() => {
   };
   sent = [];
   fetchGate = null;
+  settingsGate = null;
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
-    if (fetchGate) await fetchGate;
+    const signal = init?.signal;
+    const abortError = () => new DOMException("The operation was aborted.", "AbortError");
+    if (signal?.aborted) throw abortError();
+    if (fetchGate) {
+      await new Promise<void>((resolve, reject) => {
+        const onAbort = () => reject(abortError());
+        signal?.addEventListener("abort", onAbort, { once: true });
+        fetchGate!.then(
+          () => {
+            signal?.removeEventListener("abort", onAbort);
+            resolve();
+          },
+          (error) => reject(error),
+        );
+      });
+    }
+    if (signal?.aborted) throw abortError();
     const headers = new Headers(init?.headers);
     sent.push({
       url: String(input),
@@ -143,7 +164,7 @@ describe("token-ne OMP extension handlers", () => {
     expect(sent).toHaveLength(0);
   });
 
-  test("flushes an ended report queued behind an in-flight report on shutdown", async () => {
+  test("sends an ended report on shutdown even when an active report is in flight", async () => {
     const gate = Promise.withResolvers<void>();
     fetchGate = gate.promise;
     const { invoke } = setup();
@@ -152,7 +173,9 @@ describe("token-ne OMP extension handlers", () => {
     const shutdown = invoke("session_shutdown", ctx);
     gate.resolve();
     await shutdown;
-    expect(sent.map((item) => item.body.status)).toEqual(["active", "ended"]);
+    // Closing the queue aborts the in-flight active report; the ended report
+    // is sent directly and must still reach the gateway.
+    expect(sent.map((item) => item.body.status)).toEqual(["ended"]);
   });
 
   test("coalesces turn_end and agent_end while a report is in flight", async () => {
@@ -211,6 +234,7 @@ describe("token-ne OMP extension handlers", () => {
     const { invoke } = setup();
     const { ctx } = makeCtx();
     await invoke("session_start", ctx);
+    await invoke("turn_end", ctx);
     settingsRecord = {
       gateway_url: "https://other-gateway.example.com",
       system_api_key: "tn_other",
@@ -223,16 +247,72 @@ describe("token-ne OMP extension handlers", () => {
     }).ctx;
     await invoke("session_switch", nextCtx);
     gate.resolve();
+    await new Promise((resolve) => setTimeout(resolve, 10));
     await invoke("session_shutdown", nextCtx);
     const first = sent.filter((item) => item.body.omp_session_id === SESSION);
     const second = sent.filter((item) => item.body.omp_session_id === nextSession);
+    expect(first.length).toBeGreaterThanOrEqual(2);
+    expect(second.length).toBeGreaterThanOrEqual(1);
     expect(first.every((item) => item.url.startsWith("https://gateway.example.com"))).toBe(true);
     expect(second.every((item) => item.url.startsWith("https://other-gateway.example.com"))).toBe(true);
   });
 
+  test("ignores events while settings load during a session switch", async () => {
+    const { invoke } = setup();
+    const { ctx } = makeCtx();
+    await invoke("session_start", ctx);
+    settingsRecord = {
+      gateway_url: "https://other-gateway.example.com",
+      system_api_key: "tn_other",
+      report_title: true,
+      report_cwd: true,
+    };
+    const gate = Promise.withResolvers<void>();
+    settingsGate = gate.promise;
+    const nextSession = "0193f0c2-7b1a-7c3e-9f00-000000000008";
+    const nextCtx = makeCtx({
+      sessionManager: { getSessionId: () => nextSession, titleSource: "user" },
+    }).ctx;
+    const switching = invoke("session_switch", nextCtx);
+    await invoke("turn_end", nextCtx);
+    await invoke("agent_end", nextCtx);
+    gate.resolve();
+    await switching;
+    await invoke("session_shutdown", nextCtx);
+    const switched = sent.filter((item) => item.body.omp_session_id === nextSession);
+    expect(switched.length).toBeGreaterThanOrEqual(1);
+    for (const item of switched) {
+      expect(item.url).toBe("https://other-gateway.example.com/api/conversation-reports");
+      expect(item.authorization).toBe("Bearer tn_other");
+    }
+  });
+
+  test("drains the previous queue when switching to a disabled session", async () => {
+    const gate = Promise.withResolvers<void>();
+    fetchGate = gate.promise;
+    const { invoke } = setup();
+    const { ctx } = makeCtx();
+    await invoke("session_start", ctx);
+    await invoke("turn_end", ctx);
+    settingsRecord = { enabled: false };
+    const nextSession = "0193f0c2-7b1a-7c3e-9f00-000000000009";
+    const nextCtx = makeCtx({
+      sessionManager: { getSessionId: () => nextSession, titleSource: "user" },
+    }).ctx;
+    await invoke("session_switch", nextCtx);
+    gate.resolve();
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    await invoke("session_shutdown", nextCtx);
+    const previous = sent.filter((item) => item.body.omp_session_id === SESSION);
+    const disabled = sent.filter((item) => item.body.omp_session_id === nextSession);
+    expect(previous.length).toBeGreaterThanOrEqual(2);
+    expect(previous.every((item) => item.url.startsWith("https://gateway.example.com"))).toBe(true);
+    expect(disabled).toHaveLength(0);
+  });
+
   test("uses the switched context for heartbeats and reloads project settings", async () => {
     const { invoke } = setup();
-    const { ctx, intervals } = makeCtx();
+    const { ctx, cleared } = makeCtx();
     await invoke("session_start", ctx);
     await new Promise((resolve) => setTimeout(resolve, 10));
     settingsRecord = {
@@ -242,13 +322,16 @@ describe("token-ne OMP extension handlers", () => {
       report_cwd: true,
     };
     const nextSession = "0193f0c2-7b1a-7c3e-9f00-000000000007";
-    const nextCtx = makeCtx({
+    const next = makeCtx({
       cwd: "/work/other-project",
       sessionManager: { getSessionId: () => nextSession, titleSource: "user" },
-    }).ctx;
+    });
+    const nextCtx = next.ctx;
     await invoke("session_switch", nextCtx);
     await new Promise((resolve) => setTimeout(resolve, 10));
-    intervals[0]?.fn();
+    expect(cleared).toEqual(["timer-1"]);
+    expect(next.intervals).toHaveLength(1);
+    next.intervals[0]?.fn();
     await invoke("session_shutdown", nextCtx);
     const switched = sent.filter((item) => item.body.omp_session_id === nextSession);
     expect(switched.length).toBeGreaterThanOrEqual(2);

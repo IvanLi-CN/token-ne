@@ -67,7 +67,17 @@ func (r *conversationRepo) SaveConversationReport(_ context.Context, report stor
 }
 
 func (r *conversationRepo) StagedConversationReport(_ context.Context, ompSessionID string) (bool, error) {
-	return r.staged[ompSessionID], nil
+	return r.staged[strings.ToLower(ompSessionID)], nil
+}
+
+func (r *conversationRepo) StagedConversationReports(_ context.Context, ompSessionIDs []string) (map[string]bool, error) {
+	out := make(map[string]bool, len(ompSessionIDs))
+	for _, id := range ompSessionIDs {
+		if r.staged[strings.ToLower(id)] {
+			out[strings.ToLower(id)] = true
+		}
+	}
+	return out, nil
 }
 
 func (r *conversationRepo) AffinityStatesFor(_ context.Context, keys []store.AffinityKey) (map[store.AffinityKey]store.AffinitySnapshotKey, error) {
@@ -320,6 +330,10 @@ func TestConversationListAndDetail(t *testing.T) {
 
 	// A staged report for the same OMP session id surfaces the unlinked state.
 	repo.staged[session] = true
+	w = request(h, cfg, cookie, "GET", "/api/conversations?limit=20", "")
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `"metadata_linkage":"unlinked"`) {
+		t.Fatalf("unlinked list: %d %s", w.Code, w.Body.String())
+	}
 	w = request(h, cfg, cookie, "GET", "/api/conversations/"+downstream+"/"+session, "")
 	if w.Code != 200 || !strings.Contains(w.Body.String(), `"metadata_linkage":"unlinked"`) {
 		t.Fatalf("unlinked detail: %d %s", w.Code, w.Body.String())

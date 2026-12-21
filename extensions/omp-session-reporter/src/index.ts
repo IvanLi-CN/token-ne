@@ -50,18 +50,34 @@ async function loadSettings(cwd: string): Promise<ReporterSettings> {
 
 export default function tokenNeSessionReporter(pi: ExtensionApiLike) {
   let settings: ReporterSettings | null = null;
-  let heartbeat: unknown = null;
+  let heartbeat: { handle: unknown; ctx: ExtensionContextLike } | null = null;
   let startedAt: string | undefined;
   let sessionId = "";
   let queue: ReportQueue | null = null;
   let queueDestination: { gatewayUrl: string; systemApiKey: string } | null = null;
   let latestCtx: ExtensionContextLike | null = null;
+  let switching = false;
+  let activation: Promise<void> | null = null;
 
   const titleSourceOf = (ctx: ExtensionContextLike): string | undefined => {
     const direct = ctx.sessionManager?.titleSource ?? ctx.sessionManager?.getTitleSource?.();
     if (direct) return direct;
     const header = ctx.sessionManager?.getHeader?.();
     return typeof header?.titleSource === "string" ? header.titleSource : undefined;
+  };
+
+  const retireQueue = () => {
+    const previous = queue;
+    queue = null;
+    queueDestination = null;
+    if (previous) {
+      // Let the old queue drain to its original destination, then close it.
+      // New reports must never be sent to a gateway/key from another session.
+      void previous.flush().then(
+        () => previous.close(),
+        () => previous.close(),
+      );
+    }
   };
 
   const ensureQueue = (current: ReporterSettings): ReportQueue => {
@@ -73,15 +89,7 @@ export default function tokenNeSessionReporter(pi: ExtensionApiLike) {
     ) {
       return queue;
     }
-    const previous = queue;
-    if (previous) {
-      // Let the old queue drain to its original destination, then close it.
-      // New reports must never be sent to a gateway/key from another session.
-      void previous.flush().then(
-        () => previous.close(),
-        () => previous.close(),
-      );
-    }
+    retireQueue();
     queueDestination = destination;
     queue = createReportQueue({
       send: (body, signal) =>
@@ -133,63 +141,83 @@ export default function tokenNeSessionReporter(pi: ExtensionApiLike) {
     if (body) target.enqueue(body);
   };
 
-  const stopHeartbeat = (ctx: ExtensionContextLike) => {
-    if (heartbeat && ctx.clearTimer) ctx.clearTimer(heartbeat);
+  const stopHeartbeat = () => {
+    if (!heartbeat) return;
+    heartbeat.ctx.clearTimer?.(heartbeat.handle);
     heartbeat = null;
   };
 
   const startHeartbeat = (ctx: ExtensionContextLike) => {
-    stopHeartbeat(ctx);
-    heartbeat =
-      ctx.setInterval?.(() => {
-        if (latestCtx) report(latestCtx, "active");
-      }, 30_000) ?? null;
+    stopHeartbeat();
+    const handle = ctx.setInterval?.(() => {
+      if (!switching && latestCtx) report(latestCtx, "active");
+    }, 30_000);
+    if (handle !== undefined && handle !== null) {
+      heartbeat = { handle, ctx };
+    }
   };
 
   const activateSession = async (ctx: ExtensionContextLike) => {
     if (ctx.agent?.kind === "sub") return;
-    startedAt = new Date().toISOString();
-    sessionId = ctx.sessionManager?.getSessionId?.() ?? "";
-    latestCtx = ctx;
-    stopHeartbeat(ctx);
-    settings = await loadSettings(ctx.sessionManager?.getCwd?.() ?? ctx.cwd ?? process.cwd());
-    if (!settings.enabled || !settings.gatewayUrl || !settings.systemApiKey) {
-      pi.logger?.debug?.("token-ne reporter: disabled or gateway_url/system_api_key is not configured");
-      return;
+    switching = true;
+    stopHeartbeat();
+    try {
+      const nextSettings = await loadSettings(ctx.sessionManager?.getCwd?.() ?? ctx.cwd ?? process.cwd());
+      startedAt = new Date().toISOString();
+      sessionId = ctx.sessionManager?.getSessionId?.() ?? "";
+      latestCtx = ctx;
+      settings = nextSettings;
+      if (!settings.enabled || !settings.gatewayUrl || !settings.systemApiKey) {
+        retireQueue();
+        pi.logger?.debug?.("token-ne reporter: disabled or gateway_url/system_api_key is not configured");
+        return;
+      }
+      ensureQueue(settings);
+      report(ctx, "active");
+      startHeartbeat(ctx);
+    } finally {
+      switching = false;
     }
-    ensureQueue(settings);
-    report(ctx, "active");
-    startHeartbeat(ctx);
+  };
+
+  const runActivation = (ctx: ExtensionContextLike) => {
+    let promise: Promise<void>;
+    promise = activateSession(ctx).finally(() => {
+      if (activation === promise) activation = null;
+    });
+    activation = promise;
+    return promise;
   };
 
   pi.on("session_start", async (_event, ctx) => {
-    await activateSession(ctx);
+    await runActivation(ctx);
   });
 
   pi.on("turn_end", (_event, ctx) => {
-    if (ctx.agent?.kind === "sub") return;
+    if (switching || ctx.agent?.kind === "sub") return;
     latestCtx = ctx;
     report(ctx, "active");
   });
 
   pi.on("agent_end", (_event, ctx) => {
-    if (ctx.agent?.kind === "sub") return;
+    if (switching || ctx.agent?.kind === "sub") return;
     latestCtx = ctx;
     report(ctx, "active");
   });
 
   pi.on("session_switch", async (_event, ctx) => {
-    await activateSession(ctx);
+    await runActivation(ctx);
   });
 
   pi.on("session_branch", async (_event, ctx) => {
-    await activateSession(ctx);
+    await runActivation(ctx);
   });
 
   pi.on("session_shutdown", async (_event, ctx) => {
     if (ctx.agent?.kind === "sub") return;
+    if (activation) await activation.catch(() => {});
     latestCtx = ctx;
-    stopHeartbeat(ctx);
+    stopHeartbeat();
     const current = queue;
     queue = null;
     queueDestination = null;
