@@ -255,48 +255,9 @@ func parseParams(name string, raw json.RawMessage) (any, []byte, *Unavailable) {
 		}
 		v = p
 	case "live.sessions":
-		p := SessionsParams{Limit: 20, Sort: "last_activity"}
-		if err := decodeParams(raw, &p); err != nil {
-			return invalid("invalid live.sessions params")
-		}
-		switch p.Limit {
-		case 20, 50, 100:
-		default:
-			return invalid("limit must be 20, 50 or 100")
-		}
-		switch p.Sort {
-		case "last_activity", "cost", "tokens", "created_at":
-		default:
-			return invalid("sort must be last_activity, cost, tokens or created_at")
-		}
-		for _, status := range p.Status {
-			switch status {
-			case "active", "idle", "ended", "unknown":
-			default:
-				return invalid("status must be active, idle, ended or unknown")
-			}
-		}
-		if p.Source != nil && *p.Source != "" && *p.Source != "gateway" && *p.Source != "omp" {
-			return invalid("source must be gateway or omp")
-		}
-		if p.Model != nil {
-			trimmed := strings.TrimSpace(*p.Model)
-			if strings.ContainsFunc(trimmed, unicode.IsControl) {
-				return invalid("model must not contain control characters")
-			}
-			p.Model = &trimmed
-		}
-		if p.Query != nil {
-			trimmed := strings.TrimSpace(*p.Query)
-			if strings.ContainsFunc(trimmed, unicode.IsControl) {
-				return invalid("q must not contain control characters")
-			}
-			p.Query = &trimmed
-		}
-		if p.Cursor != nil && *p.Cursor != "" {
-			if err := store.ValidateConversationCursor(*p.Cursor, p.Sort); err != nil {
-				return invalid("cursor must be a cursor returned by this endpoint")
-			}
+		p, uerr := parseSessionsParams(raw)
+		if uerr != nil {
+			return nil, nil, uerr
 		}
 		v = p
 	case "live.errors":
@@ -384,6 +345,53 @@ func parseParams(name string, raw json.RawMessage) (any, []byte, *Unavailable) {
 		return invalid("params are not serializable")
 	}
 	return v, canonical, nil
+}
+
+func parseSessionsParams(raw json.RawMessage) (SessionsParams, *Unavailable) {
+	p := SessionsParams{Limit: 20, Sort: "last_activity"}
+	if err := decodeParams(raw, &p); err != nil {
+		return SessionsParams{}, unavailable("invalid_params", "invalid live.sessions params")
+	}
+	switch p.Limit {
+	case 20, 50, 100:
+	default:
+		return SessionsParams{}, unavailable("invalid_params", "limit must be 20, 50 or 100")
+	}
+	switch p.Sort {
+	case "last_activity", "cost", "tokens", "created_at":
+	default:
+		return SessionsParams{}, unavailable("invalid_params", "sort must be last_activity, cost, tokens or created_at")
+	}
+	for _, status := range p.Status {
+		switch status {
+		case "active", "idle", "ended", "unknown":
+		default:
+			return SessionsParams{}, unavailable("invalid_params", "status must be active, idle, ended or unknown")
+		}
+	}
+	if p.Source != nil && *p.Source != "" && *p.Source != "gateway" && *p.Source != "omp" {
+		return SessionsParams{}, unavailable("invalid_params", "source must be gateway or omp")
+	}
+	if p.Model != nil {
+		trimmed := strings.TrimSpace(*p.Model)
+		if strings.ContainsFunc(trimmed, unicode.IsControl) {
+			return SessionsParams{}, unavailable("invalid_params", "model must not contain control characters")
+		}
+		p.Model = &trimmed
+	}
+	if p.Query != nil {
+		trimmed := strings.TrimSpace(*p.Query)
+		if strings.ContainsFunc(trimmed, unicode.IsControl) {
+			return SessionsParams{}, unavailable("invalid_params", "q must not contain control characters")
+		}
+		p.Query = &trimmed
+	}
+	if p.Cursor != nil && *p.Cursor != "" {
+		if err := store.ValidateConversationCursor(*p.Cursor, p.Sort); err != nil {
+			return SessionsParams{}, unavailable("invalid_params", "cursor must be a cursor returned by this endpoint")
+		}
+	}
+	return p, nil
 }
 
 func parseRecordsParams(raw json.RawMessage) (RecordsParams, *Unavailable) {
