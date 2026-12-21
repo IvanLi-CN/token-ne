@@ -6,7 +6,7 @@
 
 - Context: 当前一级导航为 7 项，实时是 `/live` 单页内的五个二级视图（概览/会话/记录/分析/运行态）；请求页与实时记录、统计页与实时分析、上游管理页与实时上游网格分别维护相似界面。owner 要求把实时能力提升到一级导航，同时通过合并相似模块和降级管理模块减少导航层级，并让上游界面支持实时、列表及未来更多展示形式。
 - In scope: 一级导航、页面归属、路由与重定向、共享实时工作区与单 SSE 连接、总览/记录/分析的实时与历史范围、上游界面的实时/列表展示形式与模型展示形式入口（看板行为见 `../upstream-tier-board/SPEC.md`）、系统 → 访问密钥、命令面板/移动抽屉/页面标题、兼容深链、测试与文档。
-- Out of scope: 后端 API、SSE topic 与数据契约变更；请求/响应正文；会话历史检索；列偏好跨模式合并；权限/RBAC；新的实时指标；移动端原生能力。
+- Out of scope: 后端 API、SSE topic 与数据契约变更（持久会话 API 与 `live.sessions` 由 `../conversation-persistence/SPEC.md` 拥有）；请求/响应正文；会话历史检索（由 `../conversation-persistence/SPEC.md` 拥有）；列偏好跨模式合并；权限/RBAC；新的实时指标；移动端原生能力。
 
 ## Terms and Interfaces
 
@@ -50,7 +50,7 @@
 
 - 总览、会话、记录、分析、运行态与上游 MUST 共用同一个 **Live workspace** layout 与单一 **Live channel**。
 - 在这些一级页面之间切换 MUST NOT 重建 SSE 连接、MUST NOT 丢失当前在途快照。
-- 共享 provider MUST 订阅现有 topic 的并集；新增页面 MUST NOT 要求新增 SSE topic。
+- 共享 provider MUST 订阅现有 topic 的并集；本主题新增页面 MUST NOT 要求新增 SSE topic（`live.sessions` 由 [`../conversation-persistence/SPEC.md`](../conversation-persistence/SPEC.md) 拥有，不属于本主题）。
 - 会话详情与上游详情 MAY 挂载自己的 topic provider，但 MUST NOT 导致返回一级页面时重建共享连接。
 - 连接状态与新鲜度 MUST 仍可读；完整数据新鲜度与重连细节仍在运行态页。
 - Inputs: 一级导航切换、现有 SSE topic、详情路由。
@@ -71,12 +71,12 @@
 
 ### REQ-NAV-004
 
-- 会话 MUST 位于 `/live/sessions`，只承载 **Live conversation** 列表、排序、加载更多与会话详情入口。
+- 会话 MUST 位于 `/live/sessions`，承载会话列表、排序、加载更多与会话详情入口；实时范围只展示 **Live conversation**，持久范围由 [`../conversation-persistence/SPEC.md`](../conversation-persistence/SPEC.md) 约束。
 - 会话页 MUST NOT 再承载上游管理或上游运行态子视图；`work_set=upstreams` MUST 重定向到 `/upstreams?presentation=live`。
 - 会话卡片与详情 MAY 显示目标上游名称、亲和与 scoped 调用记录；这些是会话数据，不是上游界面。
 - 会话详情返回 MUST 回到 `/live/sessions`，并保留可恢复的排序与滚动位置（至少 URL 可恢复）。
-- 会话仍只来自在途与最近 5 分钟完成事件，MUST NOT 变成历史会话列表。
-- Inputs: `live.conversations`、排序参数、会话详情路由。
+- 会话页的实时范围 MUST 只来自在途与最近 5 分钟完成事件；持久会话列表与历史检索由 [`../conversation-persistence/SPEC.md`](../conversation-persistence/SPEC.md) 拥有。
+- Inputs: `live.conversations`、`live.sessions`、`GET /api/conversations`、排序参数、会话详情路由。
 - Outputs: 单一会话页与可返回的会话详情。
 - covers: `../../prd.md#fr-28-实时管理界面`
 
@@ -176,7 +176,7 @@
 - 本主题 MUST NOT 修改后端 API、SSE topic、OpenAPI、数据库 schema 或 core 契约。
 - **Column preference** MUST 继续按 `requests` 与 `live.records` 分区；MUST NOT 把两套偏好合并。
 - 上游详情 MUST 采用路径分区，`settings` 分区承载完整编辑；MUST NOT 再保留独立的上游编辑页。
-- 会话 MUST 保持 5 分钟工作集语义；本主题 MUST NOT 增加历史会话检索。
+- 会话的实时范围 MUST 保持 5 分钟工作集语义；本主题 MUST NOT 增加历史会话检索（持久会话列表与检索由 [`../conversation-persistence/SPEC.md`](../conversation-persistence/SPEC.md) 拥有）。
 - 功能开关 MUST NOT 隐藏一级导航、页面、展示形式或重定向。
 - Inputs: 现有前后端契约。
 - Outputs: 仅 Web 路由、页面组合、导航与文档变化。
@@ -259,3 +259,4 @@
 - [ADR 0050: 一级导航收敛为七个目标页](../../adr/0050-top-level-navigation-convergence.md)
 - [ADR 0052: 绑定档位以上游档位为缺省](../../adr/0052-binding-tier-default-and-override.md)
 - [ADR 0054: 上游详情采用路径分区并吸收设置页](../../adr/0054-upstream-detail-tabs-and-settings.md)
+- [ADR 0055: 会话改为持久化实体，OMP 元数据由可选插件补入](../../adr/0055-persist-conversations-as-durable-entities.md)

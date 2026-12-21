@@ -165,6 +165,14 @@ func (f *fakeStore) PruneRouteRejections(context.Context, time.Time, int) (int64
 	return 0, nil
 }
 
+func (f *fakeStore) PruneConversations(context.Context, time.Time, int) (int64, error) {
+	return 0, nil
+}
+
+func (f *fakeStore) AdvanceConversationStatuses(context.Context, time.Time, time.Duration, time.Duration) (int64, error) {
+	return 0, nil
+}
+
 func (f *fakeStore) BusinessTimezone(context.Context) (string, bool, error) {
 	return "", false, nil
 }

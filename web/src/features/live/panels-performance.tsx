@@ -318,6 +318,60 @@ export function WorkingSetSection({
 }
 
 /** The upstream live grid now belongs to the top-level 上游 surface. */
+export function PersistentSessionsSection({
+  sort,
+  onSort,
+  limit,
+  onLimit,
+}: {
+  sort: SortKey;
+  onSort: (next: SortKey) => void;
+  limit: number;
+  onLimit: (next: number) => void;
+}) {
+  const state = useLive();
+  const sessions = useLiveTopic("live.sessions");
+  const conversations = sessions.payload?.conversations ?? [];
+  const detailSearch = sort === "last_invocation" ? "" : `?sort=${encodeURIComponent(sort)}`;
+  return (
+    <LiveSection
+      id="live-persistent-sessions"
+      title="持久会话"
+      framed={false}
+      description="跨时间窗口保留的会话；用量来自网关终态，标题、状态与模型等客户端元数据由可选 OMP 插件上报。"
+      controls={
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="muted text-xs">排序</span>
+          <Select
+            label="持久会话排序"
+            value={sort}
+            options={sortOptions}
+            onValueChange={(value) => onSort(value as SortKey)}
+          />
+          <CachedSnapshotNote view={sessions} state={state} />
+        </div>
+      }
+    >
+      <TopicGate view={sessions} label="正在等待持久会话数据">
+        {conversations.length === 0 ? (
+          <EmptyState title="当前没有持久会话" compact>
+            会话在首个请求终态写入后出现，并在保留期内持续可查；未安装 OMP 插件时只显示网关用量。
+          </EmptyState>
+        ) : (
+          <ConversationList
+            conversations={conversations}
+            hasMore={sessions.payload?.has_more ?? false}
+            limit={limit}
+            onLoadMore={() => onLimit(Math.min(100, limit + 20))}
+            detailSearch={detailSearch}
+          />
+        )}
+      </TopicGate>
+    </LiveSection>
+  );
+}
+
+/** The upstream live grid now belongs to the top-level 上游 surface. */
 export function UpstreamLiveSection() {
   const state = useLive();
   const liveUpstreams = useLiveTopic("live.upstreams");

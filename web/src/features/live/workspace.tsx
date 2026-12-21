@@ -16,6 +16,14 @@ function topicsFor(params: LiveParams): LiveTopicSpec[] {
       name: "live.conversations",
       params: { limit: params.conversationLimit, sort: params.conversationSort },
     },
+    {
+      name: "live.sessions",
+      params: {
+        limit: params.conversationLimit <= 20 ? 20 : params.conversationLimit <= 50 ? 50 : 100,
+        sort:
+          params.conversationSort === "last_invocation" ? "last_activity" : params.conversationSort,
+      },
+    },
     { name: "live.models" },
     { name: "live.errors", params: { scope: params.errorScope } },
     { name: "live.routing", params: { window: params.routingWindow, limit: 100 } },

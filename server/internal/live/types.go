@@ -32,6 +32,7 @@ type Queries interface {
 	EgressProxyMembers(context.Context, []string) (map[string]store.EgressProxy, error)
 	Upstreams(context.Context) ([]store.Upstream, error)
 	AffinityStatesFor(context.Context, []store.AffinityKey) (map[store.AffinityKey]store.AffinitySnapshotKey, error)
+	Conversations(context.Context, store.ConversationFilter) (store.ConversationPage, error)
 }
 
 // Peer reads one core's bounded active snapshot. cores.Client implements it.

@@ -5,6 +5,7 @@ import { FreshnessSection } from "./panels-freshness";
 import { ActivitySection, HeatmapSection, KpiSection, LiveStatusStrip } from "./panels-overview";
 import {
   ModelsSection,
+  PersistentSessionsSection,
   RecordsPreview,
   RecordsSection,
   WorkingSetSection,
@@ -54,12 +55,20 @@ export function LiveView({ view }: { view: LiveViewName }) {
         </>
       ) : null}
       {view === "conversations" ? (
-        <WorkingSetSection
-          sort={params.conversationSort}
-          onSort={params.setConversationSort}
-          limit={params.conversationLimit}
-          onLimit={params.setConversationLimit}
-        />
+        <>
+          <PersistentSessionsSection
+            sort={params.conversationSort}
+            onSort={params.setConversationSort}
+            limit={params.conversationLimit}
+            onLimit={params.setConversationLimit}
+          />
+          <WorkingSetSection
+            sort={params.conversationSort}
+            onSort={params.setConversationSort}
+            limit={params.conversationLimit}
+            onLimit={params.setConversationLimit}
+          />
+        </>
       ) : null}
       {view === "records" ? (
         <RecordsSection

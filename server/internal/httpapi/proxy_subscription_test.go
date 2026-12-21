@@ -319,6 +319,14 @@ func (r *subscriptionRepo) PruneRouteRejections(context.Context, time.Time, int)
 	return 0, nil
 }
 
+func (r *subscriptionRepo) PruneConversations(context.Context, time.Time, int) (int64, error) {
+	return 0, nil
+}
+
+func (r *subscriptionRepo) AdvanceConversationStatuses(context.Context, time.Time, time.Duration, time.Duration) (int64, error) {
+	return 0, nil
+}
+
 func (r *subscriptionRepo) ClaimScheduledTask(_ context.Context, key string, lease time.Duration) (store.ScheduledTask, bool, error) {
 	task, ok := r.tasks[key]
 	if !ok || (task.LeaseUntil != nil && task.LeaseUntil.After(time.Now())) {

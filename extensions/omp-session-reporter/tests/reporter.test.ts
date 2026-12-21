@@ -1,0 +1,129 @@
+import { describe, expect, test } from "bun:test";
+import {
+  buildReport,
+  createReportQueue,
+  normalizeOrigin,
+  settingsFromRecord,
+  type ConversationReportBody,
+} from "../src/reporter";
+
+const SESSION = "0193f0c2-7b1a-7c3e-9f00-000000000006";
+
+describe("settingsFromRecord", () => {
+  test("normalizes origin and applies privacy defaults", () => {
+    const settings = settingsFromRecord({
+      gateway_url: "https://token.example.com/",
+      system_api_key: "tn_secret",
+    });
+    expect(settings.gatewayUrl).toBe("https://token.example.com");
+    expect(settings.systemApiKey).toBe("tn_secret");
+    expect(settings.reportTitle).toBe(false);
+    expect(settings.reportCwd).toBe(true);
+  });
+
+  test("falls back to environment variables and rejects non-http origins", () => {
+    const settings = settingsFromRecord({ gateway_url: "javascript:alert(1)" }, {
+      TOKENNE_URL: "https://env.example.com",
+      TOKENNE_SYSTEM_API_KEY: "tn_env",
+    });
+    expect(settings.gatewayUrl).toBe("https://env.example.com");
+    expect(settings.systemApiKey).toBe("tn_env");
+    expect(normalizeOrigin("file:///tmp")).toBe("");
+  });
+});
+
+describe("buildReport", () => {
+  const settings = settingsFromRecord({
+    gateway_url: "https://token.example.com",
+    system_api_key: "k",
+    report_title: true,
+    report_cwd: true,
+  });
+
+  test("keeps only metadata fields and strips directories to their basename", () => {
+    const body = buildReport(
+      {
+        sessionId: SESSION.toUpperCase(),
+        title: "Fix login",
+        cwd: "/Users/ivan/work/token-ne",
+        model: "claude-sonnet",
+        provider: "anthropic",
+        status: "active",
+        startedAt: "2026-12-21T10:00:00.000Z",
+        lastActivityAt: "2026-12-21T10:01:00.000Z",
+        agentKind: "main",
+        metadata: { context_used: 1200 },
+      },
+      settings,
+    );
+    expect(body?.omp_session_id).toBe(SESSION);
+    expect(body?.cwd).toBe("token-ne");
+    expect(body?.project_label).toBe("token-ne");
+    expect(body?.title).toBe("Fix login");
+    expect(body?.title_source).toBe("user");
+    expect(JSON.stringify(body)).not.toContain("/Users/ivan");
+  });
+
+  test("omits title and cwd when privacy switches are off", () => {
+    const privateSettings = settingsFromRecord({
+      gateway_url: "https://token.example.com",
+      report_cwd: false,
+    });
+    const body = buildReport(
+      { sessionId: SESSION, title: "secret title", cwd: "/work/project", status: "idle" },
+      privateSettings,
+    );
+    expect(body?.title).toBeUndefined();
+    expect(body?.cwd).toBeUndefined();
+    expect(body?.project_label).toBeUndefined();
+  });
+
+  test("rejects non-UUID session ids", () => {
+    expect(buildReport({ sessionId: "not-a-uuid", status: "active" }, settings)).toBeNull();
+  });
+});
+
+describe("createReportQueue", () => {
+  test("retries a failed send and drains on flush", async () => {
+    const sent: ConversationReportBody[] = [];
+    let failures = 1;
+    const queue = createReportQueue({
+      maxPending: 4,
+      sleep: async () => {},
+      send: async (body) => {
+        if (failures > 0) {
+          failures--;
+          throw new Error("temporary");
+        }
+        sent.push(body);
+      },
+    });
+    const first = { omp_session_id: SESSION, client_name: "omp", client_version: "0.1.0", status: "active" } as const;
+    queue.enqueue(first);
+    await queue.flush();
+    expect(sent).toHaveLength(1);
+    expect(sent[0]?.status).toBe("active");
+    queue.close();
+  });
+
+  test("supersedes queued reports for the same session while one is in flight", async () => {
+    const gate = Promise.withResolvers<void>();
+    const sent: ConversationReportBody[] = [];
+    const queue = createReportQueue({
+      maxPending: 4,
+      sleep: async () => {},
+      send: async (body) => {
+        if (sent.length === 0) await gate.promise;
+        sent.push(body);
+      },
+    });
+    const first = { omp_session_id: SESSION, client_name: "omp", client_version: "0.1.0", status: "active" } as const;
+    queue.enqueue(first);
+    queue.enqueue({ ...first, status: "idle" } as ConversationReportBody);
+    queue.enqueue({ ...first, status: "ended" } as ConversationReportBody);
+    gate.resolve();
+    await queue.flush();
+    expect(sent.map((item) => item.status)).toEqual(["active", "ended"]);
+    queue.close();
+  });
+});

@@ -1,0 +1,22 @@
+{
+  "$schema": "https://anthropic.com/claude-code/marketplace.schema.json",
+  "name": "token-ne",
+  "owner": {
+    "name": "IvanLi-CN"
+  },
+  "metadata": {
+    "description": "token-ne companion plugins",
+    "version": "0.1.0",
+    "pluginRoot": "./extensions"
+  },
+  "plugins": [
+    {
+      "name": "omp-session-reporter",
+      "description": "Report OMP session metadata (title, directory basename, model, status) to a token-ne control plane",
+      "source": "./extensions/omp-session-reporter",
+      "category": "observability",
+      "homepage": "https://github.com/IvanLi-CN/token-ne",
+      "repository": "https://github.com/IvanLi-CN/token-ne"
+    }
+  ]
+}

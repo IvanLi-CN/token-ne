@@ -1,0 +1,36 @@
+{
+  "name": "token-ne-omp-session-reporter",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Optional OMP plugin that reports session metadata to a token-ne control plane",
+  "omp": {
+    "extensions": ["./src/index.ts"],
+    "settings": {
+      "gateway_url": {
+        "type": "string",
+        "description": "token-ne control-plane origin, for example https://token-ne.example.com",
+        "default": ""
+      },
+      "system_api_key": {
+        "type": "string",
+        "description": "System API Key with the conversations:write scope",
+        "secret": true,
+        "default": ""
+      },
+      "report_title": {
+        "type": "boolean",
+        "description": "Report the user-set session title",
+        "default": false
+      },
+      "report_cwd": {
+        "type": "boolean",
+        "description": "Report the working directory basename as the project label",
+        "default": true
+      }
+    }
+  },
+  "scripts": {
+    "test": "bun test"
+  }
+}

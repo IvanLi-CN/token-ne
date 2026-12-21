@@ -36,6 +36,9 @@ type API struct {
 	// affinityInvalidator is the fast-path push for manual repairs. Nil keeps
 	// the management router independent from core orchestration in tests.
 	affinityInvalidator AffinityInvalidator
+	// reports bounds conversation report uploads per System API Key.
+	reportMu sync.Mutex
+	reports  map[string]reportWindow
 }
 
 type AffinityInvalidator func(context.Context, []store.AffinityKey, bool)
@@ -93,7 +96,7 @@ func NewRouterWithUsageAndEgressAndAffinity(cfg config.Config, repo store.Reposi
 }
 
 func newAPI(cfg config.Config, repo store.Repository) *API {
-	return &API{cfg: cfg, repo: repo, oidc: auth.NewOIDC(auth.OIDCOptions{CAFile: cfg.OIDCCaFile}), attempts: map[string]loginWindow{}, loginSlots: make(chan struct{}, 4)}
+	return &API{cfg: cfg, repo: repo, oidc: auth.NewOIDC(auth.OIDCOptions{CAFile: cfg.OIDCCaFile}), attempts: map[string]loginWindow{}, loginSlots: make(chan struct{}, 4), reports: map[string]reportWindow{}}
 }
 
 type RouteRegistrar func(*http.ServeMux)
@@ -122,6 +125,7 @@ func newRouter(cfg config.Config, repo store.Repository, a *API, registry *metri
 	m.HandleFunc("DELETE /api/settings/upstream-egress", a.protect(a.resetUpstreamEgressSettings))
 	registerFeatures(m, a)
 	registerAffinity(m, a)
+	registerConversations(m, a)
 	m.HandleFunc("GET /api/models", a.protect(a.listModels))
 	m.HandleFunc("POST /api/models", a.protect(a.saveModel))
 	m.HandleFunc("GET /api/models/{model_id}", a.protect(a.getModel))

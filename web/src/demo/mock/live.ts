@@ -683,6 +683,22 @@ function payloadFor(topic: LiveTopicSpec, fixture: LiveFixture, now: number): un
         captured_at: fixture.capturedAt,
       };
     }
+    case "live.sessions": {
+      const limit = typeof params?.limit === "number" ? params.limit : 20;
+      const conversations = fixture.conversations.slice(0, limit).map((conversation) => ({
+        ...conversation,
+        session_key: conversation.prompt_cache_key ?? conversation.key,
+        source: "gateway" as const,
+        status: "active" as const,
+        status_inferred: true,
+        omp: null,
+      }));
+      return {
+        captured_at: fixture.capturedAt,
+        conversations,
+        has_more: fixture.conversations.length > limit,
+      };
+    }
     case "live.models":
       return { models: fixture.models } satisfies LiveModelsPayload;
     case "live.errors": {

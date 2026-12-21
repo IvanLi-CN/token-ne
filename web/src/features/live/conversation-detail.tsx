@@ -469,6 +469,102 @@ function ConversationRouteSection({ affinityKey }: { affinityKey: ConversationAf
   );
 }
 
+function conversationDetailApiPath(key: ConversationAffinityKey) {
+  return `/conversations/${encodeURIComponent(key.downstream_key_id)}/${encodeURIComponent(key.prompt_cache_key)}` as `/${string}`;
+}
+
+function ConversationOmpSection({ affinityKey }: { affinityKey: ConversationAffinityKey }) {
+  const detail = useQuery({
+    queryKey: ["conversation-detail", affinityKey.downstream_key_id, affinityKey.prompt_cache_key],
+    queryFn: ({ signal }) =>
+      apiRequest<LiveConversation>(conversationDetailApiPath(affinityKey), { signal }),
+    retry: false,
+  });
+  const conversation = detail.data;
+  const omp = conversation?.omp ?? null;
+  const notFound = detail.error instanceof ApiError && detail.error.status === 404;
+  return (
+    <LiveSection
+      id="conversation-omp"
+      title="OMP 会话"
+      description="由可选 OMP 插件上报的客户端元数据；网关用量始终以网关口径为准。"
+    >
+      {detail.isLoading ? (
+        <Spinner label="正在读取 OMP 会话元数据" />
+      ) : detail.isError ? (
+        notFound ? (
+          <p className="muted">
+            该会话没有关联的 OMP 元数据（未安装插件、会话键不同源，或记录已过期）。
+          </p>
+        ) : (
+          <Alert title="无法读取 OMP 会话元数据" tone="warning">
+            <p>{detail.error instanceof Error ? detail.error.message : "请求失败"}</p>
+          </Alert>
+        )
+      ) : !omp ? (
+        <p className="muted">该会话没有关联的 OMP 元数据（未安装插件或会话键不同源）。</p>
+      ) : (
+        <dl className="live-facts">
+          <div>
+            <dt>会话标题</dt>
+            <dd>{omp.title ?? "—"}</dd>
+          </div>
+          <div>
+            <dt>会话 ID</dt>
+            <dd className="live-mono">{omp.session_id}</dd>
+          </div>
+          <div>
+            <dt>目录</dt>
+            <dd className="live-mono">{omp.cwd ?? "—"}</dd>
+          </div>
+          <div>
+            <dt>模型</dt>
+            <dd className="live-mono">
+              {omp.provider && omp.model
+                ? `${omp.provider}/${omp.model}`
+                : (omp.model ?? conversation?.model ?? "—")}
+            </dd>
+          </div>
+          <div>
+            <dt>状态</dt>
+            <dd>{omp.status ?? "—"}</dd>
+          </div>
+          <div>
+            <dt>思考等级</dt>
+            <dd>{omp.thinking_level ?? "—"}</dd>
+          </div>
+          <div>
+            <dt>会话谱系</dt>
+            <dd>
+              {omp.parent_session ? `父会话 ${omp.parent_session}` : "—"}
+              {omp.fork_trigger ? ` · ${omp.fork_trigger}` : ""}
+            </dd>
+          </div>
+          <div>
+            <dt>Agent</dt>
+            <dd>
+              {omp.agent_kind ?? "—"}
+              {omp.agent_name ? ` · ${omp.agent_name}` : ""}
+            </dd>
+          </div>
+          <div>
+            <dt>上报时间</dt>
+            <dd>{omp.plugin_reported_at ? displayTime(omp.plugin_reported_at) : "—"}</dd>
+          </div>
+          <div>
+            <dt>网关累计</dt>
+            <dd>
+              {displayNumber(conversation?.requests)} 次请求 ·{" "}
+              {displayNumber(conversation?.total_tokens)} Token ·{" "}
+              {displayMoney(conversation?.cost_usd)}
+            </dd>
+          </div>
+        </dl>
+      )}
+    </LiveSection>
+  );
+}
+
 function ConversationDetail({
   affinityKey,
   tailLimit,
@@ -540,6 +636,7 @@ function ConversationDetail({
         ))}
       </nav>
       <WorkingSetSection conversation={live} conversations={conversations} capped={capped} />
+      <ConversationOmpSection affinityKey={affinityKey} />
       {section === "affinity" ? (
         <LiveSection
           id="conversation-affinity"

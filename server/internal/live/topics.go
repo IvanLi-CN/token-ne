@@ -27,6 +27,7 @@ var topicNames = map[string]bool{
 	"live.upstreams":       true,
 	"live.timeseries":      true,
 	"live.upstream-detail": true,
+	"live.sessions":        true,
 }
 
 type SummaryParams struct {
@@ -148,6 +149,21 @@ type ConversationsParams struct {
 	Sort  string `json:"sort"`
 }
 
+// SessionsParams is the persistent conversation list subscription. It mirrors
+// the GET /api/conversations filter surface; affinity comes from the same
+// working-set snapshot as live.conversations when available.
+type SessionsParams struct {
+	Limit  int        `json:"limit"`
+	Sort   string     `json:"sort"`
+	Status stringList `json:"status"`
+	Source *string    `json:"source"`
+	Model  *string    `json:"model"`
+	Query  *string    `json:"q"`
+	From   *time.Time `json:"from,omitempty"`
+	To     *time.Time `json:"to,omitempty"`
+	Cursor *string    `json:"cursor,omitempty"`
+}
+
 type ErrorsParams struct {
 	Scope string `json:"scope"`
 }
@@ -233,6 +249,32 @@ func parseParams(name string, raw json.RawMessage) (any, []byte, *Unavailable) {
 		case "last_invocation", "cost", "tokens", "created_at":
 		default:
 			return invalid("sort must be last_invocation, cost, tokens or created_at")
+		}
+		v = p
+	case "live.sessions":
+		p := SessionsParams{Limit: 20, Sort: "last_activity"}
+		if err := decodeParams(raw, &p); err != nil {
+			return invalid("invalid live.sessions params")
+		}
+		switch p.Limit {
+		case 20, 50, 100:
+		default:
+			return invalid("limit must be 20, 50 or 100")
+		}
+		switch p.Sort {
+		case "last_activity", "cost", "tokens", "created_at":
+		default:
+			return invalid("sort must be last_activity, cost, tokens or created_at")
+		}
+		for _, status := range p.Status {
+			switch status {
+			case "active", "idle", "ended", "unknown":
+			default:
+				return invalid("status must be active, idle, ended or unknown")
+			}
+		}
+		if p.Source != nil && *p.Source != "" && *p.Source != "gateway" && *p.Source != "omp" {
+			return invalid("source must be gateway or omp")
 		}
 		v = p
 	case "live.errors":
@@ -515,6 +557,8 @@ func (h *Hub) build(ctx context.Context, s spec, active ActivePayload) (json.Raw
 		v, err = h.buildRecords(ctx, p)
 	case ConversationsParams:
 		v, err = h.buildConversations(ctx, p, active)
+	case SessionsParams:
+		v, err = h.buildSessions(ctx, p)
 	case ErrorsParams:
 		v, err = h.buildErrors(ctx, p)
 	case RoutingParams:

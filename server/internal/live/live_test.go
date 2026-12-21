@@ -48,8 +48,10 @@ type fakeQueries struct {
 	filter         store.RequestFilter
 	err            error
 
-	conversationUsage []store.LiveUpstreamConversationUsage
-	modelUsage        []store.LiveUpstreamModelUsage
+	conversationUsage  []store.LiveUpstreamConversationUsage
+	modelUsage         []store.LiveUpstreamModelUsage
+	conversations      []store.Conversation
+	conversationFilter store.ConversationFilter
 	// affinityCalls counts the builds of the working-set snapshot: the hub
 	// builds it once per publish window, however many topics carry it.
 	affinityCalls    int
@@ -221,6 +223,12 @@ func TestWorkingSetTruncationIsReported(t *testing.T) {
 
 func (f *fakeQueries) Upstreams(context.Context) ([]store.Upstream, error) {
 	return append([]store.Upstream{}, f.upstreams...), f.err
+}
+func (f *fakeQueries) Conversations(_ context.Context, filter store.ConversationFilter) (store.ConversationPage, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.conversationFilter = filter
+	return store.ConversationPage{Conversations: append([]store.Conversation{}, f.conversations...)}, f.err
 }
 func (f *fakeQueries) AffinityStatesFor(_ context.Context, keys []store.AffinityKey) (map[store.AffinityKey]store.AffinitySnapshotKey, error) {
 	f.mu.Lock()

@@ -1,0 +1,648 @@
+package store
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/IvanLi-CN/token-ne/server/internal/usage"
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+)
+
+// Conversation is one durable conversation keyed by (downstream_key_id,
+// session_key). Gateway usage facts accumulate on the row; an optional OMP
+// report merges client metadata into the same entity. It never carries request
+// or response content.
+type Conversation struct {
+	ID                  string
+	DownstreamKeyID     string
+	SessionKey          string
+	Source              string
+	ClientName          *string
+	ClientVersion       *string
+	Title               *string
+	TitleSource         *string
+	Cwd                 *string
+	ProjectLabel        *string
+	OmpSessionID        *string
+	ParentSession       *string
+	ForkTrigger         *string
+	AgentKind           *string
+	AgentName           *string
+	Model               *string
+	Provider            *string
+	ThinkingLevel       *string
+	Models              []string
+	Status              string
+	StartedAt           *time.Time
+	LastActivityAt      *time.Time
+	EndedAt             *time.Time
+	FirstRequestAt      *time.Time
+	LastRequestAt       *time.Time
+	PluginReportedAt    *time.Time
+	Requests            int64
+	SuccessRequests     int64
+	FailureRequests     int64
+	CostKnownRequests   int64
+	CostUnknownRequests int64
+	TotalTokens         int64
+	InputTokens         int64
+	CachedInputTokens   int64
+	CacheWriteTokens    int64
+	OutputTokens        int64
+	ReasoningTokens     int64
+	CostUSD             *float64
+	Metadata            json.RawMessage
+	CreatedAt           time.Time
+	UpdatedAt           time.Time
+}
+
+// ConversationReport is the metadata snapshot an optional OMP plugin reports.
+// Only metadata is accepted; prompt and response content never enter this type.
+type ConversationReport struct {
+	OmpSessionID   string
+	ClientName     *string
+	ClientVersion  *string
+	Title          *string
+	TitleSource    *string
+	Cwd            *string
+	ProjectLabel   *string
+	ParentSession  *string
+	ForkTrigger    *string
+	AgentKind      *string
+	AgentName      *string
+	Model          *string
+	Provider       *string
+	ThinkingLevel  *string
+	Status         string
+	StartedAt      *time.Time
+	LastActivityAt *time.Time
+	EndedAt        *time.Time
+	Metadata       json.RawMessage
+}
+
+// ConversationFilter is the read filter of the persistent conversation list.
+type ConversationFilter struct {
+	From     *time.Time
+	To       *time.Time
+	Statuses []string
+	Source   string
+	Model    string
+	Query    string
+	Sort     string
+	Limit    int
+	Cursor   string
+}
+
+// ConversationPage is one keyset page of durable conversations.
+type ConversationPage struct {
+	Conversations []Conversation
+	NextCursor    string
+}
+
+const conversationColumns = `id::text, downstream_key_id::text, session_key, source,
+ client_name, client_version, title, title_source, cwd, project_label,
+ omp_session_id::text, parent_session, fork_trigger, agent_kind, agent_name,
+ model, provider, thinking_level, models, status,
+ started_at, last_activity_at, ended_at, first_request_at, last_request_at, plugin_reported_at,
+ requests, success_requests, failure_requests, cost_known_requests, cost_unknown_requests,
+ total_tokens, input_tokens, cached_input_tokens, cache_write_tokens, output_tokens, reasoning_tokens,
+ cost_usd::float8, metadata, created_at, updated_at`
+
+func scanConversation(row pgx.CollectableRow) (Conversation, error) {
+	var v Conversation
+	var metadata []byte
+	err := row.Scan(
+		&v.ID, &v.DownstreamKeyID, &v.SessionKey, &v.Source,
+		&v.ClientName, &v.ClientVersion, &v.Title, &v.TitleSource, &v.Cwd, &v.ProjectLabel,
+		&v.OmpSessionID, &v.ParentSession, &v.ForkTrigger, &v.AgentKind, &v.AgentName,
+		&v.Model, &v.Provider, &v.ThinkingLevel, &v.Models, &v.Status,
+		&v.StartedAt, &v.LastActivityAt, &v.EndedAt, &v.FirstRequestAt, &v.LastRequestAt, &v.PluginReportedAt,
+		&v.Requests, &v.SuccessRequests, &v.FailureRequests, &v.CostKnownRequests, &v.CostUnknownRequests,
+		&v.TotalTokens, &v.InputTokens, &v.CachedInputTokens, &v.CacheWriteTokens, &v.OutputTokens, &v.ReasoningTokens,
+		&v.CostUSD, &metadata, &v.CreatedAt, &v.UpdatedAt,
+	)
+	if len(metadata) == 0 {
+		v.Metadata = json.RawMessage("{}")
+	} else {
+		v.Metadata = append(json.RawMessage(nil), metadata...)
+	}
+	if v.Models == nil {
+		v.Models = []string{}
+	}
+	return v, err
+}
+
+type conversationUsageRow struct {
+	ID                  string    `json:"id"`
+	DownstreamKeyID     string    `json:"downstream_key_id"`
+	SessionKey          string    `json:"session_key"`
+	Model               *string   `json:"model"`
+	Models              []string  `json:"models"`
+	Requests            int64     `json:"requests"`
+	SuccessRequests     int64     `json:"success_requests"`
+	FailureRequests     int64     `json:"failure_requests"`
+	CostKnownRequests   int64     `json:"cost_known_requests"`
+	CostUnknownRequests int64     `json:"cost_unknown_requests"`
+	TotalTokens         *int64    `json:"total_tokens"`
+	InputTokens         *int64    `json:"input_tokens"`
+	CachedInputTokens   *int64    `json:"cached_input_tokens"`
+	CacheWriteTokens    *int64    `json:"cache_write_tokens"`
+	OutputTokens        *int64    `json:"output_tokens"`
+	ReasoningTokens     *int64    `json:"reasoning_tokens"`
+	CostUSD             *string   `json:"cost_usd"`
+	OccurredAt          time.Time `json:"occurred_at"`
+}
+
+const conversationUpsert = `
+insert into conversations (
+ id, downstream_key_id, session_key, model, models, status,
+ started_at, last_activity_at, first_request_at, last_request_at,
+ requests, success_requests, failure_requests, cost_known_requests, cost_unknown_requests,
+ total_tokens, input_tokens, cached_input_tokens, cache_write_tokens, output_tokens, reasoning_tokens, cost_usd
+)
+select e.id, e.downstream_key_id, e.session_key, e.model, coalesce(e.models, '{}'::text[]), 'active',
+ e.occurred_at, e.occurred_at, e.occurred_at, e.occurred_at,
+ e.requests, e.success_requests, e.failure_requests, e.cost_known_requests, e.cost_unknown_requests,
+ coalesce(e.total_tokens, 0), coalesce(e.input_tokens, 0), coalesce(e.cached_input_tokens, 0),
+ coalesce(e.cache_write_tokens, 0), coalesce(e.output_tokens, 0), coalesce(e.reasoning_tokens, 0),
+ e.cost_usd
+from jsonb_to_recordset($1::jsonb) as e (
+ id uuid, downstream_key_id uuid, session_key text, model text, models text[],
+ requests bigint, success_requests bigint, failure_requests bigint,
+ cost_known_requests bigint, cost_unknown_requests bigint,
+ total_tokens bigint, input_tokens bigint, cached_input_tokens bigint, cache_write_tokens bigint,
+ output_tokens bigint, reasoning_tokens bigint, cost_usd numeric(14,6), occurred_at timestamptz
+)
+on conflict (downstream_key_id, session_key) do update set
+ model = coalesce(excluded.model, conversations.model),
+ models = case
+   when coalesce(array_length(excluded.models, 1), 0) = 0 then conversations.models
+   when excluded.models[1] = any(conversations.models) then conversations.models
+   else array_append(conversations.models, excluded.models[1])
+ end,
+ status = 'active',
+ ended_at = null,
+ started_at = least(conversations.started_at, excluded.started_at),
+ last_activity_at = greatest(conversations.last_activity_at, excluded.last_activity_at),
+ first_request_at = least(conversations.first_request_at, excluded.first_request_at),
+ last_request_at = greatest(conversations.last_request_at, excluded.last_request_at),
+ requests = conversations.requests + excluded.requests,
+ success_requests = conversations.success_requests + excluded.success_requests,
+ failure_requests = conversations.failure_requests + excluded.failure_requests,
+ cost_known_requests = conversations.cost_known_requests + excluded.cost_known_requests,
+ cost_unknown_requests = conversations.cost_unknown_requests + excluded.cost_unknown_requests,
+ total_tokens = conversations.total_tokens + excluded.total_tokens,
+ input_tokens = conversations.input_tokens + excluded.input_tokens,
+ cached_input_tokens = conversations.cached_input_tokens + excluded.cached_input_tokens,
+ cache_write_tokens = conversations.cache_write_tokens + excluded.cache_write_tokens,
+ output_tokens = conversations.output_tokens + excluded.output_tokens,
+ reasoning_tokens = conversations.reasoning_tokens + excluded.reasoning_tokens,
+ cost_usd = case
+   when conversations.cost_usd is null and excluded.cost_usd is null then null
+   else coalesce(conversations.cost_usd, 0) + coalesce(excluded.cost_usd, 0)
+ end,
+ updated_at = now()`
+
+// upsertConversationsTx folds the newly inserted terminal events into their
+// durable conversation rows in the same transaction as usage_events. Only rows
+// returned by the insert (result.Inserted) reach here, so a replayed event never
+// double counts.
+func upsertConversationsTx(ctx context.Context, tx pgx.Tx, events []usage.AcceptedEvent) error {
+	if len(events) == 0 {
+		return nil
+	}
+	rows := make([]conversationUsageRow, 0, len(events))
+	keys := make([]string, 0, len(events))
+	seen := map[string]bool{}
+	for _, obs := range events {
+		e := obs.Event
+		if e.DownstreamKeyID == nil || strings.TrimSpace(*e.DownstreamKeyID) == "" {
+			continue
+		}
+		if e.PromptCacheKey == nil {
+			continue
+		}
+		prompt := usage.NormalizePromptCacheKey(e.PromptCacheKey)
+		if prompt == nil || *prompt == "" {
+			continue
+		}
+		model := e.ResolvedModel
+		if model == nil || strings.TrimSpace(*model) == "" {
+			model = e.RequestedModel
+		}
+		success := int64(0)
+		if e.Outcome == "success" {
+			success = 1
+		}
+		known := int64(0)
+		if obs.Cost != nil {
+			known = 1
+		}
+		models := []string{}
+		if model != nil && strings.TrimSpace(*model) != "" {
+			models = append(models, *model)
+		}
+		rows = append(rows, conversationUsageRow{
+			ID: uuid.NewString(), DownstreamKeyID: *e.DownstreamKeyID, SessionKey: *prompt,
+			Model: model, Models: models,
+			Requests: 1, SuccessRequests: success, FailureRequests: 1 - success,
+			CostKnownRequests: known, CostUnknownRequests: 1 - known,
+			TotalTokens: e.TotalTokens, InputTokens: e.InputTokens, CachedInputTokens: e.CachedInputTokens,
+			CacheWriteTokens: e.CacheWriteTokens, OutputTokens: e.OutputTokens, ReasoningTokens: e.ReasoningTokens,
+			CostUSD: obs.Cost, OccurredAt: e.OccurredAt.UTC(),
+		})
+		if !seen[*prompt] {
+			seen[*prompt] = true
+			keys = append(keys, *prompt)
+		}
+	}
+	if len(rows) == 0 {
+		return nil
+	}
+	data, err := json.Marshal(rows)
+	if err != nil {
+		return err
+	}
+	if _, err = tx.Exec(ctx, conversationUpsert, data); err != nil {
+		return err
+	}
+	// A plugin may have reported before the first request. Merge the staged
+	// report into rows that have never received metadata yet; later reports
+	// update through SaveConversationReport.
+	return mergeConversationReportsTx(ctx, tx, keys, true)
+}
+
+func mergeConversationReportsTx(ctx context.Context, tx pgx.Tx, sessionKeys []string, onlyStaged bool) error {
+	if len(sessionKeys) == 0 {
+		return nil
+	}
+	condition := ""
+	if onlyStaged {
+		condition = " and c.plugin_reported_at is null"
+	}
+	_, err := tx.Exec(ctx, `
+update conversations c
+set source = 'omp',
+ omp_session_id = r.omp_session_id,
+ client_name = coalesce(r.client_name, c.client_name),
+ client_version = coalesce(r.client_version, c.client_version),
+ title = coalesce(r.title, c.title),
+ title_source = coalesce(r.title_source, c.title_source),
+ cwd = coalesce(r.cwd, c.cwd),
+ project_label = coalesce(r.project_label, c.project_label),
+ parent_session = coalesce(r.parent_session, c.parent_session),
+ fork_trigger = coalesce(r.fork_trigger, c.fork_trigger),
+ agent_kind = coalesce(r.agent_kind, c.agent_kind),
+ agent_name = coalesce(r.agent_name, c.agent_name),
+ model = coalesce(r.model, c.model),
+ provider = coalesce(r.provider, c.provider),
+ thinking_level = coalesce(r.thinking_level, c.thinking_level),
+ models = case
+   when r.model is null or r.model = '' or r.model = any(c.models) then c.models
+   else array_append(c.models, r.model)
+ end,
+ status = case
+   when c.last_request_at is not null and (r.last_activity_at is null or c.last_request_at > r.last_activity_at) then 'active'
+   else r.status
+ end,
+ ended_at = case
+   when c.last_request_at is not null and (r.last_activity_at is null or c.last_request_at > r.last_activity_at) then null
+   when r.status = 'ended' then coalesce(r.ended_at, c.ended_at, r.reported_at)
+   else null
+ end,
+ started_at = least(c.started_at, r.started_at),
+ last_activity_at = greatest(c.last_activity_at, r.last_activity_at, c.last_request_at),
+ metadata = c.metadata || r.metadata,
+ plugin_reported_at = r.reported_at,
+ updated_at = now()
+from conversation_reports r
+where r.omp_session_id::text = c.session_key
+ and c.session_key = any($1::text[])`+condition, sessionKeys)
+	return err
+}
+
+// SaveConversationReport stores the latest metadata snapshot for one OMP
+// session and merges it into every conversation row whose session key matches
+// the OMP session id. It never creates a conversation row: a report without a
+// matching usage row stays staged.
+func (s *Store) SaveConversationReport(ctx context.Context, r ConversationReport) error {
+	metadata := r.Metadata
+	if len(metadata) == 0 {
+		metadata = json.RawMessage("{}")
+	}
+	status := r.Status
+	if status == "" {
+		status = "active"
+	}
+	var endedAt *time.Time
+	if status == "ended" {
+		if r.EndedAt != nil {
+			endedAt = r.EndedAt
+		} else {
+			now := time.Now().UTC()
+			endedAt = &now
+		}
+	}
+	tx, err := s.Pool.Begin(ctx)
+	if err != nil {
+		return normalize(err)
+	}
+	defer tx.Rollback(ctx)
+	_, err = tx.Exec(ctx, `
+insert into conversation_reports (
+ omp_session_id, client_name, client_version, title, title_source, cwd, project_label,
+ parent_session, fork_trigger, agent_kind, agent_name, model, provider, thinking_level,
+ status, started_at, last_activity_at, ended_at, metadata, reported_at
+) values ($1::uuid,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19::jsonb,now())
+on conflict (omp_session_id) do update set
+ client_name = excluded.client_name, client_version = excluded.client_version,
+ title = excluded.title, title_source = excluded.title_source,
+ cwd = excluded.cwd, project_label = excluded.project_label,
+ parent_session = excluded.parent_session, fork_trigger = excluded.fork_trigger,
+ agent_kind = excluded.agent_kind, agent_name = excluded.agent_name,
+ model = excluded.model, provider = excluded.provider, thinking_level = excluded.thinking_level,
+ status = excluded.status, started_at = excluded.started_at,
+ last_activity_at = excluded.last_activity_at, ended_at = excluded.ended_at,
+ metadata = excluded.metadata, reported_at = now()`,
+		r.OmpSessionID, r.ClientName, r.ClientVersion, r.Title, r.TitleSource, r.Cwd, r.ProjectLabel,
+		r.ParentSession, r.ForkTrigger, r.AgentKind, r.AgentName, r.Model, r.Provider, r.ThinkingLevel,
+		status, r.StartedAt, r.LastActivityAt, endedAt, string(metadata))
+	if err != nil {
+		return normalize(err)
+	}
+	if err = mergeConversationReportsTx(ctx, tx, []string{r.OmpSessionID}, false); err != nil {
+		return normalize(err)
+	}
+	return normalize(tx.Commit(ctx))
+}
+
+// Conversations lists durable conversations with filters, sort and keyset
+// pagination. The store refuses malformed cursors with a field error.
+func (s *Store) Conversations(ctx context.Context, f ConversationFilter) (ConversationPage, error) {
+	sort := f.Sort
+	if sort == "" {
+		sort = "last_activity"
+	}
+	limit := f.Limit
+	if limit < 1 {
+		limit = 20
+	}
+	if limit > 100 {
+		limit = 100
+	}
+	where := []string{"true"}
+	args := []any{}
+	arg := func(v any) string {
+		args = append(args, v)
+		return fmt.Sprintf("$%d", len(args))
+	}
+	if f.From != nil {
+		where = append(where, "last_activity_at >= "+arg(*f.From))
+	}
+	if f.To != nil {
+		where = append(where, "last_activity_at < "+arg(*f.To))
+	}
+	if len(f.Statuses) > 0 {
+		where = append(where, "status = any("+arg(f.Statuses)+"::text[])")
+	}
+	if f.Source != "" {
+		where = append(where, "source = "+arg(f.Source))
+	}
+	if f.Model != "" {
+		p := arg(f.Model)
+		where = append(where, "(model = "+p+" or "+p+" = any(models))")
+	}
+	if q := strings.TrimSpace(f.Query); q != "" {
+		pattern := "%" + escapeLike(q) + "%"
+		p := arg(pattern)
+		where = append(where, "(coalesce(title,'') ilike "+p+" or coalesce(cwd,'') ilike "+p+" or session_key ilike "+p+" or coalesce(project_label,'') ilike "+p+")")
+	}
+	cursor, err := decodeConversationCursor(f.Cursor)
+	if err != nil {
+		return ConversationPage{}, err
+	}
+	if cursor != nil {
+		if cursor.Sort != sort {
+			return ConversationPage{}, &FieldError{Path: "cursor", Reason: "must be a cursor returned by this endpoint"}
+		}
+		idArg := arg(cursor.ID)
+		switch sort {
+		case "last_activity":
+			t, e := time.Parse(time.RFC3339Nano, cursor.Value)
+			if e != nil {
+				return ConversationPage{}, invalidConversationCursor()
+			}
+			v := arg(t)
+			where = append(where, "(last_activity_at, id) < ("+v+"::timestamptz, "+idArg+"::uuid)")
+		case "created_at":
+			t, e := time.Parse(time.RFC3339Nano, cursor.Value)
+			if e != nil {
+				return ConversationPage{}, invalidConversationCursor()
+			}
+			v := arg(t)
+			where = append(where, "(created_at, id) < ("+v+"::timestamptz, "+idArg+"::uuid)")
+		case "tokens":
+			n, e := strconv.ParseInt(cursor.Value, 10, 64)
+			if e != nil {
+				return ConversationPage{}, invalidConversationCursor()
+			}
+			v := arg(n)
+			where = append(where, "(total_tokens, id) < ("+v+"::bigint, "+idArg+"::uuid)")
+		case "cost":
+			v := arg(cursor.Value)
+			where = append(where, "(coalesce(cost_usd, -1), id) < ("+v+"::numeric, "+idArg+"::uuid)")
+		default:
+			return ConversationPage{}, &FieldError{Path: "sort", Reason: "must be last_activity, cost, tokens or created_at"}
+		}
+	}
+	orderCol := "last_activity_at"
+	switch sort {
+	case "created_at":
+		orderCol = "created_at"
+	case "tokens":
+		orderCol = "total_tokens"
+	case "cost":
+		orderCol = "coalesce(cost_usd, -1)"
+	case "last_activity":
+	default:
+		return ConversationPage{}, &FieldError{Path: "sort", Reason: "must be last_activity, cost, tokens or created_at"}
+	}
+	limitArg := arg(limit + 1)
+	rows, err := s.Pool.Query(ctx, `select `+conversationColumns+` from conversations
+ where `+strings.Join(where, " and ")+`
+ order by `+orderCol+` desc, id desc limit `+limitArg, args...)
+	if err != nil {
+		return ConversationPage{}, normalize(err)
+	}
+	list, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Conversation, error) {
+		v, e := scanConversation(row)
+		if e != nil {
+			return v, e
+		}
+		v.CreatedAt = v.CreatedAt.UTC()
+		v.UpdatedAt = v.UpdatedAt.UTC()
+		return v, e
+	})
+	if err != nil {
+		return ConversationPage{}, normalize(err)
+	}
+	page := ConversationPage{Conversations: list}
+	if len(list) > limit {
+		page.Conversations = list[:limit]
+		last := page.Conversations[len(page.Conversations)-1]
+		page.NextCursor = encodeConversationCursor(sort, last)
+	}
+	if page.Conversations == nil {
+		page.Conversations = []Conversation{}
+	}
+	return page, nil
+}
+
+// Conversation returns one durable conversation by its unique key.
+func (s *Store) Conversation(ctx context.Context, downstreamKeyID, sessionKey string) (Conversation, error) {
+	rows, err := s.Pool.Query(ctx, `select `+conversationColumns+` from conversations
+ where downstream_key_id = $1::uuid and session_key = $2`, downstreamKeyID, sessionKey)
+	if err != nil {
+		return Conversation{}, normalize(err)
+	}
+	list, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Conversation, error) {
+		v, e := scanConversation(row)
+		if e != nil {
+			return v, e
+		}
+		v.CreatedAt = v.CreatedAt.UTC()
+		v.UpdatedAt = v.UpdatedAt.UTC()
+		return v, e
+	})
+	if err != nil {
+		return Conversation{}, normalize(err)
+	}
+	if len(list) == 0 {
+		return Conversation{}, ErrNotFound
+	}
+	return list[0], nil
+}
+
+// AdvanceConversationStatuses applies the status machine: plugin-reported
+// sessions become idle after idleAfter and ended after endAfter; gateway-only
+// sessions only become idle and are never inferred as ended.
+func (s *Store) AdvanceConversationStatuses(ctx context.Context, now time.Time, idleAfter, endAfter time.Duration) (int64, error) {
+	if idleAfter <= 0 {
+		idleAfter = 5 * time.Minute
+	}
+	if endAfter <= 0 {
+		endAfter = 30 * time.Minute
+	}
+	var total int64
+	tag, err := s.Pool.Exec(ctx, `
+update conversations set status = 'ended', ended_at = coalesce(ended_at, $1), updated_at = $1
+where status <> 'ended' and plugin_reported_at is not null
+ and coalesce(last_activity_at, updated_at) < $1::timestamptz - ($2::bigint * interval '1 second')`, now, int64(endAfter/time.Second))
+	if err != nil {
+		return 0, normalize(err)
+	}
+	total += tag.RowsAffected()
+	tag, err = s.Pool.Exec(ctx, `
+update conversations set status = 'idle', updated_at = $1
+where status = 'active'
+ and coalesce(last_activity_at, updated_at) < $1::timestamptz - ($2::bigint * interval '1 second')`, now, int64(idleAfter/time.Second))
+	if err != nil {
+		return total, normalize(err)
+	}
+	total += tag.RowsAffected()
+	return total, nil
+}
+
+// PruneConversations deletes conversations whose last activity predates cutoff
+// and staged reports that were never linked to a conversation.
+func (s *Store) PruneConversations(ctx context.Context, cutoff time.Time, limit int) (int64, error) {
+	if limit < 1 {
+		limit = 1000
+	}
+	var total int64
+	tag, err := s.Pool.Exec(ctx, `
+delete from conversations where id in (
+ select id from conversations
+ where coalesce(last_activity_at, created_at) < $1
+ order by coalesce(last_activity_at, created_at) limit $2
+)`, cutoff, limit)
+	if err != nil {
+		return 0, normalize(err)
+	}
+	total += tag.RowsAffected()
+	tag, err = s.Pool.Exec(ctx, `
+delete from conversation_reports where omp_session_id in (
+ select omp_session_id from conversation_reports where reported_at < $1 limit $2
+)`, cutoff, limit)
+	if err != nil {
+		return total, normalize(err)
+	}
+	total += tag.RowsAffected()
+	return total, nil
+}
+
+type conversationCursor struct {
+	Sort  string `json:"s"`
+	Value string `json:"v"`
+	ID    string `json:"id"`
+}
+
+func invalidConversationCursor() error {
+	return &FieldError{Path: "cursor", Reason: "must be a cursor returned by this endpoint"}
+}
+
+func encodeConversationCursor(sort string, c Conversation) string {
+	value := ""
+	switch sort {
+	case "last_activity":
+		if c.LastActivityAt != nil {
+			value = c.LastActivityAt.UTC().Format(time.RFC3339Nano)
+		} else {
+			value = c.CreatedAt.UTC().Format(time.RFC3339Nano)
+		}
+	case "created_at":
+		value = c.CreatedAt.UTC().Format(time.RFC3339Nano)
+	case "tokens":
+		value = strconv.FormatInt(c.TotalTokens, 10)
+	case "cost":
+		if c.CostUSD == nil {
+			value = "-1"
+		} else {
+			value = strconv.FormatFloat(*c.CostUSD, 'f', -1, 64)
+		}
+	}
+	raw, _ := json.Marshal(conversationCursor{Sort: sort, Value: value, ID: c.ID})
+	return base64.RawURLEncoding.EncodeToString(raw)
+}
+
+func decodeConversationCursor(raw string) (*conversationCursor, error) {
+	if raw == "" {
+		return nil, nil
+	}
+	if len(raw) > 512 {
+		return nil, invalidConversationCursor()
+	}
+	b, err := base64.RawURLEncoding.DecodeString(raw)
+	if err != nil {
+		return nil, invalidConversationCursor()
+	}
+	var c conversationCursor
+	if err = json.Unmarshal(b, &c); err != nil {
+		return nil, invalidConversationCursor()
+	}
+	if c.Sort == "" || c.Value == "" || !usage.CanonicalUUID(c.ID, false) {
+		return nil, invalidConversationCursor()
+	}
+	return &c, nil
+}
+
+func escapeLike(s string) string {
+	r := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+	return r.Replace(s)
+}

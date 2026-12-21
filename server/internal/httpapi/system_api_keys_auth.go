@@ -97,7 +97,7 @@ func systemAPIKeyPath(r *http.Request) bool {
 		return false
 	}
 	switch r.URL.Path {
-	case "/api/upstreams", "/api/upstreams/models/fetch":
+	case "/api/upstreams", "/api/upstreams/models/fetch", "/api/conversation-reports":
 		return true
 	}
 	// HUB Companion archives the upstream behind a HUB LLM Key it just archived.
