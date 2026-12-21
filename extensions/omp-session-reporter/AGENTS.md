@@ -33,7 +33,7 @@
    ```
 
    将 `gateway_url` 替换为实际控制面 origin；不要执行带 Key 字面量的命令。让用户在终端自行设置 `TOKENNE_SYSTEM_API_KEY` 环境变量，或通过 OMP 交互式配置写入 secret 设置；插件设置优先于环境变量。
-   完成标准：validate 返回 valid；`omp plugin config list token-ne-omp-session-reporter --json` 中 `gateway_url` 正确；如果使用环境变量路径，确认 `test -n "$TOKENNE_SYSTEM_API_KEY"` 成功且不打印 Key；如果使用插件设置路径，确认 `system_api_key` 已设置且为 secret。配置项默认值与隐私说明见 `./README.md`。
+   完成标准：validate 输出 `All settings valid`；`omp plugin config list token-ne-omp-session-reporter`（不要加 `--json`，该输出会包含原始 secret）中 `gateway_url` 正确且 `system_api_key` 已设置/被遮蔽；如果使用环境变量路径，确认 `test -n "$TOKENNE_SYSTEM_API_KEY"` 成功且不打印 Key。配置项默认值与隐私说明见 `./README.md`。
 4. 让插件生效并验证。重启 OMP 会话或进程，在 OMP 主会话发起一次经过 token-ne 的请求；token-ne 会话页的持久会话卡片应出现 OMP 标记与状态。
    完成标准：插件已加载；会话卡片出现 OMP 元数据。未出现时按 `./README.md` 的「故障排查」检查，不要通过伪造报告或直接写数据库绕过。
 
@@ -48,7 +48,7 @@
 
 必须保持的不变量：
 
-- 只发送元数据；禁止 prompt、响应正文、工具输出、文件内容或凭据。
+- 只发送元数据；禁止 prompt、响应正文、工具输出、文件内容或凭据；扩展 `metadata` 仅允许 `context_used` 与 `context_window`。
 - `report_title` 只发送用户显式设置的标题；`report_cwd` 只发送目录基名。
 - 只上报主会话；subagent 会话跳过。
 - 队列按 `gateway_url` + `system_api_key` 隔离；切换会话时旧队列先排空再关闭。

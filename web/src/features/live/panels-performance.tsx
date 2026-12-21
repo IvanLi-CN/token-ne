@@ -334,7 +334,8 @@ export function PersistentSessionsSection({
   const sessions = useLiveTopic("live.sessions");
   const conversations = sessions.payload?.conversations ?? [];
   const sessionLimit = conversationSessionLimit(limit);
-  const detailSearch = sort === "last_invocation" ? "" : `?sort=${encodeURIComponent(sort)}`;
+  const detailSearch =
+    sort === "last_invocation" ? "" : `?sessions_sort=${encodeURIComponent(sort)}`;
   return (
     <LiveSection
       id="live-persistent-sessions"

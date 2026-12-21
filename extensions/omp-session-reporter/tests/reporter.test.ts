@@ -54,7 +54,7 @@ describe("buildReport", () => {
         startedAt: "2026-12-21T10:00:00.000Z",
         lastActivityAt: "2026-12-21T10:01:00.000Z",
         agentKind: "main",
-        metadata: { context_used: 1200 },
+        metadata: { context_used: 1200, prompt: "secret", extra: "drop" },
       },
       settings,
     );
@@ -63,7 +63,9 @@ describe("buildReport", () => {
     expect(body?.project_label).toBe("token-ne");
     expect(body?.title).toBe("Fix login");
     expect(body?.title_source).toBe("user");
+    expect(body?.metadata).toEqual({ context_used: 1200 });
     expect(JSON.stringify(body)).not.toContain("/Users/ivan");
+    expect(JSON.stringify(body)).not.toContain("secret");
   });
 
   test("omits title and cwd when privacy switches are off", () => {
@@ -182,6 +184,32 @@ describe("createReportQueue", () => {
     const queue = createReportQueue({
       maxPending: 4,
       retryDelayMs: () => 10_000,
+      send: async () => {
+        calls++;
+        throw new Error("temporary");
+      },
+    });
+    queue.enqueue({
+      omp_session_id: SESSION,
+      client_name: "omp",
+      client_version: "0.1.0",
+      status: "active",
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    queue.close();
+    await Promise.race([
+      queue.flush(),
+      new Promise((_, reject) => setTimeout(() => reject(new Error("flush hung")), 100)),
+    ]);
+    expect(calls).toBe(1);
+  });
+
+  test("close cancels a custom sleep backoff", async () => {
+    let calls = 0;
+    const queue = createReportQueue({
+      maxPending: 4,
+      retryDelayMs: () => 10_000,
+      sleep: () => new Promise<void>(() => {}),
       send: async () => {
         calls++;
         throw new Error("temporary");

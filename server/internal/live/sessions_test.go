@@ -208,6 +208,60 @@ func TestSessionsTopicDegradesAffinityToUnknown(t *testing.T) {
 	}
 }
 
+func TestSessionsTopicSharesWorkingSetAffinitySnapshot(t *testing.T) {
+	now := time.Date(2026, 12, 21, 10, 0, 0, 0, time.UTC)
+	last := now.Add(-time.Minute)
+	downstream, session, model, upstreamID := "key-1", "0193f0c2-7b1a-7c3e-9f00-000000000006", "atlas-1", "up-1"
+	prompt := session
+	q := &fakeQueries{
+		upstreams: []store.Upstream{{ID: upstreamID, Name: "Primary"}},
+		events: []store.LiveEvent{{
+			RequestSummary: store.RequestSummary{
+				EventID: "ev-1", RequestID: "req-1", OccurredAt: now.Add(-time.Second), Outcome: "success",
+				PromptCacheKey: &prompt, DownstreamKeyID: &downstream, ResolvedModel: &model, UpstreamID: &upstreamID,
+			},
+		}},
+		affinity: map[store.AffinityKey]store.AffinitySnapshotKey{
+			{DownstreamKeyID: downstream, PromptCacheKey: session}: {
+				Epoch: 1,
+				Exacts: []store.AffinityBinding{{
+					ResolvedModelID: model, RequestedModel: model, UpstreamID: upstreamID, Source: "automatic", Generation: 1,
+				}},
+			},
+		},
+		conversations: []store.Conversation{{
+			ID: "conv-1", DownstreamKeyID: downstream, SessionKey: session, Source: "gateway",
+			Models: []string{model}, Model: &model, Status: "active", Requests: 1, SuccessRequests: 1,
+			LastActivityAt: &last, CreatedAt: now, UpdatedAt: now, Metadata: json.RawMessage(`{}`),
+		}},
+	}
+	h := NewHub(Options{Queries: q, Now: func() time.Time { return now }})
+	if _, uerr := h.build(context.Background(), parseSpec("live.conversations", json.RawMessage(`{"limit":20}`)), ActivePayload{}); uerr != nil {
+		t.Fatalf("live.conversations unavailable: %+v", uerr)
+	}
+	payload, uerr := h.build(context.Background(), parseSpec("live.sessions", json.RawMessage(`{"limit":20}`)), ActivePayload{})
+	if uerr != nil {
+		t.Fatalf("live.sessions unavailable: %+v", uerr)
+	}
+	var sessions SessionsPayload
+	if err := json.Unmarshal(payload, &sessions); err != nil {
+		t.Fatal(err)
+	}
+	if len(sessions.Conversations) != 1 {
+		t.Fatalf("sessions = %d, want 1", len(sessions.Conversations))
+	}
+	if sessions.CapturedAt != h.affinityCapturedAt(now) {
+		t.Fatalf("captured_at = %s, want %s", sessions.CapturedAt, h.affinityCapturedAt(now))
+	}
+	if q.affinityCallCount() != 1 {
+		t.Fatalf("affinity calls = %d, want 1 shared snapshot", q.affinityCallCount())
+	}
+	affinity := sessions.Conversations[0].Affinity
+	if len(affinity) != 1 || affinity[0].Source != "exact" || affinity[0].EffectiveUpstreamID == nil || *affinity[0].EffectiveUpstreamID != upstreamID {
+		t.Fatalf("sessions affinity = %+v", affinity)
+	}
+}
+
 func TestSessionsTopicPublishesSnapshotLiveAndUnavailable(t *testing.T) {
 	now := time.Date(2026, 12, 21, 10, 0, 0, 0, time.UTC)
 	last := now.Add(-time.Minute)

@@ -99,8 +99,19 @@ func (a *API) conversations() conversationRepository {
 var conversationContentFields = map[string]bool{
 	"prompt": true, "prompts": true, "response": true, "responses": true,
 	"content": true, "contents": true, "body": true, "messages": true,
-	"text": true, "tool_output": true, "file_content": true,
-	"request_body": true, "response_body": true, "completion": true,
+	"text": true, "tooloutput": true, "filecontent": true,
+	"requestbody": true, "responsebody": true, "completion": true,
+}
+
+func normalizeMetadataKey(key string) string {
+	var b strings.Builder
+	for _, r := range key {
+		if r == '_' || r == '-' || unicode.IsSpace(r) {
+			continue
+		}
+		b.WriteRune(unicode.ToLower(r))
+	}
+	return b.String()
 }
 
 func reportString(raw map[string]json.RawMessage, key string, max int) (*string, error) {
@@ -133,7 +144,7 @@ func validateMetadataContent(value any, path string) *store.FieldError {
 	switch typed := value.(type) {
 	case map[string]any:
 		for key, child := range typed {
-			if conversationContentFields[strings.ToLower(key)] {
+			if conversationContentFields[normalizeMetadataKey(key)] {
 				return &store.FieldError{Path: path + "." + key, Reason: "content fields are not accepted; reports are metadata only"}
 			}
 			if field := validateMetadataContent(child, path+"."+key); field != nil {

@@ -25,8 +25,14 @@ export function BackLink({ to, label }: { to: string; label: string }) {
 /** 会话详情 returns to the session page. */
 export function BackToConversations() {
   const { search } = useLocation();
-  const sort = new URLSearchParams(search).get("sort");
-  const to = sort ? `/live/sessions?sort=${encodeURIComponent(sort)}` : "/live/sessions";
+  const current = new URLSearchParams(search);
+  const params = new URLSearchParams();
+  const sort = current.get("sort");
+  const sessionsSort = current.get("sessions_sort");
+  if (sort) params.set("sort", sort);
+  if (sessionsSort) params.set("sessions_sort", sessionsSort);
+  const query = params.toString();
+  const to = query ? `/live/sessions?${query}` : "/live/sessions";
   return <BackLink to={to} label="返回会话列表" />;
 }
 

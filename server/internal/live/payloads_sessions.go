@@ -79,7 +79,7 @@ type SessionsPayload struct {
 	NextCursor    *string       `json:"next_cursor,omitempty"`
 }
 
-func (h *Hub) buildSessions(ctx context.Context, p SessionsParams) (any, error) {
+func (h *Hub) buildSessions(ctx context.Context, p SessionsParams, active ActivePayload) (any, error) {
 	now := h.now()
 	filter := store.ConversationFilter{From: p.From, To: p.To, Sort: p.Sort, Limit: p.Limit}
 	if len(p.Status) > 0 {
@@ -101,27 +101,40 @@ func (h *Hub) buildSessions(ctx context.Context, p SessionsParams) (any, error) 
 	if err != nil {
 		return nil, err
 	}
-	// Affinity is auxiliary. A failing upstream or binding read degrades every
-	// card to affinity: null (unknown), never hides the durable conversations.
-	names := map[string]string{}
+	// Affinity is auxiliary. Reuse the tick's working-set snapshot for keys it
+	// already covers so both topics agree on the same captured_at; durable keys
+	// outside the working set fall back to one bounded query. A failed snapshot
+	// or fallback degrades every card to affinity: null (unknown).
+	snap := h.affinitySnapshotFor(ctx, now, active)
+	affinityAvailable := snap != nil
 	states := map[store.AffinityKey]store.AffinitySnapshotKey{}
-	affinityAvailable := true
-	if upstreams, err := h.q.Upstreams(ctx); err != nil {
-		affinityAvailable = false
-	} else {
-		for _, u := range upstreams {
-			names[u.ID] = u.Name
+	names := map[string]string{}
+	if snap != nil {
+		for key, state := range snap.states {
+			states[key] = state
 		}
-	}
-	if affinityAvailable {
-		keys := make([]store.AffinityKey, 0, len(page.Conversations))
+		for id, name := range snap.names {
+			names[id] = name
+		}
+		missing := make([]store.AffinityKey, 0)
+		seen := map[store.AffinityKey]bool{}
 		for _, c := range page.Conversations {
-			keys = append(keys, store.AffinityKey{DownstreamKeyID: c.DownstreamKeyID, PromptCacheKey: c.SessionKey})
+			key := store.AffinityKey{DownstreamKeyID: c.DownstreamKeyID, PromptCacheKey: c.SessionKey}
+			if _, ok := states[key]; ok || seen[key] {
+				continue
+			}
+			seen[key] = true
+			missing = append(missing, key)
 		}
-		if loaded, err := h.q.AffinityStatesFor(ctx, keys); err != nil {
-			affinityAvailable = false
-		} else {
-			states = loaded
+		if len(missing) > 0 {
+			loaded, err := h.q.AffinityStatesFor(ctx, missing)
+			if err != nil {
+				affinityAvailable = false
+			} else {
+				for key, state := range loaded {
+					states[key] = state
+				}
+			}
 		}
 	}
 	cards := make([]SessionCard, 0, len(page.Conversations))
@@ -181,7 +194,11 @@ func (h *Hub) buildSessions(ctx context.Context, p SessionsParams) (any, error) 
 			PluginReportedAt: c.PluginReportedAt, Affinity: affinity,
 		})
 	}
-	out := SessionsPayload{CapturedAt: h.affinityCapturedAt(now), Conversations: cards, HasMore: page.NextCursor != ""}
+	captured := h.affinityCapturedAt(now)
+	if snap != nil {
+		captured = snap.capturedAt
+	}
+	out := SessionsPayload{CapturedAt: captured, Conversations: cards, HasMore: page.NextCursor != ""}
 	if page.NextCursor != "" {
 		cursor := page.NextCursor
 		out.NextCursor = &cursor

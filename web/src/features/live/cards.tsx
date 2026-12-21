@@ -291,7 +291,7 @@ export function ConversationCard({
   const [moreOpen, setMoreOpen] = useState(false);
   const [copyState, setCopyState] = useState<"idle" | "copied" | "failed">("idle");
   const moreRef = useRef<HTMLButtonElement>(null);
-  const recent = conversation.recent ?? [];
+  const recent = conversation.recent;
   const detailPath = conversationDetailPath(conversation);
   const detailHref = detailPath ? `${detailPath}${detailSearch}` : null;
   const promptCacheKey = conversation.prompt_cache_key ?? null;
@@ -454,11 +454,13 @@ export function ConversationCard({
           </dd>
         </div>
       </dl>
-      <section className="live-conv-slots" aria-label="最近调用槽">
-        {CONVERSATION_SLOTS.map((slot, index) => (
-          <ConversationSlot key={slot.kind} record={recent[index]} empty={slot.empty} />
-        ))}
-      </section>
+      {recent === undefined ? null : (
+        <section className="live-conv-slots" aria-label="最近调用槽">
+          {CONVERSATION_SLOTS.map((slot, index) => (
+            <ConversationSlot key={slot.kind} record={recent[index]} empty={slot.empty} />
+          ))}
+        </section>
+      )}
     </article>
   );
 }

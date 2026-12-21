@@ -174,10 +174,17 @@ func (s *Service) runOnce(ctx context.Context, trigger string, audit store.Audit
 	if endAfter <= idleAfter {
 		endAfter = idleAfter + 25*time.Minute
 	}
-	if advanced, err := s.Store.AdvanceConversationStatuses(ctx, now, idleAfter, endAfter); err != nil {
-		statusErr = fmt.Errorf("advance conversation statuses: %w", err)
-	} else {
-		conversationsAdvanced = advanced
+	if task.LastStartedAt != nil {
+		if err := s.renewLease(ctx, TaskKey, Lease, *task.LastStartedAt); err != nil {
+			statusErr = fmt.Errorf("renew lease before conversation statuses: %w", err)
+		}
+	}
+	if statusErr == nil {
+		if advanced, err := s.Store.AdvanceConversationStatuses(ctx, now, idleAfter, endAfter); err != nil {
+			statusErr = fmt.Errorf("advance conversation statuses: %w", err)
+		} else {
+			conversationsAdvanced = advanced
+		}
 	}
 	for batches < MaxBatches && firstErr == nil {
 		if err := ctx.Err(); err != nil {

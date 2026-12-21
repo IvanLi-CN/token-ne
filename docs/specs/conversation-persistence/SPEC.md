@@ -71,7 +71,7 @@
 
 ### REQ-CONV-007
 
-- `GET /api/conversations/{downstream_key_id}/{session_key}` MUST 返回单个会话的详情；已关联时 MUST 包含 `omp` 元数据对象（身份、谱系、状态、模型、上下文占用、消息/工具计数等按上报值透传），未关联时 MUST 标明缺失。
+- `GET /api/conversations/{downstream_key_id}/{session_key}` MUST 返回单个会话的详情；已关联时 MUST 包含 `omp` 元数据对象（身份、状态、模型、上下文占用、agent 类型与名称、标题、目录基名等按上报值透传），未关联时 MUST 标明缺失。
 - 详情页的 scoped 调用记录 MUST 复用既有亲和记录接口 `GET /api/affinity-bindings/{downstream_key_id}/{encodedPromptCacheKey}/requests`，MUST NOT 另建历史检索入口。
 - 详情 URL MUST 与既有 `/live/conversations/:downstream_key_id/:session_key` 一致，并 MUST 保持 `no-referrer` 等既有原始键保护。
 - Inputs: 路径中的会话键、亲和记录接口。
@@ -87,8 +87,8 @@
 
 ### REQ-CONV-009
 
-- OMP 侧能力 MUST 作为可选插件分发：包 MUST 是带 `package.json#omp.extensions` 的扩展模块，MUST 可通过 marketplace 安装（仓库提供 `.omp-plugin/marketplace.json`）或 `omp plugin install`/`link` 加载。
-- 插件 MUST 使用宿主托管定时器（`ctx.setInterval`/`ctx.setTimeout`）做心跳，MUST NOT 使用裸定时器；上报 MUST 走有界队列与退避重试，任一失败 MUST NOT 阻塞或中断会话。
+- OMP 侧能力 MUST 作为可选插件分发：包 MUST 是带 `package.json#omp.extensions` 的扩展模块；当前发布 MUST 可通过仓库 marketplace 安装（仓库提供 `.omp-plugin/marketplace.json`），本地开发 MAY 使用 `omp plugin link` 加载；`omp plugin install` 的独立发布路径不作为当前版本门禁。
+- 插件 MUST 使用宿主托管定时器（`ctx.setInterval`/`ctx.setTimeout`）做心跳，MUST NOT 使用裸定时器；上报 MUST 走有界队列与退避重试；`session_shutdown` 的 `ended` 上报 MAY 走有界 best-effort 直接发送，受 shutdown 预算限制；任一失败 MUST NOT 阻塞或中断会话。
 - 插件 MUST 从插件设置读取网关地址与 System API Key（Key 标记为 secret），MUST NOT 把 Key 写入 URL、日志或诊断信息；设置未提供时 MAY 回退环境变量 `TOKENNE_URL`/`TOKENNE_SYSTEM_API_KEY`，插件设置优先于环境变量。
 - 插件 MUST 在报告中携带版本字段供服务端兼容演进；未知字段服务端 MUST 忽略而非拒绝。
 - Inputs: 插件安装、会话事件、插件设置。
@@ -96,7 +96,7 @@
 
 ### REQ-CONV-010
 
-- 插件上报字段 MUST 限于以下白名单：`omp_session_id`、客户端名与版本（`client_name`、`client_version`）、标题与标题来源、路径基名与项目标签、父会话与分叉触发、agent 类型与名称、模型与 provider、思考等级、状态、消息/轮数、工具调用数、上下文占用与窗口、以及命名空间化的扩展元数据；MUST NOT 上报其他字段。
+- 插件上报字段 MUST 限于以下白名单：`omp_session_id`、客户端名与版本（`client_name`、`client_version`）、标题与标题来源、路径基名与项目标签、agent 类型与名称、模型与 provider、思考等级、状态、开始/最近活动/结束时间、上下文占用与窗口（`metadata.context_used`/`context_window`）；MUST NOT 上报其他字段。
 - 标题上报 MUST 默认关闭（`report_title=false`）；开启后 MUST 只上报用户显式设置的标题，自动标题 MUST 跳过。路径 MUST 默认只上报基名；插件 MUST 提供 `enabled` 总开关、关闭标题与关闭路径。
 - 插件 MUST NOT 上报 prompt、响应正文、工具输出、文件内容或凭据。
 - Inputs: 会话头、`ExtensionContext`、插件设置开关。
@@ -178,15 +178,15 @@
 
 ### VER-CONV-009
 
-- Method: 插件包加载与失败隔离测试（marketplace/link 加载、托管定时器、队列退避、Key 不泄漏）。
+- Method: 插件包加载与失败隔离测试（marketplace 加载、托管定时器、队列退避、shutdown best-effort、Key 不泄漏）。
 - covers: `REQ-CONV-009`
-- Pass condition: 插件可由两条分发路径加载；上报失败不影响会话；日志/URL/诊断中无 Key。
+- Pass condition: 插件可由仓库 marketplace 加载；上报失败不影响会话；`session_shutdown` 的 ended 上报受有界预算约束；日志/URL/诊断中无 Key。
 
 ### VER-CONV-010
 
 - Method: 报告字段白名单与隐私测试（默认标题/路径策略、`enabled` 总开关）。
 - covers: `REQ-CONV-010`
-- Pass condition: 默认不发标题、只发路径基名；开启标题后只发用户显式标题；关闭开关后不发对应字段；正文类字段不会被构造。
+- Pass condition: 默认不发标题、只发路径基名；开启标题后只发用户显式标题；关闭开关后不发对应字段；扩展 `metadata` 仅含 `context_used`/`context_window`；正文类字段不会被构造。
 
 ### VER-CONV-011
 

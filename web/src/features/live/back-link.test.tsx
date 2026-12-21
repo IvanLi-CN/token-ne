@@ -29,6 +29,17 @@ describe("BackToConversations", () => {
       "/live/sessions",
     );
   });
+
+  it("preserves both working-set and persistent session sorts", () => {
+    render(
+      <MemoryRouter initialEntries={["/live/conversations/a/b?sort=cost&sessions_sort=tokens"]}>
+        <BackToConversations />
+      </MemoryRouter>,
+    );
+    expect(screen.getByRole("link", { name: "返回会话列表" }).getAttribute("href")).toBe(
+      "/live/sessions?sort=cost&sessions_sort=tokens",
+    );
+  });
 });
 
 describe("BackToUpstreams", () => {

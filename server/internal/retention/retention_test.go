@@ -229,9 +229,9 @@ func TestScheduledRunPrunesAndSchedulesNext(t *testing.T) {
 	if fake.rollupPruneCalls != 3 {
 		t.Fatalf("rollup prune calls = %d, want 3", fake.rollupPruneCalls)
 	}
-	// One renewal before the rollup, one per rollup chunk and dirty hour, then
-	// one before each prune batch.
-	if want := 3 + len(fake.rollupFrom) + len(fake.dirtyHours) + 1; fake.renewCalls != want {
+	// One renewal before the rollup, one per rollup chunk and dirty hour, one
+	// before conversation status advancement, then one before each prune batch.
+	if want := 2 + len(fake.rollupFrom) + len(fake.dirtyHours) + fake.usageCalls; fake.renewCalls != want {
 		t.Fatalf("renew calls = %d, want %d", fake.renewCalls, want)
 	}
 	var summary map[string]any
@@ -619,6 +619,26 @@ func TestScheduledRunAdvancesStatusesWhenRollupFails(t *testing.T) {
 	}
 	if fake.conversationPruneCalls != 0 {
 		t.Fatalf("conversation prune calls = %d, want 0 after rollup failure", fake.conversationPruneCalls)
+	}
+	if run.Status != "failed" {
+		t.Fatalf("run status = %q", run.Status)
+	}
+}
+
+func TestScheduledRunSkipsStatusAdvanceWhenLeaseLost(t *testing.T) {
+	task := scheduledTask()
+	fake := &fakeStore{task: task, renewErr: errors.New("lease lost")}
+	service := &Service{Store: fake, RetentionDays: 30}
+
+	run, err := service.runOnce(context.Background(), "scheduled", store.Audit{}, task)
+	if err == nil || !strings.Contains(err.Error(), "renew lease before conversation statuses") {
+		t.Fatalf("run error = %v", err)
+	}
+	if fake.advanceCalls != 0 {
+		t.Fatalf("status advance calls = %d, want 0 after lease loss", fake.advanceCalls)
+	}
+	if fake.conversationPruneCalls != 0 {
+		t.Fatalf("conversation prune calls = %d, want 0 after lease loss", fake.conversationPruneCalls)
 	}
 	if run.Status != "failed" {
 		t.Fatalf("run status = %q", run.Status)

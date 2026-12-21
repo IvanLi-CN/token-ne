@@ -49,11 +49,37 @@ func createConversationTestKey(t *testing.T, s *Store) string {
 	return keyID
 }
 
+func createConversationTestCore(t *testing.T, s *Store) string {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	instance := uuid.NewString()
+	versionID := uuid.NewString()
+	version := "conv-test-" + uuid.NewString()[:8]
+	if _, err := s.Pool.Exec(ctx, `insert into core_versions(id,version,image_ref,protocol_version,config_schema_min,config_schema_max)
+ values($1,$2,'image',1,1,2)`, versionID, version); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Pool.Exec(ctx, `insert into core_instances(id,version_id,container_name,address,state) values($1,$2,$3,$4,'running')`,
+		instance, versionID, "conv-test-"+version, "127.0.0.1:1"); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cleanupCancel()
+		_, _ = s.Pool.Exec(cleanupCtx, `delete from usage_events where core_instance=$1`, instance)
+		_, _ = s.Pool.Exec(cleanupCtx, `delete from core_instances where id=$1`, instance)
+		_, _ = s.Pool.Exec(cleanupCtx, `delete from core_versions where id=$1`, versionID)
+	})
+	return instance
+}
+
 func TestConversationPersistenceIntegration(t *testing.T) {
 	s := conversationIntegrationStore(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	keyID := createConversationTestKey(t, s)
+	instance := createConversationTestCore(t, s)
 	session := uuid.NewString()
 	t.Cleanup(func() {
 		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 15*time.Second)
@@ -61,36 +87,43 @@ func TestConversationPersistenceIntegration(t *testing.T) {
 		_, _ = s.Pool.Exec(cleanupCtx, `delete from conversation_reports where omp_session_id=$1::uuid`, session)
 	})
 	now := time.Now().UTC().Truncate(time.Second)
-	modelA, modelB := "atlas-1", "atlas-2"
-	costA, costB := "0.100000", "0.200000"
+	suffix := uuid.NewString()[:8]
+	modelA, modelB := "atlas-1-"+suffix, "atlas-2-"+suffix
 	totalA, totalB := int64(10), int64(20)
-	events := []usage.AcceptedEvent{
+	events := []usage.Event{
 		{
-			Event: usage.Event{
-				DownstreamKeyID: &keyID, PromptCacheKey: &session, ResolvedModel: &modelA,
-				Outcome: "success", OccurredAt: now, TotalTokens: &totalA,
-			},
-			Cost: &costA,
+			EventID: uuid.NewString(), RequestID: uuid.NewString(), OccurredAt: now,
+			DownstreamKeyID: &keyID, PromptCacheKey: &session, ResolvedModel: &modelA,
+			Outcome: "success", AttemptCount: 1, TotalTokens: &totalA,
 		},
 		{
-			Event: usage.Event{
-				DownstreamKeyID: &keyID, PromptCacheKey: &session, ResolvedModel: &modelB,
-				Outcome: "failure", OccurredAt: now.Add(time.Second), TotalTokens: &totalB,
-			},
-			Cost: &costB,
+			EventID: uuid.NewString(), RequestID: uuid.NewString(), OccurredAt: now.Add(time.Second),
+			DownstreamKeyID: &keyID, PromptCacheKey: &session, ResolvedModel: &modelB,
+			Outcome: "failure", AttemptCount: 1, TotalTokens: &totalB,
 		},
 	}
-	tx, err := s.Pool.Begin(ctx)
+	batch := usage.Batch{Instance: instance, Events: events}
+	result, err := s.IngestUsage(ctx, batch)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := upsertConversationsTx(ctx, tx, events); err != nil {
-		_ = tx.Rollback(ctx)
+	if len(result.Inserted) != 2 || result.Duplicates != 0 {
+		t.Fatalf("first ingest = inserted %d duplicates %d", len(result.Inserted), result.Duplicates)
+	}
+	row, err := s.Conversation(ctx, keyID, session)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err := tx.Commit(ctx); err != nil {
-		t.Fatal(err)
+	if row.Requests != 2 || row.TotalTokens != 30 || row.Model == nil || *row.Model != modelB {
+		t.Fatalf("usage row = %+v", row)
 	}
+	if row.CostUSD != nil || row.CostUnknownRequests != 2 {
+		t.Fatalf("null-cost accounting = cost %v unknown %d", row.CostUSD, row.CostUnknownRequests)
+	}
+	if row.FirstRequestAt == nil {
+		t.Fatal("first_request_at is nil")
+	}
+	firstRequestAt := *row.FirstRequestAt
 
 	page, err := s.Conversations(ctx, ConversationFilter{Statuses: []string{"active"}, Model: modelB, Limit: 20})
 	if err != nil {
@@ -99,9 +132,22 @@ func TestConversationPersistenceIntegration(t *testing.T) {
 	if len(page.Conversations) != 1 {
 		t.Fatalf("conversations = %d, want 1", len(page.Conversations))
 	}
-	row := page.Conversations[0]
-	if row.Requests != 2 || row.TotalTokens != 30 || row.Model == nil || *row.Model != modelB {
-		t.Fatalf("usage row = %+v", row)
+	if page.Conversations[0].ID != row.ID {
+		t.Fatalf("listed conversation = %s, want %s", page.Conversations[0].ID, row.ID)
+	}
+	replayed, err := s.IngestUsage(ctx, batch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(replayed.Inserted) != 0 || replayed.Duplicates != 2 {
+		t.Fatalf("replay = inserted %d duplicates %d", len(replayed.Inserted), replayed.Duplicates)
+	}
+	afterReplay, err := s.Conversation(ctx, keyID, session)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if afterReplay.Requests != 2 || afterReplay.TotalTokens != 30 || afterReplay.FirstRequestAt == nil || !afterReplay.FirstRequestAt.Equal(firstRequestAt) {
+		t.Fatalf("replayed conversation = %+v", afterReplay)
 	}
 
 	title := "Fix login"
@@ -131,6 +177,7 @@ func TestConversationReportBeforeUsageIntegration(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	keyID := createConversationTestKey(t, s)
+	instance := createConversationTestCore(t, s)
 	session := uuid.NewString()
 	t.Cleanup(func() {
 		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 15*time.Second)
@@ -150,21 +197,16 @@ func TestConversationReportBeforeUsageIntegration(t *testing.T) {
 	}
 	now := time.Now().UTC().Truncate(time.Second)
 	total := int64(5)
-	tx, err := s.Pool.Begin(ctx)
+	result, err := s.IngestUsage(ctx, usage.Batch{Instance: instance, Events: []usage.Event{{
+		EventID: uuid.NewString(), RequestID: uuid.NewString(), OccurredAt: now,
+		DownstreamKeyID: &keyID, PromptCacheKey: &session,
+		Outcome: "success", AttemptCount: 1, TotalTokens: &total,
+	}}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := upsertConversationsTx(ctx, tx, []usage.AcceptedEvent{{
-		Event: usage.Event{
-			DownstreamKeyID: &keyID, PromptCacheKey: &session,
-			Outcome: "success", OccurredAt: now, TotalTokens: &total,
-		},
-	}}); err != nil {
-		_ = tx.Rollback(ctx)
-		t.Fatal(err)
-	}
-	if err := tx.Commit(ctx); err != nil {
-		t.Fatal(err)
+	if len(result.Inserted) != 1 {
+		t.Fatalf("inserted = %d, want 1", len(result.Inserted))
 	}
 	row, err := s.Conversation(ctx, keyID, session)
 	if err != nil {

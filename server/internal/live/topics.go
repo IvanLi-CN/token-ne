@@ -621,7 +621,7 @@ func (h *Hub) build(ctx context.Context, s spec, active ActivePayload) (json.Raw
 	case ConversationsParams:
 		v, err = h.buildConversations(ctx, p, active)
 	case SessionsParams:
-		v, err = h.buildSessions(ctx, p)
+		v, err = h.buildSessions(ctx, p, active)
 	case ErrorsParams:
 		v, err = h.buildErrors(ctx, p)
 	case RoutingParams:

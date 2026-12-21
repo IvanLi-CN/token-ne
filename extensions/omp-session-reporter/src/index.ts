@@ -36,6 +36,9 @@ type ExtensionApiLike = {
   logger?: { debug?: (...args: unknown[]) => void; warn?: (...args: unknown[]) => void };
 };
 
+type QueueDestination = { gatewayUrl: string; systemApiKey: string };
+type RetiredQueue = { queue: ReportQueue; destination: QueueDestination; adopted: boolean };
+
 async function loadSettings(cwd: string): Promise<ReporterSettings> {
   let record: Record<string, unknown> = {};
   try {
@@ -48,17 +51,47 @@ async function loadSettings(cwd: string): Promise<ReporterSettings> {
   return settingsFromRecord(record, process.env);
 }
 
+async function loadSettingsBounded(cwd: string, ms: number): Promise<ReporterSettings> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<ReporterSettings>((resolve) => {
+    timer = setTimeout(() => resolve(settingsFromRecord({}, process.env)), ms);
+  });
+  try {
+    return await Promise.race([loadSettings(cwd), timeout]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export default function tokenNeSessionReporter(pi: ExtensionApiLike) {
   let settings: ReporterSettings | null = null;
   let heartbeat: { handle: unknown; ctx: ExtensionContextLike } | null = null;
   let startedAt: string | undefined;
+  const startedAtBySession = new Map<string, string>();
   let sessionId = "";
   let queue: ReportQueue | null = null;
-  let queueDestination: { gatewayUrl: string; systemApiKey: string } | null = null;
+  let queueDestination: QueueDestination | null = null;
+  const retiredQueues = new Set<RetiredQueue>();
   let latestCtx: ExtensionContextLike | null = null;
   let switching = false;
   let activation: Promise<void> | null = null;
   let activationGeneration = 0;
+
+  const sessionIdOf = (ctx: ExtensionContextLike) => ctx.sessionManager?.getSessionId?.() ?? "";
+
+  const ensureStartedAt = (id: string): string => {
+    if (!id) return startedAt ?? new Date().toISOString();
+    const existing = startedAtBySession.get(id);
+    if (existing) return existing;
+    const now = new Date().toISOString();
+    startedAtBySession.set(id, now);
+    return now;
+  };
+
+  const matchesActiveSession = (ctx: ExtensionContextLike) => {
+    const id = sessionIdOf(ctx);
+    return id !== "" && id === sessionId;
+  };
 
   const titleSourceOf = (ctx: ExtensionContextLike): string | undefined => {
     const direct = ctx.sessionManager?.titleSource ?? ctx.sessionManager?.getTitleSource?.();
@@ -69,26 +102,55 @@ export default function tokenNeSessionReporter(pi: ExtensionApiLike) {
 
   const retireQueue = () => {
     const previous = queue;
+    const destination = queueDestination;
     queue = null;
     queueDestination = null;
-    if (previous) {
+    if (previous && destination) {
       // Let the old queue drain to its original destination, then close it.
       // New reports must never be sent to a gateway/key from another session.
-      void previous.flush().then(
-        () => previous.close(),
-        () => previous.close(),
-      );
+      const entry: RetiredQueue = { queue: previous, destination, adopted: false };
+      retiredQueues.add(entry);
+      const finish = () => {
+        if (entry.adopted) return;
+        retiredQueues.delete(entry);
+        previous.close();
+      };
+      void previous.flush().then(finish, finish);
     }
   };
 
+  const closeRetiredQueues = () => {
+    for (const entry of retiredQueues) {
+      entry.adopted = true;
+      entry.queue.close();
+    }
+    retiredQueues.clear();
+  };
+
   const ensureQueue = (current: ReporterSettings): ReportQueue => {
-    const destination = { gatewayUrl: current.gatewayUrl, systemApiKey: current.systemApiKey };
+    const destination: QueueDestination = {
+      gatewayUrl: current.gatewayUrl,
+      systemApiKey: current.systemApiKey,
+    };
     if (
       queue &&
       queueDestination?.gatewayUrl === destination.gatewayUrl &&
       queueDestination.systemApiKey === destination.systemApiKey
     ) {
       return queue;
+    }
+    for (const entry of retiredQueues) {
+      if (
+        entry.destination.gatewayUrl === destination.gatewayUrl &&
+        entry.destination.systemApiKey === destination.systemApiKey
+      ) {
+        retireQueue();
+        entry.adopted = true;
+        retiredQueues.delete(entry);
+        queue = entry.queue;
+        queueDestination = destination;
+        return queue;
+      }
     }
     retireQueue();
     queueDestination = destination;
@@ -100,9 +162,10 @@ export default function tokenNeSessionReporter(pi: ExtensionApiLike) {
   };
 
   const snapshot = (ctx: ExtensionContextLike, status: SessionSnapshot["status"]): SessionSnapshot => {
-    const id = ctx.sessionManager?.getSessionId?.() ?? sessionId;
+    const id = sessionIdOf(ctx) || sessionId;
     sessionId = id;
     const now = new Date().toISOString();
+    const started = ensureStartedAt(id) || now;
     const usage = ctx.getContextUsage?.();
     const model = ctx.model;
     const agent = ctx.agent;
@@ -115,7 +178,7 @@ export default function tokenNeSessionReporter(pi: ExtensionApiLike) {
       provider: model?.provider,
       thinkingLevel: pi.getThinkingLevel?.(),
       status,
-      startedAt: startedAt ?? now,
+      startedAt: started,
       lastActivityAt: now,
       endedAt: status === "ended" ? now : undefined,
       agentKind: agent?.kind,
@@ -151,7 +214,7 @@ export default function tokenNeSessionReporter(pi: ExtensionApiLike) {
   const startHeartbeat = (ctx: ExtensionContextLike) => {
     stopHeartbeat();
     const handle = ctx.setInterval?.(() => {
-      if (!switching && latestCtx) report(latestCtx, "active");
+      if (!switching && latestCtx && matchesActiveSession(latestCtx)) report(latestCtx, "active");
     }, 30_000);
     if (handle !== undefined && handle !== null) {
       heartbeat = { handle, ctx };
@@ -164,8 +227,9 @@ export default function tokenNeSessionReporter(pi: ExtensionApiLike) {
     try {
       const nextSettings = await loadSettings(ctx.sessionManager?.getCwd?.() ?? ctx.cwd ?? process.cwd());
       if (generation !== activationGeneration) return;
-      startedAt = new Date().toISOString();
-      sessionId = ctx.sessionManager?.getSessionId?.() ?? "";
+      const id = sessionIdOf(ctx);
+      startedAt = ensureStartedAt(id);
+      sessionId = id;
       latestCtx = ctx;
       settings = nextSettings;
       if (!settings.enabled || !settings.gatewayUrl || !settings.systemApiKey) {
@@ -204,13 +268,13 @@ export default function tokenNeSessionReporter(pi: ExtensionApiLike) {
   });
 
   pi.on("turn_end", (_event, ctx) => {
-    if (switching || ctx.agent?.kind === "sub") return;
+    if (switching || ctx.agent?.kind === "sub" || !matchesActiveSession(ctx)) return;
     latestCtx = ctx;
     report(ctx, "active");
   });
 
   pi.on("agent_end", (_event, ctx) => {
-    if (switching || ctx.agent?.kind === "sub") return;
+    if (switching || ctx.agent?.kind === "sub" || !matchesActiveSession(ctx)) return;
     latestCtx = ctx;
     report(ctx, "active");
   });
@@ -227,14 +291,25 @@ export default function tokenNeSessionReporter(pi: ExtensionApiLike) {
     if (ctx.agent?.kind === "sub") return;
     activationGeneration++;
     switching = true;
-    if (activation) await activation.catch(() => {});
-    latestCtx = ctx;
     stopHeartbeat();
+    latestCtx = ctx;
     const current = queue;
     queue = null;
     queueDestination = null;
     current?.close();
-    if (!settings?.enabled || !settings.gatewayUrl || !settings.systemApiKey) return;
+    closeRetiredQueues();
+    const ctxSessionId = sessionIdOf(ctx);
+    let endedSettings = settings;
+    if (sessionId !== ctxSessionId || !endedSettings) {
+      endedSettings = await loadSettingsBounded(
+        ctx.sessionManager?.getCwd?.() ?? ctx.cwd ?? process.cwd(),
+        400,
+      );
+    }
+    if (!endedSettings.enabled || !endedSettings.gatewayUrl || !endedSettings.systemApiKey) return;
+    sessionId = ctxSessionId;
+    settings = endedSettings;
+    ensureStartedAt(ctxSessionId);
     const body = bodyFor(ctx, "ended");
     if (!body) return;
     // OMP gives session_shutdown handlers a 2 second budget. Abort the old
@@ -242,7 +317,13 @@ export default function tokenNeSessionReporter(pi: ExtensionApiLike) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 1500);
     try {
-      await sendReport(settings.gatewayUrl, settings.systemApiKey, body, fetch, controller.signal);
+      await sendReport(
+        endedSettings.gatewayUrl,
+        endedSettings.systemApiKey,
+        body,
+        fetch,
+        controller.signal,
+      );
     } catch {
       // Best-effort shutdown report; never delay or fail session teardown.
     } finally {

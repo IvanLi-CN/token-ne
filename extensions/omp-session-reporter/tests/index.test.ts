@@ -4,8 +4,10 @@ const SESSION = "0193f0c2-7b1a-7c3e-9f00-000000000006";
 
 let settingsRecord: Record<string, unknown> = {};
 let settingsGate: Promise<void> | null = null;
+let settingsCwds: string[] = [];
 mock.module("@oh-my-pi/pi-coding-agent", () => ({
-  getPluginSettings: async () => {
+  getPluginSettings: async (_name: string, cwd: string) => {
+    settingsCwds.push(cwd);
     if (settingsGate) await settingsGate;
     return settingsRecord;
   },
@@ -73,6 +75,7 @@ beforeEach(() => {
   sent = [];
   fetchGate = null;
   settingsGate = null;
+  settingsCwds = [];
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const signal = init?.signal;
     const abortError = () => new DOMException("The operation was aborted.", "AbortError");
@@ -130,6 +133,7 @@ describe("token-ne OMP extension handlers", () => {
     expect(intervals[0]?.ms).toBe(30_000);
     await invoke("session_shutdown", ctx);
 
+    expect(settingsCwds).toContain("/work/project");
     expect(cleared).toEqual(["timer-1"]);
     expect(sent).toHaveLength(2);
     expect(sent[0]?.url).toBe("https://gateway.example.com/api/conversation-reports");
@@ -334,6 +338,8 @@ describe("token-ne OMP extension handlers", () => {
     next.intervals[0]?.fn();
     await new Promise((resolve) => setTimeout(resolve, 10));
     await invoke("session_shutdown", nextCtx);
+    expect(settingsCwds).toContain("/work/project");
+    expect(settingsCwds).toContain("/work/other-project");
     const switched = sent.filter((item) => item.body.omp_session_id === nextSession);
     expect(switched.filter((item) => item.body.status === "active").length).toBeGreaterThanOrEqual(2);
     for (const item of switched) {
@@ -386,5 +392,64 @@ describe("token-ne OMP extension handlers", () => {
     gate.resolve();
     await Promise.all([switching, shutdown]);
     expect(next.intervals).toHaveLength(0);
+  });
+
+  test("uses the shutdown session settings when an activation is still pending", async () => {
+    const { invoke } = setup();
+    const { ctx } = makeCtx();
+    await invoke("session_start", ctx);
+    settingsRecord = {
+      gateway_url: "https://other-gateway.example.com",
+      system_api_key: "tn_other",
+      report_title: true,
+      report_cwd: true,
+    };
+    const gate = Promise.withResolvers<void>();
+    settingsGate = gate.promise;
+    const nextSession = "0193f0c2-7b1a-7c3e-9f00-00000000000a";
+    const nextCtx = makeCtx({
+      sessionManager: { getSessionId: () => nextSession, titleSource: "user" },
+    }).ctx;
+    const switching = invoke("session_switch", nextCtx);
+    const shutdown = invoke("session_shutdown", nextCtx);
+    gate.resolve();
+    await Promise.all([switching, shutdown]);
+    const ended = sent.filter(
+      (item) => item.body.omp_session_id === nextSession && item.body.status === "ended",
+    );
+    expect(ended).toHaveLength(1);
+    expect(ended[0]?.url).toBe("https://other-gateway.example.com/api/conversation-reports");
+    expect(ended[0]?.authorization).toBe("Bearer tn_other");
+  });
+
+  test("ignores stale turn events from a previous session", async () => {
+    const { invoke } = setup();
+    const { ctx } = makeCtx();
+    await invoke("session_start", ctx);
+    const nextSession = "0193f0c2-7b1a-7c3e-9f00-00000000000b";
+    const nextCtx = makeCtx({
+      sessionManager: { getSessionId: () => nextSession, titleSource: "user" },
+    }).ctx;
+    await invoke("session_switch", nextCtx);
+    const before = sent.length;
+    await invoke("turn_end", ctx);
+    await invoke("agent_end", ctx);
+    expect(sent.slice(before).some((item) => item.body.omp_session_id === SESSION)).toBe(false);
+  });
+
+  test("preserves started_at when switching back to an existing session", async () => {
+    const { invoke } = setup();
+    const { ctx } = makeCtx();
+    await invoke("session_start", ctx);
+    const firstStarted = sent[0]?.body.started_at;
+    const nextSession = "0193f0c2-7b1a-7c3e-9f00-00000000000c";
+    const nextCtx = makeCtx({
+      sessionManager: { getSessionId: () => nextSession, titleSource: "user" },
+    }).ctx;
+    await invoke("session_switch", nextCtx);
+    await invoke("session_switch", ctx);
+    const back = sent.filter((item) => item.body.omp_session_id === SESSION);
+    expect(back.length).toBeGreaterThanOrEqual(2);
+    expect(back[back.length - 1]?.body.started_at).toBe(firstStarted);
   });
 });

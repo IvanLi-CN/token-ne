@@ -250,6 +250,17 @@ func TestConversationReportRequiresScopedSystemKeyAndRejectsContent(t *testing.T
 	if w.Code != 422 || !strings.Contains(w.Body.String(), "duplicate keys") {
 		t.Fatalf("duplicate metadata key: %d %s", w.Code, w.Body.String())
 	}
+	for _, metadata := range []string{`{"responseBody":"secret"}`, `{"toolOutput":"secret"}`, `{"prompt ":"secret"}`} {
+		body := `{"omp_session_id":"` + session + `","metadata":` + metadata + `}`
+		r = httptest.NewRequest("POST", "/api/conversation-reports", strings.NewReader(body))
+		r.Header.Set("Authorization", "Bearer "+key.Plaintext)
+		r.Header.Set("Content-Type", "application/json")
+		w = httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != 422 || !strings.Contains(w.Body.String(), "metadata only") {
+			t.Fatalf("normalized metadata content field %s: %d %s", metadata, w.Code, w.Body.String())
+		}
+	}
 
 	// An administrator cookie is not accepted for report ingestion.
 	w = request(h, cfg, cookie, "POST", "/api/conversation-reports", body)

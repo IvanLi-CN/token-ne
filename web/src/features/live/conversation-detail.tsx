@@ -669,17 +669,21 @@ function ConversationDetail({
         back={<BackToConversations />}
       />
       <nav className="live-view-tabs" aria-label="会话详情分区">
-        {sections.map((entry) => (
-          <Tooltip key={entry.id} content={entry.summary} side="bottom">
-            <Link
-              to={`?section=${entry.id}`}
-              className="live-view-tab"
-              aria-current={section === entry.id ? "page" : undefined}
-            >
-              {entry.label}
-            </Link>
-          </Tooltip>
-        ))}
+        {sections.map((entry) => {
+          const next = new URLSearchParams(searchParams);
+          next.set("section", entry.id);
+          return (
+            <Tooltip key={entry.id} content={entry.summary} side="bottom">
+              <Link
+                to={`?${next.toString()}`}
+                className="live-view-tab"
+                aria-current={section === entry.id ? "page" : undefined}
+              >
+                {entry.label}
+              </Link>
+            </Tooltip>
+          );
+        })}
       </nav>
       <WorkingSetSection conversation={live} conversations={conversations} capped={capped} />
       <ConversationOmpSection affinityKey={affinityKey} />

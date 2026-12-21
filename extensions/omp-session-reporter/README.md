@@ -1,6 +1,6 @@
 # OMP 会话插件
 
-`token-ne-omp-session-reporter` 是可选 OMP 扩展，向 token-ne 控制面上报 OMP 会话元数据：标题、目录基名、模型、运行状态、会话谱系与上下文占用。网关侧的请求计数、Token 与费用仍由 core 自动记录；插件只补充 OMP 客户端才知道的信息。
+`token-ne-omp-session-reporter` 是可选 OMP 扩展，向 token-ne 控制面上报 OMP 会话元数据：标题、目录基名、模型、运行状态、agent 类型与名称、上下文占用。网关侧的请求计数、Token 与费用仍由 core 自动记录；插件只补充 OMP 客户端才知道的信息。
 
 未安装插件时，token-ne 仍会基于 OMP 请求头 `X-Session-Id` 生成 `source=gateway` 的持久会话，只是没有 OMP 元数据。
 
@@ -55,8 +55,9 @@ omp plugin config set token-ne-omp-session-reporter report_cwd true
 System API Key 是 secret，不要把真实 Key 作为命令行参数写入 shell 历史或进程列表；推荐在终端隐藏输入并导出环境变量，让插件从环境回退读取（插件设置优先于环境变量）：
 
 ```bash
-read -rsp 'System API Key: ' TOKENNE_SYSTEM_API_KEY
-echo
+printf 'System API Key: ' >&2
+read -rs TOKENNE_SYSTEM_API_KEY
+echo >&2
 export TOKENNE_SYSTEM_API_KEY
 ```
 
@@ -75,9 +76,11 @@ export TOKENNE_SYSTEM_API_KEY
 配置检查：
 
 ```bash
-omp plugin config list token-ne-omp-session-reporter --json
+omp plugin config list token-ne-omp-session-reporter
 omp plugin config validate token-ne-omp-session-reporter
 ```
+
+不要使用 `--json` 输出配置列表：该输出会包含原始 `system_api_key`，可能进入终端记录或日志。`omp plugin config validate` 是全局校验，只检查已显式设置的配置值；通过时输出 `All settings valid`。
 
 ## 验证
 
@@ -90,7 +93,7 @@ omp plugin doctor
 
 ## 隐私与安全
 
-- 插件只上报元数据，不上报 prompt、响应正文、工具输出、文件内容或凭据。
+- 插件只上报元数据，不上报 prompt、响应正文、工具输出、文件内容或凭据；扩展 `metadata` 仅允许 `context_used` 与 `context_window`。
 - `report_title` 默认关闭；即使打开，也只发送用户显式设置的标题，自动标题会被跳过。
 - `report_cwd` 默认开启，但只发送工作目录基名，不发送完整路径。
 - subagent 会话跳过，只上报主会话。
@@ -117,7 +120,7 @@ omp plugin uninstall omp-session-reporter@token-ne
 
 | 现象 | 排查 |
 | --- | --- |
-| 会话卡片没有 OMP 标记 | 确认插件已安装并重启；`omp plugin config validate token-ne-omp-session-reporter` 返回 valid；`gateway_url` 与 `system_api_key` 非空；`enabled` 为 true |
+| 会话卡片没有 OMP 标记 | 确认插件已安装并重启；`omp plugin config validate token-ne-omp-session-reporter` 输出 `All settings valid`；`gateway_url` 与 `system_api_key` 非空；`enabled` 为 true |
 | 上报返回 401/403 | System API Key 无效、已撤销，或缺少 `conversations:write` scope |
 | 上报返回 413/422 | 请求体超过 64 KiB，或包含正文类字段；插件只应发送元数据 |
 | 上报返回 429 | 每个 Key 每分钟最多 120 次；等待窗口重置后重试 |

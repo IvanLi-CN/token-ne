@@ -41,6 +41,8 @@ type AffinitySwitch struct {
 type affinitySnapshot struct {
 	capturedAt     time.Time
 	byConversation map[string][]ConversationAffinity
+	states         map[store.AffinityKey]store.AffinitySnapshotKey
+	names          map[string]string
 	// truncated reports that the terminal window held more events than one
 	// tick reads, so the counters and memberships below describe a part of it.
 	truncated bool
@@ -186,6 +188,8 @@ func (h *Hub) buildAffinitySnapshot(ctx context.Context, now time.Time, active A
 	snap := &affinitySnapshot{
 		capturedAt:     h.affinityCapturedAt(now),
 		byConversation: make(map[string][]ConversationAffinity, len(order)),
+		states:         states,
+		names:          names,
 		truncated:      truncated,
 	}
 	for _, key := range order {

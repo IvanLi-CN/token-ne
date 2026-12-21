@@ -34,8 +34,6 @@ export interface ConversationReportBody {
   title_source?: "user" | "auto";
   cwd?: string;
   project_label?: string;
-  parent_session?: string;
-  fork_trigger?: string;
   agent_kind?: "main" | "sub";
   agent_name?: string;
   model?: string;
@@ -49,6 +47,16 @@ export interface ConversationReportBody {
 }
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const REPORT_METADATA_KEYS = ["context_used", "context_window"] as const;
+
+function reportMetadata(value: Record<string, unknown> | undefined): Record<string, unknown> | undefined {
+  if (!value) return undefined;
+  const out: Record<string, unknown> = {};
+  for (const key of REPORT_METADATA_KEYS) {
+    if (Object.prototype.hasOwnProperty.call(value, key)) out[key] = value[key];
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+}
 
 export function normalizeOrigin(raw: string | undefined | null): string {
   const value = (raw ?? "").trim();
@@ -114,9 +122,8 @@ export function buildReport(snapshot: SessionSnapshot, settings: ReporterSetting
       report.project_label = label;
     }
   }
-  if (snapshot.metadata && Object.keys(snapshot.metadata).length > 0) {
-    report.metadata = snapshot.metadata;
-  }
+  const metadata = reportMetadata(snapshot.metadata);
+  if (metadata) report.metadata = metadata;
   return report;
 }
 
@@ -153,9 +160,13 @@ export function createReportQueue(options: ReportQueueOptions): ReportQueue {
   let retryTimer: ReturnType<typeof setTimeout> | null = null;
   let retryResolve: (() => void) | null = null;
   let closed = false;
+  let resolveClose: (() => void) | null = null;
+  const closeSignal = new Promise<void>((resolve) => {
+    resolveClose = resolve;
+  });
 
   const sleepWithClose = (ms: number): Promise<void> => {
-    if (options.sleep) return options.sleep(ms);
+    if (options.sleep) return Promise.race([options.sleep(ms), closeSignal]);
     return new Promise<void>((resolve) => {
       retryResolve = resolve;
       retryTimer = setTimeout(() => {
@@ -185,12 +196,12 @@ export function createReportQueue(options: ReportQueueOptions): ReportQueue {
           activeController = controller;
           try {
             await options.send(body, controller.signal);
+            if (activeController === controller) activeController = null;
             break;
           } catch {
+            if (activeController === controller) activeController = null;
             if (closed || controller.signal.aborted || attempt === 2) break;
             await sleepWithClose(retryDelayMs(attempt));
-          } finally {
-            if (activeController === controller) activeController = null;
           }
         }
       }
@@ -219,6 +230,8 @@ export function createReportQueue(options: ReportQueueOptions): ReportQueue {
       activeController?.abort();
       activeController = null;
       cancelRetry();
+      resolveClose?.();
+      resolveClose = null;
     },
     get size() {
       return pending.length;
