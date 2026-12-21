@@ -38,12 +38,12 @@
 - 后端：新增迁移、存储层、报告/列表/详情接口、scope 与限流、`live.sessions` 话题、状态推进 ticker 与保留期清理。
 - Web：会话页新增持久会话区块（`live.sessions`），详情页新增 OMP 元数据区块；卡片显示 OMP 标记、标题与推断/实测状态。
 - 插件：`token-ne-omp-session-reporter` 通过 OMP 插件设置或 `TOKENNE_URL`/`TOKENNE_SYSTEM_API_KEY` 配置；主会话上报，subagent 默认跳过。
-- 未在真实 PostgreSQL 上执行迁移与 SQL 集成测试；未在实机 OMP 中安装 marketplace 插件验证。
+- 未在真实 PostgreSQL 上执行迁移与 SQL 集成测试；隔离 OMP 环境已验证 marketplace 安装与插件配置，真实 OMP 会话端到端验证仍待执行。
 
 ## Remaining Gaps
 
 - 真实 PostgreSQL 迁移与 `conversations`/`conversation_reports` SQL 集成测试（CI 或部署环境）。
-- 实机 OMP 安装插件并验证 `omp plugin config` 读取、心跳与状态合并。
+- 真实 OMP 会话端到端验证：handler 触发、心跳、`session_shutdown` 合并与状态流转。
 - 详情页对“元数据未关联”的专门提示目前以无 OMP 区块文案表达，未区分报告已暂存但尚未命中用量行的情形。
 
 ## Related Changes

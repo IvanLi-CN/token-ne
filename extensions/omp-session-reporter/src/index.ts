@@ -1,3 +1,4 @@
+import { getPluginSettings } from "@oh-my-pi/pi-coding-agent";
 import {
   buildReport,
   createReportQueue,
@@ -31,17 +32,11 @@ type ExtensionApiLike = {
 async function loadSettings(cwd: string): Promise<ReporterSettings> {
   let record: Record<string, unknown> = {};
   try {
-    // The settings host only exists inside the OMP runtime, so this module
-    // specifier cannot be resolved by a static import at author time.
-    const moduleId = "@oh-my-pi/pi-coding-agent/extensibility/plugins/loader";
-    const loader = (await import(/* @vite-ignore */ moduleId)) as { getPluginSettings?: (name: string, cwd: string) => Promise<Record<string, unknown>> };
-    if (typeof loader.getPluginSettings === "function") {
-      const loaded = await loader.getPluginSettings(PLUGIN_NAME, cwd);
-      if (loaded && typeof loaded === "object") record = loaded;
-    }
+    const loaded = await getPluginSettings(PLUGIN_NAME, cwd);
+    if (loaded && typeof loaded === "object") record = loaded;
   } catch {
-    // Older hosts or a standalone load expose no plugin settings module; the
-    // environment fallbacks below still configure the plugin.
+    // A host that cannot resolve plugin settings still allows the environment
+    // fallbacks below to configure the plugin.
   }
   return settingsFromRecord(record, process.env);
 }
@@ -80,16 +75,17 @@ export default function tokenNeSessionReporter(pi: ExtensionApiLike) {
     };
   };
 
-  const report = (ctx: ExtensionContextLike, status: SessionSnapshot["status"]) => {
-    if (!settings || !queue) return;
+  const report = (ctx: ExtensionContextLike, status: SessionSnapshot["status"], target: ReportQueue | null = queue) => {
+    if (!settings || !target) return;
     if (ctx.agent?.kind === "sub") return;
     const body = buildReport(snapshot(ctx, status), settings);
-    if (body) queue.enqueue(body);
+    if (body) target.enqueue(body);
   };
 
   pi.on("session_start", async (_event, ctx) => {
     startedAt = new Date().toISOString();
     sessionId = ctx.sessionManager?.getSessionId?.() ?? "";
+    if (ctx.agent?.kind === "sub") return;
     settings = await loadSettings(ctx.cwd ?? process.cwd());
     if (!settings.gatewayUrl || !settings.systemApiKey) {
       pi.logger?.debug?.("token-ne reporter: gateway_url or system_api_key is not configured; reporting disabled");
@@ -123,10 +119,24 @@ export default function tokenNeSessionReporter(pi: ExtensionApiLike) {
     report(ctx, "active");
   });
 
-  pi.on("session_shutdown", (_event, ctx) => {
+  pi.on("session_shutdown", async (_event, ctx) => {
     if (heartbeat && ctx.clearTimer) ctx.clearTimer(heartbeat);
     heartbeat = null;
-    report(ctx, "ended");
-    queue?.close();
+    const current = queue;
+    queue = null;
+    if (!current) return;
+    report(ctx, "ended", current);
+    // OMP gives session_shutdown handlers a 2 second budget. Give the ended
+    // report most of that window, then stop accepting new work.
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeout = new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, 1500);
+    });
+    try {
+      await Promise.race([current.flush(), timeout]);
+    } finally {
+      clearTimeout(timer);
+      current.close();
+    }
   });
 }
