@@ -227,182 +227,215 @@ func parseSpec(name string, raw json.RawMessage) spec {
 }
 
 func parseParams(name string, raw json.RawMessage) (any, []byte, *Unavailable) {
-	invalid := func(message string) (any, []byte, *Unavailable) {
-		return nil, nil, unavailable("invalid_params", message)
-	}
-	v := any(nil)
+	var value any
+	var uerr *Unavailable
 	switch name {
 	case "live.summary":
-		p := SummaryParams{Window: window24h}
-		if err := decodeParams(raw, &p); err != nil {
-			return invalid("invalid live.summary params")
-		}
-		if !validWindow(p.Window) {
-			return invalid("window must be 5m, 1h, 24h, 48h, 1w or all")
-		}
-		v = p
+		value, uerr = parseSummaryParams(raw)
 	case "live.records":
-		p, uerr := parseRecordsParams(raw)
-		if uerr != nil {
-			return nil, nil, uerr
-		}
-		v = p
+		value, uerr = parseRecordsParams(raw)
 	case "live.conversations":
-		p := ConversationsParams{Limit: 20, Sort: "last_invocation", Window: window24h}
-		if err := decodeParams(raw, &p); err != nil {
-			return invalid("invalid live.conversations params")
-		}
-		if p.Limit < 1 || p.Limit > 100 {
-			return invalid("limit must be between 1 and 100")
-		}
-		switch p.Sort {
-		case "last_invocation", "cost", "tokens", "created_at":
-		default:
-			return invalid("sort must be last_invocation, cost, tokens or created_at")
-		}
-		if !validWindow(p.Window) {
-			return invalid("window must be 5m, 1h, 24h, 48h, 1w or all")
-		}
-		v = p
+		value, uerr = parseConversationsParams(raw)
 	case "live.sessions":
-		p, uerr := parseSessionsParams(raw)
-		if uerr != nil {
-			return nil, nil, uerr
+		p, err := parseSessionsParams(raw)
+		if err != nil {
+			return nil, nil, err
 		}
-		v = p
+		value = p
 	case "live.errors":
-		p := ErrorsParams{Scope: "all"}
-		if err := decodeParams(raw, &p); err != nil {
-			return invalid("invalid live.errors params")
-		}
-		switch p.Scope {
-		case "service", "client", "abort", "all":
-		default:
-			return invalid("scope must be service, client, abort or all")
-		}
-		v = p
+		value, uerr = parseErrorsParams(raw)
 	case "live.routing":
-		p := RoutingParams{Window: window24h, Limit: 100}
-		if err := decodeParams(raw, &p); err != nil {
-			return invalid("invalid live.routing params")
-		}
-		if !validWindow(p.Window) {
-			return invalid("window must be 5m, 1h, 24h, 48h, 1w or all")
-		}
-		if p.Limit < 1 || p.Limit > 100 {
-			return invalid("limit must be between 1 and 100")
-		}
-		v = p
+		value, uerr = parseRoutingParams(raw)
 	case "live.timeseries":
-		p := TimeseriesParams{Metric: "requests", Interval: "5m"}
-		if err := decodeParams(raw, &p); err != nil {
-			return invalid("invalid live.timeseries params")
-		}
-		switch p.Metric {
-		case "requests", "tokens", "cost", "network":
-		default:
-			return invalid("metric must be requests, tokens, cost or network")
-		}
-		if p.Window != "" {
-			if !validWindow(p.Window) {
-				return invalid("window must be 5m, 1h, 24h, 48h, 1w or all")
-			}
-			if p.From != nil || p.To != nil {
-				return invalid("window and from/to are mutually exclusive")
-			}
-			p.Interval = ""
-		} else {
-			switch p.Interval {
-			case "5m", "1h", "1d":
-			default:
-				return invalid("interval must be 5m, 1h or 1d")
-			}
-			if p.From != nil && p.To != nil && !p.From.Before(*p.To) {
-				return invalid("from must precede to")
-			}
-			if p.From != nil && p.To != nil && p.To.Sub(*p.From) > 31*24*time.Hour {
-				return invalid("timeseries window must not exceed 31 days")
-			}
-		}
-		v = p
+		value, uerr = parseTimeseriesParams(raw)
 	case "live.heatmap":
-		p := TimeseriesParams{Metric: "requests", Interval: "5m"}
-		if err := decodeParams(raw, &p); err != nil {
-			return invalid("invalid live.heatmap params")
-		}
-		switch p.Metric {
-		case "requests", "tokens", "cost", "network":
-		default:
-			return invalid("metric must be requests, tokens, cost or network")
-		}
-		if p.Window != "" {
-			return invalid("live.heatmap does not accept window")
-		}
-		switch p.Interval {
-		case "5m", "1h":
-		default:
-			return invalid("interval must be 5m or 1h")
-		}
-		if p.From == nil {
-			return invalid("from is required")
-		}
-		if p.To != nil && !p.From.Before(*p.To) {
-			return invalid("from and to must form a positive range")
-		}
-		if p.To != nil && p.To.Sub(*p.From) > 31*24*time.Hour {
-			return invalid("heatmap window must not exceed 31 days")
-		}
-		v = p
+		value, uerr = parseHeatmapParams(raw)
 	case "live.upstream-detail":
-		p := UpstreamDetailParams{Limit: 50, Window: window24h}
-		if err := decodeParams(raw, &p); err != nil {
-			return invalid("invalid live.upstream-detail params")
-		}
-		if !validUUID(p.UpstreamID) {
-			return invalid("upstream_id must be a canonical UUID")
-		}
-		switch p.Section {
-		case "conversations", "models":
-		default:
-			return invalid("section must be conversations or models")
-		}
-		if p.Limit != 20 && p.Limit != 50 && p.Limit != 100 {
-			return invalid("limit must be 20, 50 or 100")
-		}
-		if !validWindow(p.Window) {
-			return invalid("window must be 5m, 1h, 24h, 48h, 1w or all")
-		}
-		if p.Cursor != nil && *p.Cursor == "" {
-			p.Cursor = nil
-		} else if p.Cursor != nil {
-			key, uerr := decodeUpstreamDetailCursor(p.Section, *p.Cursor)
-			if uerr != nil {
-				return nil, nil, uerr
-			}
-			p.Cursor = &key
-		}
-		v = p
+		value, uerr = parseUpstreamDetailParams(raw)
 	case "live.upstreams":
-		p := UpstreamsParams{Window: window24h}
-		if err := decodeParams(raw, &p); err != nil {
-			return invalid("invalid live.upstreams params")
-		}
-		if !validWindow(p.Window) {
-			return invalid("window must be 5m, 1h, 24h, 48h, 1w or all")
-		}
-		v = p
+		value, uerr = parseUpstreamsParams(raw)
 	default:
 		p := emptyParams{}
 		if err := decodeParams(raw, &p); err != nil {
-			return invalid("topic does not accept params")
+			return nil, nil, unavailable("invalid_params", "topic does not accept params")
 		}
-		v = p
+		value = p
 	}
-	canonical, err := json.Marshal(v)
+	if uerr != nil {
+		return nil, nil, uerr
+	}
+	canonical, err := json.Marshal(value)
 	if err != nil {
-		return invalid("params are not serializable")
+		return nil, nil, unavailable("invalid_params", "params are not serializable")
 	}
-	return v, canonical, nil
+	return value, canonical, nil
+}
+
+func invalidParams(message string) *Unavailable {
+	return unavailable("invalid_params", message)
+}
+
+func parseSummaryParams(raw json.RawMessage) (any, *Unavailable) {
+	p := SummaryParams{Window: window24h}
+	if err := decodeParams(raw, &p); err != nil {
+		return nil, invalidParams("invalid live.summary params")
+	}
+	if !validWindow(p.Window) {
+		return nil, invalidParams("window must be 5m, 1h, 24h, 48h, 1w or all")
+	}
+	return p, nil
+}
+
+func parseConversationsParams(raw json.RawMessage) (any, *Unavailable) {
+	p := ConversationsParams{Limit: 20, Sort: "last_invocation", Window: window24h}
+	if err := decodeParams(raw, &p); err != nil {
+		return nil, invalidParams("invalid live.conversations params")
+	}
+	if p.Limit < 1 || p.Limit > 100 {
+		return nil, invalidParams("limit must be between 1 and 100")
+	}
+	switch p.Sort {
+	case "last_invocation", "cost", "tokens", "created_at":
+	default:
+		return nil, invalidParams("sort must be last_invocation, cost, tokens or created_at")
+	}
+	if !validWindow(p.Window) {
+		return nil, invalidParams("window must be 5m, 1h, 24h, 48h, 1w or all")
+	}
+	return p, nil
+}
+
+func parseErrorsParams(raw json.RawMessage) (any, *Unavailable) {
+	p := ErrorsParams{Scope: "all"}
+	if err := decodeParams(raw, &p); err != nil {
+		return nil, invalidParams("invalid live.errors params")
+	}
+	switch p.Scope {
+	case "service", "client", "abort", "all":
+	default:
+		return nil, invalidParams("scope must be service, client, abort or all")
+	}
+	return p, nil
+}
+
+func parseRoutingParams(raw json.RawMessage) (any, *Unavailable) {
+	p := RoutingParams{Window: window24h, Limit: 100}
+	if err := decodeParams(raw, &p); err != nil {
+		return nil, invalidParams("invalid live.routing params")
+	}
+	if !validWindow(p.Window) {
+		return nil, invalidParams("window must be 5m, 1h, 24h, 48h, 1w or all")
+	}
+	if p.Limit < 1 || p.Limit > 100 {
+		return nil, invalidParams("limit must be between 1 and 100")
+	}
+	return p, nil
+}
+
+func parseTimeseriesParams(raw json.RawMessage) (any, *Unavailable) {
+	p := TimeseriesParams{Metric: "requests", Interval: "5m"}
+	if err := decodeParams(raw, &p); err != nil {
+		return nil, invalidParams("invalid live.timeseries params")
+	}
+	switch p.Metric {
+	case "requests", "tokens", "cost", "network":
+	default:
+		return nil, invalidParams("metric must be requests, tokens, cost or network")
+	}
+	if p.Window != "" {
+		if !validWindow(p.Window) {
+			return nil, invalidParams("window must be 5m, 1h, 24h, 48h, 1w or all")
+		}
+		if p.From != nil || p.To != nil {
+			return nil, invalidParams("window and from/to are mutually exclusive")
+		}
+		p.Interval = ""
+		return p, nil
+	}
+	switch p.Interval {
+	case "5m", "1h", "1d":
+	default:
+		return nil, invalidParams("interval must be 5m, 1h or 1d")
+	}
+	if p.From != nil && p.To != nil && !p.From.Before(*p.To) {
+		return nil, invalidParams("from must precede to")
+	}
+	if p.From != nil && p.To != nil && p.To.Sub(*p.From) > 31*24*time.Hour {
+		return nil, invalidParams("timeseries window must not exceed 31 days")
+	}
+	return p, nil
+}
+
+func parseHeatmapParams(raw json.RawMessage) (any, *Unavailable) {
+	p := TimeseriesParams{Metric: "requests", Interval: "5m"}
+	if err := decodeParams(raw, &p); err != nil {
+		return nil, invalidParams("invalid live.heatmap params")
+	}
+	switch p.Metric {
+	case "requests", "tokens", "cost", "network":
+	default:
+		return nil, invalidParams("metric must be requests, tokens, cost or network")
+	}
+	if p.Window != "" {
+		return nil, invalidParams("live.heatmap does not accept window")
+	}
+	switch p.Interval {
+	case "5m", "1h":
+	default:
+		return nil, invalidParams("interval must be 5m or 1h")
+	}
+	if p.From == nil {
+		return nil, invalidParams("from is required")
+	}
+	if p.To != nil && !p.From.Before(*p.To) {
+		return nil, invalidParams("from and to must form a positive range")
+	}
+	if p.To != nil && p.To.Sub(*p.From) > 31*24*time.Hour {
+		return nil, invalidParams("heatmap window must not exceed 31 days")
+	}
+	return p, nil
+}
+
+func parseUpstreamDetailParams(raw json.RawMessage) (any, *Unavailable) {
+	p := UpstreamDetailParams{Limit: 50, Window: window24h}
+	if err := decodeParams(raw, &p); err != nil {
+		return nil, invalidParams("invalid live.upstream-detail params")
+	}
+	if !validUUID(p.UpstreamID) {
+		return nil, invalidParams("upstream_id must be a canonical UUID")
+	}
+	switch p.Section {
+	case "conversations", "models":
+	default:
+		return nil, invalidParams("section must be conversations or models")
+	}
+	if p.Limit != 20 && p.Limit != 50 && p.Limit != 100 {
+		return nil, invalidParams("limit must be 20, 50 or 100")
+	}
+	if !validWindow(p.Window) {
+		return nil, invalidParams("window must be 5m, 1h, 24h, 48h, 1w or all")
+	}
+	if p.Cursor != nil && *p.Cursor == "" {
+		p.Cursor = nil
+	} else if p.Cursor != nil {
+		key, uerr := decodeUpstreamDetailCursor(p.Section, *p.Cursor)
+		if uerr != nil {
+			return nil, uerr
+		}
+		p.Cursor = &key
+	}
+	return p, nil
+}
+
+func parseUpstreamsParams(raw json.RawMessage) (any, *Unavailable) {
+	p := UpstreamsParams{Window: window24h}
+	if err := decodeParams(raw, &p); err != nil {
+		return nil, invalidParams("invalid live.upstreams params")
+	}
+	if !validWindow(p.Window) {
+		return nil, invalidParams("window must be 5m, 1h, 24h, 48h, 1w or all")
+	}
+	return p, nil
 }
 
 func parseSessionsParams(raw json.RawMessage) (SessionsParams, *Unavailable) {
