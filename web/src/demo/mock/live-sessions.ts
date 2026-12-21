@@ -53,12 +53,7 @@ function resolvedStatus(
   if (explicit && conversation.status_inferred !== true) {
     return { status: explicit, statusInferred: false };
   }
-  if (
-    ompStatus === "active" ||
-    ompStatus === "idle" ||
-    ompStatus === "ended" ||
-    ompStatus === "unknown"
-  ) {
+  if (ompStatus === "active" || ompStatus === "idle" || ompStatus === "unknown") {
     return { status: ompStatus, statusInferred: false };
   }
   return { status: inferredStatus(conversation, capturedAt), statusInferred: true };

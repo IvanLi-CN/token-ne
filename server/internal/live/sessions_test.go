@@ -80,6 +80,11 @@ func validSessionCursor() string {
 	return base64.RawURLEncoding.EncodeToString([]byte(raw))
 }
 
+func sessionCursor(sort, value string) string {
+	raw := `{"s":"` + sort + `","v":"` + value + `","id":"0193f0c2-7b1a-7c3e-9f00-000000000006"}`
+	return base64.RawURLEncoding.EncodeToString([]byte(raw))
+}
+
 func TestSessionsTopicAcceptsCursorAndTrimsFilters(t *testing.T) {
 	cursor := validSessionCursor()
 	spec := parseSpec("live.sessions", json.RawMessage(`{"limit":20,"sort":"last_activity","model":" atlas-1 ","q":" fix ","cursor":"`+cursor+`"}`))
@@ -95,6 +100,80 @@ func TestSessionsTopicAcceptsCursorAndTrimsFilters(t *testing.T) {
 	}
 	if p.Cursor == nil || *p.Cursor != cursor {
 		t.Fatalf("cursor = %v, want %s", p.Cursor, cursor)
+	}
+}
+
+func TestSessionsTopicNormalizesOptionalFiltersAndStatusOrder(t *testing.T) {
+	empty := parseSpec("live.sessions", json.RawMessage(`{"source":" ","model":" ","q":" ","cursor":" ","status":[]}`))
+	if empty.paramErr != nil {
+		t.Fatalf("empty optional filters rejected: %+v", empty.paramErr)
+	}
+	p, ok := empty.value.(SessionsParams)
+	if !ok {
+		t.Fatalf("params type = %T", empty.value)
+	}
+	if p.Source != nil || p.Model != nil || p.Query != nil || p.Cursor != nil || p.Status != nil {
+		t.Fatalf("empty optional filters not normalized: %+v", p)
+	}
+	first := parseSpec("live.sessions", json.RawMessage(`{"status":["idle","active","active"]}`))
+	second := parseSpec("live.sessions", json.RawMessage(`{"status":["active","idle"]}`))
+	if first.paramErr != nil || second.paramErr != nil {
+		t.Fatalf("status params rejected: %+v %+v", first.paramErr, second.paramErr)
+	}
+	if string(first.canonical) != string(second.canonical) {
+		t.Fatalf("equivalent status filters have different canonical keys: %s vs %s", first.canonical, second.canonical)
+	}
+}
+
+func TestSessionsTopicForwardsFiltersCursorAndBuildsPage(t *testing.T) {
+	now := time.Date(2026, 12, 21, 10, 0, 0, 0, time.UTC)
+	last := now.Add(-time.Minute)
+	session := "0193f0c2-7b1a-7c3e-9f00-000000000006"
+	cursor := sessionCursor("cost", "0.5")
+	q := &fakeQueries{
+		conversationNextCursor: "next-page",
+		conversations: []store.Conversation{{
+			ID: "conv-1", DownstreamKeyID: "key-1", SessionKey: session,
+			Source: "gateway", Status: "active", LastActivityAt: &last,
+			CreatedAt: now, UpdatedAt: now, Metadata: json.RawMessage(`{}`),
+		}},
+	}
+	h := NewHub(Options{Queries: q, Now: func() time.Time { return now }})
+	raw := json.RawMessage(`{"limit":50,"sort":"cost","status":["idle","active","idle"],"source":" omp ","model":" atlas-1 ","q":" fix ","from":"2026-12-21T09:00:00Z","to":"2026-12-21T10:00:00Z","cursor":"` + cursor + `"}`)
+	payload, uerr := h.build(context.Background(), parseSpec("live.sessions", raw), ActivePayload{})
+	if uerr != nil {
+		t.Fatalf("live.sessions unavailable: %+v", uerr)
+	}
+	f := q.conversationFilter
+	if f.Limit != 50 || f.Sort != "cost" || f.Source != "omp" || f.Model != "atlas-1" || f.Query != "fix" || f.Cursor != cursor {
+		t.Fatalf("filter not forwarded: %+v", f)
+	}
+	if len(f.Statuses) != 2 || f.Statuses[0] != "active" || f.Statuses[1] != "idle" {
+		t.Fatalf("statuses = %v, want [active idle]", f.Statuses)
+	}
+	if f.From == nil || !f.From.Equal(time.Date(2026, 12, 21, 9, 0, 0, 0, time.UTC)) || f.To == nil || !f.To.Equal(now) {
+		t.Fatalf("range = %v..%v", f.From, f.To)
+	}
+	var out SessionsPayload
+	if err := json.Unmarshal(payload, &out); err != nil {
+		t.Fatal(err)
+	}
+	if !out.CapturedAt.Equal(now) {
+		t.Fatalf("captured_at = %s, want %s", out.CapturedAt, now)
+	}
+	if !out.HasMore || out.NextCursor == nil || *out.NextCursor != "next-page" {
+		t.Fatalf("pagination = has_more %v next_cursor %v", out.HasMore, out.NextCursor)
+	}
+}
+
+func TestSessionsTopicOmitsEmptyStatusFilter(t *testing.T) {
+	q := &fakeQueries{}
+	h := NewHub(Options{Queries: q, Now: func() time.Time { return time.Date(2026, 12, 21, 10, 0, 0, 0, time.UTC) }})
+	if _, uerr := h.build(context.Background(), parseSpec("live.sessions", json.RawMessage(`{}`)), ActivePayload{}); uerr != nil {
+		t.Fatalf("live.sessions unavailable: %+v", uerr)
+	}
+	if len(q.conversationFilter.Statuses) != 0 {
+		t.Fatalf("empty status produced filter %v", q.conversationFilter.Statuses)
 	}
 }
 

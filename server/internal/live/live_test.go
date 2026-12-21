@@ -48,10 +48,11 @@ type fakeQueries struct {
 	filter         store.RequestFilter
 	err            error
 
-	conversationUsage  []store.LiveUpstreamConversationUsage
-	modelUsage         []store.LiveUpstreamModelUsage
-	conversations      []store.Conversation
-	conversationFilter store.ConversationFilter
+	conversationUsage      []store.LiveUpstreamConversationUsage
+	modelUsage             []store.LiveUpstreamModelUsage
+	conversations          []store.Conversation
+	conversationFilter     store.ConversationFilter
+	conversationNextCursor string
 	// affinityCalls counts the builds of the working-set snapshot: the hub
 	// builds it once per publish window, however many topics carry it.
 	affinityCalls    int
@@ -228,7 +229,7 @@ func (f *fakeQueries) Conversations(_ context.Context, filter store.Conversation
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.conversationFilter = filter
-	return store.ConversationPage{Conversations: append([]store.Conversation{}, f.conversations...)}, f.err
+	return store.ConversationPage{Conversations: append([]store.Conversation{}, f.conversations...), NextCursor: f.conversationNextCursor}, f.err
 }
 func (f *fakeQueries) AffinityStatesFor(_ context.Context, keys []store.AffinityKey) (map[store.AffinityKey]store.AffinitySnapshotKey, error) {
 	f.mu.Lock()

@@ -24,8 +24,8 @@ describe("settingsFromRecord", () => {
 
   test("falls back to environment variables and rejects non-http origins", () => {
     const settings = settingsFromRecord({ gateway_url: "javascript:alert(1)" }, {
-      TOKENNE_URL: "https://env.example.com",
-      TOKENNE_SYSTEM_API_KEY: "tn_env",
+      TOKENNE_URL: "  https://env.example.com  ",
+      TOKENNE_SYSTEM_API_KEY: "  tn_env  ",
     });
     expect(settings.gatewayUrl).toBe("https://env.example.com");
     expect(settings.systemApiKey).toBe("tn_env");
@@ -72,7 +72,13 @@ describe("buildReport", () => {
       report_cwd: false,
     });
     const body = buildReport(
-      { sessionId: SESSION, title: "secret title", cwd: "/work/project", status: "idle" },
+      {
+        sessionId: SESSION,
+        title: "secret title",
+        titleSource: "user",
+        cwd: "/work/project",
+        status: "idle",
+      },
       privateSettings,
     );
     expect(body?.title).toBeUndefined();
@@ -168,6 +174,31 @@ describe("createReportQueue", () => {
     await started.promise;
     queue.close();
     await queue.flush();
+    expect(calls).toBe(1);
+  });
+
+  test("close cancels a pending retry backoff", async () => {
+    let calls = 0;
+    const queue = createReportQueue({
+      maxPending: 4,
+      retryDelayMs: () => 10_000,
+      send: async () => {
+        calls++;
+        throw new Error("temporary");
+      },
+    });
+    queue.enqueue({
+      omp_session_id: SESSION,
+      client_name: "omp",
+      client_version: "0.1.0",
+      status: "active",
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    queue.close();
+    await Promise.race([
+      queue.flush(),
+      new Promise((_, reject) => setTimeout(() => reject(new Error("flush hung")), 100)),
+    ]);
     expect(calls).toBe(1);
   });
 });

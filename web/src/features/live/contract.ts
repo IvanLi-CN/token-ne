@@ -149,6 +149,8 @@ export interface LiveRecordsPayload {
   next_cursor?: string | null;
 }
 
+export type ConversationStatus = "active" | "idle" | "ended" | "unknown";
+
 export interface LiveConversation {
   key: string;
   downstream_key_id?: string | null;
@@ -162,7 +164,7 @@ export interface LiveConversation {
   model?: string | null;
   provider?: string | null;
   thinking_level?: string | null;
-  status?: "active" | "idle" | "ended" | "unknown";
+  status?: ConversationStatus;
   status_inferred?: boolean;
   client_name?: string | null;
   client_version?: string | null;
@@ -208,7 +210,7 @@ export interface LiveSessionOMP {
   model?: string | null;
   provider?: string | null;
   thinking_level?: string | null;
-  status?: string;
+  status?: ConversationStatus;
   started_at?: string | null;
   ended_at?: string | null;
   plugin_reported_at?: string | null;

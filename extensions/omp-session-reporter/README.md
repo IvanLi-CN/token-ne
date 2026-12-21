@@ -47,18 +47,20 @@ omp plugin link ./extensions/omp-session-reporter
 
 ```bash
 omp plugin config set token-ne-omp-session-reporter gateway_url https://token-ne.example.com
-omp plugin config set token-ne-omp-session-reporter system_api_key <SYSTEM_API_KEY>
 omp plugin config set token-ne-omp-session-reporter enabled true
 omp plugin config set token-ne-omp-session-reporter report_title false
 omp plugin config set token-ne-omp-session-reporter report_cwd true
 ```
 
-不要把真实 Key 写入 shell 历史、日志或提交；可以把 Key 放到 OMP 环境变量 `TOKENNE_SYSTEM_API_KEY`，并把 `TOKENNE_URL` 作为地址回退：
+System API Key 是 secret，不要把真实 Key 作为命令行参数写入 shell 历史或进程列表；推荐在终端隐藏输入并导出环境变量，让插件从环境回退读取（插件设置优先于环境变量）：
 
 ```bash
-export TOKENNE_URL=https://token-ne.example.com
-export TOKENNE_SYSTEM_API_KEY=<SYSTEM_API_KEY>
+read -rsp 'System API Key: ' TOKENNE_SYSTEM_API_KEY
+echo
+export TOKENNE_SYSTEM_API_KEY
 ```
+
+也可以把 `TOKENNE_URL` 作为 `gateway_url` 的回退，或直接通过 `omp plugin config set` 设置非 secret 配置项；`system_api_key` 建议通过 OMP 的交互式配置或环境变量提供，不要用字面量命令行参数。
 
 | 配置项 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -68,7 +70,7 @@ export TOKENNE_SYSTEM_API_KEY=<SYSTEM_API_KEY>
 | `report_title` | boolean | `false` | 是否上报用户显式设置的会话标题；自动生成的标题不会上报 |
 | `report_cwd` | boolean | `true` | 是否上报工作目录基名；发送的是目录名，不是完整路径 |
 
-`gateway_url` 只接受 `http:` 和 `https:`；插件会去掉末尾斜杠。`report_cwd` 打开时，`cwd` 与 `project_label` 都只包含目录基名。
+`gateway_url` 只接受 `http:` 和 `https:`；插件会去掉末尾斜杠。`system_api_key` 会随请求发送到该地址，因此除本机或受信回环环境外必须使用 `https:`，不要通过明文 HTTP 传输 Key 和会话元数据。`report_cwd` 打开时，`cwd` 与 `project_label` 都只包含目录基名。
 
 配置检查：
 
@@ -84,7 +86,7 @@ omp plugin list
 omp plugin doctor
 ```
 
-安装并重启后，在 OMP 主会话中发送一次经过 token-ne 的模型请求，然后打开 token-ne 的会话页：持久会话卡片应出现 `OMP` 标记、标题与状态。状态显示“推断”表示该会话只有网关事实、没有插件上报状态；安装插件并产生新上报后会变为实测状态。
+安装并重启后，在 OMP 主会话中发送一次经过 token-ne 的模型请求，然后打开 token-ne 的会话页：持久会话卡片应出现 `OMP` 标记与状态。标题只有在 `report_title` 开启且用户显式设置了标题时才会显示。状态显示“推断”表示该会话只有网关事实、没有插件上报状态；安装插件并产生新上报后会变为实测状态。
 
 ## 隐私与安全
 

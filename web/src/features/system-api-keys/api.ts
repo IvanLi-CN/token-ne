@@ -1,7 +1,11 @@
 import { apiRequest } from "../../lib/api";
 import { listData } from "../models/api";
 
-export type SystemAPIKeyScope = "upstreams:write" | "upstreams:read" | "models:fetch";
+export type SystemAPIKeyScope =
+  | "upstreams:write"
+  | "upstreams:read"
+  | "models:fetch"
+  | "conversations:write";
 
 export interface SystemAPIKey {
   id: string;

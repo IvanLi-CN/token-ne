@@ -239,6 +239,18 @@ func TestConversationReportRequiresScopedSystemKeyAndRejectsContent(t *testing.T
 		t.Fatalf("nested content field: %d %s", w.Code, w.Body.String())
 	}
 
+	// Duplicate object keys must not hide an earlier content field from the
+	// privacy check while the raw metadata bytes are stored.
+	duplicate := `{"omp_session_id":"` + session + `","metadata":{"note":{"prompt":"secret"},"note":{}}}`
+	r = httptest.NewRequest("POST", "/api/conversation-reports", strings.NewReader(duplicate))
+	r.Header.Set("Authorization", "Bearer "+key.Plaintext)
+	r.Header.Set("Content-Type", "application/json")
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	if w.Code != 422 || !strings.Contains(w.Body.String(), "duplicate keys") {
+		t.Fatalf("duplicate metadata key: %d %s", w.Code, w.Body.String())
+	}
+
 	// An administrator cookie is not accepted for report ingestion.
 	w = request(h, cfg, cookie, "POST", "/api/conversation-reports", body)
 	if w.Code != 403 {

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"sort"
 	"strings"
 	"time"
 	"unicode"
@@ -362,33 +363,65 @@ func parseSessionsParams(raw json.RawMessage) (SessionsParams, *Unavailable) {
 	default:
 		return SessionsParams{}, unavailable("invalid_params", "sort must be last_activity, cost, tokens or created_at")
 	}
-	for _, status := range p.Status {
-		switch status {
-		case "active", "idle", "ended", "unknown":
-		default:
-			return SessionsParams{}, unavailable("invalid_params", "status must be active, idle, ended or unknown")
+	if len(p.Status) == 0 {
+		p.Status = nil
+	} else {
+		seen := make(map[string]bool, len(p.Status))
+		normalized := make(stringList, 0, len(p.Status))
+		for _, status := range p.Status {
+			switch status {
+			case "active", "idle", "ended", "unknown":
+			default:
+				return SessionsParams{}, unavailable("invalid_params", "status must be active, idle, ended or unknown")
+			}
+			if !seen[status] {
+				seen[status] = true
+				normalized = append(normalized, status)
+			}
 		}
+		sort.Strings(normalized)
+		p.Status = normalized
 	}
-	if p.Source != nil && *p.Source != "" && *p.Source != "gateway" && *p.Source != "omp" {
-		return SessionsParams{}, unavailable("invalid_params", "source must be gateway or omp")
+	if p.Source != nil {
+		trimmed := strings.TrimSpace(*p.Source)
+		if trimmed == "" {
+			p.Source = nil
+		} else if trimmed != "gateway" && trimmed != "omp" {
+			return SessionsParams{}, unavailable("invalid_params", "source must be gateway or omp")
+		} else {
+			p.Source = &trimmed
+		}
 	}
 	if p.Model != nil {
 		trimmed := strings.TrimSpace(*p.Model)
 		if strings.ContainsFunc(trimmed, unicode.IsControl) {
 			return SessionsParams{}, unavailable("invalid_params", "model must not contain control characters")
 		}
-		p.Model = &trimmed
+		if trimmed == "" {
+			p.Model = nil
+		} else {
+			p.Model = &trimmed
+		}
 	}
 	if p.Query != nil {
 		trimmed := strings.TrimSpace(*p.Query)
 		if strings.ContainsFunc(trimmed, unicode.IsControl) {
 			return SessionsParams{}, unavailable("invalid_params", "q must not contain control characters")
 		}
-		p.Query = &trimmed
+		if trimmed == "" {
+			p.Query = nil
+		} else {
+			p.Query = &trimmed
+		}
 	}
-	if p.Cursor != nil && *p.Cursor != "" {
-		if err := store.ValidateConversationCursor(*p.Cursor, p.Sort); err != nil {
+	if p.Cursor != nil {
+		trimmed := strings.TrimSpace(*p.Cursor)
+		if trimmed == "" {
+			p.Cursor = nil
+		} else if err := store.ValidateConversationCursor(trimmed, p.Sort); err != nil {
 			return SessionsParams{}, unavailable("invalid_params", "cursor must be a cursor returned by this endpoint")
+		} else {
+			p.Cursor = &trimmed
 		}
 	}
 	return p, nil

@@ -55,6 +55,10 @@ export interface LiveParams {
   setConversationSort: (next: ConversationSort) => void;
   conversationLimit: number;
   setConversationLimit: (next: number) => void;
+  persistentSort: ConversationSort;
+  setPersistentSort: (next: ConversationSort) => void;
+  persistentLimit: number;
+  setPersistentLimit: (next: number) => void;
   errorScope: ErrorScope;
   setErrorScope: (next: ErrorScope) => void;
   routingWindow: RoutingWindow;
@@ -73,6 +77,7 @@ export function LiveParamsProvider({ children }: { children: ReactNode }) {
   const [searchParams, setSearchParams] = useSearchParams();
   const [recordsLimit, setRecordsLimit] = useState<20 | 50 | 100>(50);
   const [conversationLimit, setConversationLimit] = useState(20);
+  const [persistentLimit, setPersistentLimit] = useState(20);
   // The server defaults `to` to now, so a long-lived page keeps receiving new
   // buckets instead of freezing on the mount time.
   const [seriesFrom] = useState(() => Date.now() - 7 * 24 * HOUR);
@@ -111,6 +116,12 @@ export function LiveParamsProvider({ children }: { children: ReactNode }) {
       conversationSorts,
       "last_invocation",
     );
+    const persistentSort = readLiveParam(
+      searchParams,
+      "sessions_sort",
+      conversationSorts,
+      "last_invocation",
+    );
     const timelineWindow = readLiveParam(searchParams, "timeline_window", timelineWindows, "15m");
     const filters = readRecordFilters(searchParams);
     return {
@@ -131,13 +142,25 @@ export function LiveParamsProvider({ children }: { children: ReactNode }) {
       setConversationSort: (next) => setParam("sort", next, "last_invocation"),
       conversationLimit,
       setConversationLimit,
+      persistentSort,
+      setPersistentSort: (next) => setParam("sessions_sort", next, "last_invocation"),
+      persistentLimit,
+      setPersistentLimit,
       errorScope,
       setErrorScope: (next) => setParam("error_scope", next, "service"),
       routingWindow,
       setRoutingWindow: (next) => setParam("routing_window", next, "1h"),
       seriesFrom,
     };
-  }, [searchParams, setParam, setSearchParams, recordsLimit, conversationLimit, seriesFrom]);
+  }, [
+    searchParams,
+    setParam,
+    setSearchParams,
+    recordsLimit,
+    conversationLimit,
+    persistentLimit,
+    seriesFrom,
+  ]);
 
   return <LiveParamsContext.Provider value={value}>{children}</LiveParamsContext.Provider>;
 }

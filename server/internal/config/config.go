@@ -327,10 +327,23 @@ func LoadForRetentionCLI() (Config, error) {
 			*item.dst = n
 		}
 	}
-	if c.ConversationEndAfterMinutes <= c.ConversationIdleAfterMinutes {
-		return c, errors.New("CONVERSATION_END_AFTER_MINUTES must be greater than CONVERSATION_IDLE_AFTER_MINUTES")
+	if err := validateConversationThresholds(c); err != nil {
+		return c, err
 	}
 	return c, nil
+}
+
+func validateConversationThresholds(c Config) error {
+	if c.ConversationRetentionDays <= 0 {
+		return errors.New("CONVERSATION_RETENTION_DAYS must be positive")
+	}
+	if c.ConversationIdleAfterMinutes <= 0 || c.ConversationEndAfterMinutes <= 0 {
+		return errors.New("CONVERSATION_IDLE_AFTER_MINUTES and CONVERSATION_END_AFTER_MINUTES must be positive")
+	}
+	if c.ConversationEndAfterMinutes <= c.ConversationIdleAfterMinutes {
+		return errors.New("CONVERSATION_END_AFTER_MINUTES must be greater than CONVERSATION_IDLE_AFTER_MINUTES")
+	}
+	return nil
 }
 
 func (c Config) Validate() error {
@@ -403,13 +416,7 @@ func (c Config) Validate() error {
 	if _, e := businesstime.Normalize(c.Timezone); e != nil {
 		return errors.New("TZ must be an IANA timezone region name")
 	}
-	if c.ConversationIdleAfterMinutes <= 0 || c.ConversationEndAfterMinutes <= 0 {
-		return errors.New("CONVERSATION_IDLE_AFTER_MINUTES and CONVERSATION_END_AFTER_MINUTES must be positive")
-	}
-	if c.ConversationEndAfterMinutes <= c.ConversationIdleAfterMinutes {
-		return errors.New("CONVERSATION_END_AFTER_MINUTES must be greater than CONVERSATION_IDLE_AFTER_MINUTES")
-	}
-	return nil
+	return validateConversationThresholds(c)
 }
 
 func ValidateIssuerURL(raw string) error {

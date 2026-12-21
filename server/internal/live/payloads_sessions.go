@@ -81,9 +81,9 @@ type SessionsPayload struct {
 
 func (h *Hub) buildSessions(ctx context.Context, p SessionsParams) (any, error) {
 	now := h.now()
-	filter := store.ConversationFilter{
-		From: p.From, To: p.To, Statuses: []string(p.Status),
-		Sort: p.Sort, Limit: p.Limit,
+	filter := store.ConversationFilter{From: p.From, To: p.To, Sort: p.Sort, Limit: p.Limit}
+	if len(p.Status) > 0 {
+		filter.Statuses = append([]string(nil), p.Status...)
 	}
 	if p.Source != nil {
 		filter.Source = *p.Source

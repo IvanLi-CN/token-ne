@@ -57,10 +57,10 @@ export function LiveView({ view }: { view: LiveViewName }) {
       {view === "conversations" ? (
         <>
           <PersistentSessionsSection
-            sort={params.conversationSort}
-            onSort={params.setConversationSort}
-            limit={params.conversationLimit}
-            onLimit={params.setConversationLimit}
+            sort={params.persistentSort}
+            onSort={params.setPersistentSort}
+            limit={params.persistentLimit}
+            onLimit={params.setPersistentLimit}
           />
           <WorkingSetSection
             sort={params.conversationSort}

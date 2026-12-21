@@ -6,7 +6,7 @@
 
 - Context: 控制面已有个请求终态落库的用量事实，但总览与统计都以 60 秒轮询读取聚合结果，且核心只暴露 `inflight` 计数。owner 需要一套 cvm 级完整的实时界面：看见正在发生的请求、当前消费速率、模型与上游表现、工作集、错误原因和系统新鲜度，并以 SSE 保证浏览器侧时效。
 - In scope: 实时工作区（总览、会话、记录、分析、运行态与上游的实时面板）；单一认证 SSE 通道；core 在途请求活跃快照；控制面 500ms 差量聚合；可选 `prompt_cache_key` 元数据；Dashboard + Live 的全部可迁移能力（KPI、趋势、在途时间线、热图、模型性能、工作集、实时记录、错误原因、路由尝试、出站代理运行态、数据新鲜度）；断线恢复、陈旧与离线状态；限流与容量边界；demo 与测试证据。
-- Out of scope: 请求/响应正文留证与正文面板、Prompt 内容检索、会话回放、可搜索的会话历史页与无锚点的跨会话列表（持久会话列表与检索由 `../conversation-persistence/SPEC.md` 拥有）、账号池管理、Xray 节点管理、cvm 专有的账号池与代理解析实体页、长期历史统计（归属分析页的历史范围）、告警与通知、多租户与 RBAC、PWA 与移动端原生安装。
+- Out of scope: 请求/响应正文留证与正文面板、Prompt 内容检索、会话回放、可搜索的会话历史页与无锚点的跨会话列表（持久会话列表与检索由 [`../conversation-persistence/SPEC.md`](../conversation-persistence/SPEC.md) 拥有）、账号池管理、Xray 节点管理、cvm 专有的账号池与代理解析实体页、长期历史统计（归属分析页的历史范围）、告警与通知、多租户与 RBAC、PWA 与移动端原生安装。
 - Out of scope（续）: cvm 的开发者性能诊断浮层、账号池分组/配额/健康评分、PWA 离线壳；这些不属于 token-ne 的产品能力。
 
 ## Terms and Interfaces
@@ -308,7 +308,7 @@
 - 详情页 MUST 提供 scoped 调用记录，时间倒序；首屏 50 条，游标加载更早；排序 MUST 为 `occurred_at DESC, event_id DESC`，游标 MUST 编码两者；历史查询 MUST 直接按 URL 中的 `(downstream_key_id, prompt_cache_key)` 过滤，不经过任何映射。
 - 实时尾部 MUST 由页面订阅 `live.records`、带 `filters.downstream_key` 缩减后用自身 URL 里的 `prompt_cache_key` 本地匹配；100 条上限截断时 MUST 显示“可能不完整”，MUST NOT 声称完整。
 - 详情页 MUST 保留绑定、清除 fallback 与完整 reset 操作，并且 MUST 能在直接打开含编码原始 key 的 URL 时完成；写操作直接使用 `/api/affinity-bindings/{downstream_key_id}/{encodedPromptCacheKey}` 系列接口，其中 `encodedPromptCacheKey` 是归一化原始值的**一次** URL 编码（管理 API 路径段只解一层，与页面的双层编码不同）。`routing.conversation_affinity` 关闭时 MUST 只读并禁用写操作，与服务端 `403 feature_disabled` 一致。
-- 详情页头部 MUST 标注该会话是否仍在 **Working set**；离开工作集后 MUST NOT 继续展示实时卡片统计，但 MAY 按本条的记录视图读取历史调用。
+- 详情页头部 MUST 标注该会话是否仍在 **Working set**；离开工作集后 MUST NOT 继续展示实时卡片统计；离开工作集后的历史调用视图由 [`../conversation-persistence/SPEC.md`](../conversation-persistence/SPEC.md) 的持久会话详情提供。
 - 持久会话详情（含离开工作集后的历史视角）由 [`../conversation-persistence/SPEC.md`](../conversation-persistence/SPEC.md) 拥有；本条约束的是实时详情页的实时统计与 URL 原始键保护。
 - Inputs: 含编码原始 key 的路由、亲和详情 API、用量记录查询、SSE 终态事件。
 - Outputs: 可深链、可刷新、可后退恢复的会话详情页。

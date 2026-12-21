@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -149,6 +150,57 @@ func validateMetadataContent(value any, path string) *store.FieldError {
 	return nil
 }
 
+// validateJSONNoDuplicateKeys rejects duplicate object keys before the body is
+// collapsed into maps. Otherwise a later benign duplicate could hide an earlier
+// content field from the privacy check while the raw bytes still get stored.
+func validateJSONNoDuplicateKeys(data []byte) error {
+	return walkJSONNoDuplicateKeys(json.NewDecoder(bytes.NewReader(data)), "body")
+}
+
+func walkJSONNoDuplicateKeys(dec *json.Decoder, path string) error {
+	tok, err := dec.Token()
+	if err != nil {
+		return err
+	}
+	delim, ok := tok.(json.Delim)
+	if !ok {
+		return nil
+	}
+	switch delim {
+	case '{':
+		seen := make(map[string]struct{})
+		for dec.More() {
+			keyTok, err := dec.Token()
+			if err != nil {
+				return err
+			}
+			key, ok := keyTok.(string)
+			if !ok {
+				return &store.FieldError{Path: path, Reason: "must be a JSON object"}
+			}
+			if _, duplicate := seen[key]; duplicate {
+				return &store.FieldError{Path: path + "." + key, Reason: "must not contain duplicate keys"}
+			}
+			seen[key] = struct{}{}
+			if err := walkJSONNoDuplicateKeys(dec, path+"."+key); err != nil {
+				return err
+			}
+		}
+		_, err = dec.Token()
+		return err
+	case '[':
+		for i := 0; dec.More(); i++ {
+			if err := walkJSONNoDuplicateKeys(dec, fmt.Sprintf("%s[%d]", path, i)); err != nil {
+				return err
+			}
+		}
+		_, err = dec.Token()
+		return err
+	default:
+		return &store.FieldError{Path: path, Reason: "must be a JSON object"}
+	}
+}
+
 func reportTime(raw map[string]json.RawMessage, key string) (*time.Time, error) {
 	value, ok := raw[key]
 	if !ok || string(value) == "null" {
@@ -182,6 +234,9 @@ func decodeConversationReport(r *http.Request) (store.ConversationReport, error)
 		return out, err
 	}
 	var raw map[string]json.RawMessage
+	if err = validateJSONNoDuplicateKeys(body); err != nil {
+		return out, err
+	}
 	if err = json.Unmarshal(body, &raw); err != nil {
 		var typeErr *json.UnmarshalTypeError
 		if errors.As(err, &typeErr) {

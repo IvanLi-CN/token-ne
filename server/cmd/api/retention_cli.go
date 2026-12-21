@@ -71,17 +71,8 @@ func retentionCommand(args []string) error {
 	var usage, rollups, audit, rejections int64
 	var conversations, conversationsAdvanced int64
 	conversationDays := cfg.ConversationRetentionDays
-	if conversationDays <= 0 {
-		conversationDays = 30
-	}
 	idleAfter := time.Duration(cfg.ConversationIdleAfterMinutes) * time.Minute
-	if idleAfter <= 0 {
-		idleAfter = 5 * time.Minute
-	}
 	endAfter := time.Duration(cfg.ConversationEndAfterMinutes) * time.Minute
-	if endAfter <= 0 {
-		endAfter = 30 * time.Minute
-	}
 	var statusErr error
 	if advanced, err := repo.AdvanceConversationStatuses(pruneCtx, now, idleAfter, endAfter); err != nil {
 		statusErr = fmt.Errorf("advance conversation statuses: %w", err)

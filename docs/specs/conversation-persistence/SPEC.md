@@ -56,7 +56,7 @@
 ### REQ-CONV-005
 
 - 状态机 MUST 为：有插件心跳或最近请求时为 `active`；超过 `CONVERSATION_IDLE_AFTER_MINUTES`（默认 5）无活动为 `idle`；插件上报 `session_shutdown` 直接为 `ended`，已合并插件报告（`source=omp`）的会话超过 `CONVERSATION_END_AFTER_MINUTES`（默认 30）无活动为 `ended`。
-- 没有插件时 MUST 只产生推断状态（`active`/`idle`/`unknown`），MUST NOT 推断为 `ended`；推断状态 MUST 在界面标注为推断。
+- 没有插件时 MUST 只产生推断状态（`active`/`idle`/`unknown`），MUST NOT 推断为 `ended`；缺少有效活动时间或状态不可判定时 MUST 使用 `unknown`；推断状态 MUST 在界面标注为推断。
 - 状态推进 MUST 由既有计划任务或事件驱动，MUST NOT 依赖前端轮询计算。
 - Inputs: 插件报告、请求时间、计划任务。
 - Outputs: 单调合理、可解释的会话状态。
@@ -89,15 +89,15 @@
 
 - OMP 侧能力 MUST 作为可选插件分发：包 MUST 是带 `package.json#omp.extensions` 的扩展模块，MUST 可通过 marketplace 安装（仓库提供 `.omp-plugin/marketplace.json`）或 `omp plugin install`/`link` 加载。
 - 插件 MUST 使用宿主托管定时器（`ctx.setInterval`/`ctx.setTimeout`）做心跳，MUST NOT 使用裸定时器；上报 MUST 走有界队列与退避重试，任一失败 MUST NOT 阻塞或中断会话。
-- 插件 MUST 从插件设置读取网关地址与 System API Key（Key 标记为 secret），MUST NOT 把 Key 写入 URL、日志或诊断信息。
+- 插件 MUST 从插件设置读取网关地址与 System API Key（Key 标记为 secret），MUST NOT 把 Key 写入 URL、日志或诊断信息；设置未提供时 MAY 回退环境变量 `TOKENNE_URL`/`TOKENNE_SYSTEM_API_KEY`，插件设置优先于环境变量。
 - 插件 MUST 在报告中携带版本字段供服务端兼容演进；未知字段服务端 MUST 忽略而非拒绝。
 - Inputs: 插件安装、会话事件、插件设置。
 - Outputs: 稳定、失败隔离的元数据上报。
 
 ### REQ-CONV-010
 
-- 插件 MAY 上报的字段 MUST 限于：`omp_session_id`、客户端名与版本、标题与标题来源、路径基名与项目标签、父会话与分叉触发、agent 类型与名称、模型与 provider、思考等级、状态、消息/轮数、工具调用数、上下文占用与窗口、以及命名空间化的扩展元数据。
-- 标题 MUST 默认只在用户显式设置时上报；路径 MUST 默认只上报基名；插件 MUST 提供 `enabled` 总开关、关闭标题与关闭路径。
+- 插件上报字段 MUST 限于以下白名单：`omp_session_id`、客户端名与版本（`client_name`、`client_version`）、标题与标题来源、路径基名与项目标签、父会话与分叉触发、agent 类型与名称、模型与 provider、思考等级、状态、消息/轮数、工具调用数、上下文占用与窗口、以及命名空间化的扩展元数据；MUST NOT 上报其他字段。
+- 标题上报 MUST 默认关闭（`report_title=false`）；开启后 MUST 只上报用户显式设置的标题，自动标题 MUST 跳过。路径 MUST 默认只上报基名；插件 MUST 提供 `enabled` 总开关、关闭标题与关闭路径。
 - 插件 MUST NOT 上报 prompt、响应正文、工具输出、文件内容或凭据。
 - Inputs: 会话头、`ExtensionContext`、插件设置开关。
 - Outputs: 符合隐私边界的元数据报告。
@@ -162,7 +162,7 @@
 
 - Method: 列表 API 与 Web 页面测试（过滤、排序、分页、未知值）。
 - covers: `REQ-CONV-006`
-- Pass condition: 过滤与排序生效；游标分页稳定无重复；未知值显示 `—` 而非 0；亲和快照不可用显示未知。
+- Pass condition: 过滤与排序生效；分页条数只接受 20/50/100；游标分页稳定无重复；亲和摘要与工作集快照同 tick；未知值显示 `—` 而非 0；亲和快照不可用显示未知。
 
 ### VER-CONV-007
 
@@ -186,7 +186,7 @@
 
 - Method: 报告字段白名单与隐私测试（默认标题/路径策略、`enabled` 总开关）。
 - covers: `REQ-CONV-010`
-- Pass condition: 默认只发用户标题与路径基名；关闭开关后不发对应字段；正文类字段不会被构造。
+- Pass condition: 默认不发标题、只发路径基名；开启标题后只发用户显式标题；关闭开关后不发对应字段；正文类字段不会被构造。
 
 ### VER-CONV-011
 

@@ -21,6 +21,7 @@ import {
 } from "../route-trace/api";
 import { RouteTraceList } from "../route-trace/route-trace";
 import { BackToConversations } from "./back-link";
+import { statusText } from "./cards";
 import { LiveProvider, type LiveTopicView, useLiveTopic } from "./context";
 import type {
   LiveConversation,
@@ -470,7 +471,12 @@ function ConversationRouteSection({ affinityKey }: { affinityKey: ConversationAf
 }
 
 function conversationDetailApiPath(key: ConversationAffinityKey) {
-  return `/conversations/${encodeURIComponent(key.downstream_key_id)}/${encodeURIComponent(key.prompt_cache_key)}` as `/${string}`;
+  return `/conversations/${encodePathSegment(key.downstream_key_id)}/${encodePathSegment(key.prompt_cache_key)}` as `/${string}`;
+}
+
+function encodePathSegment(value: string): string {
+  const encoded = encodeURIComponent(value);
+  return encoded === "." ? "%2E" : encoded === ".." ? "%2E%2E" : encoded;
 }
 
 function ConversationOmpBody({
@@ -499,8 +505,9 @@ function ConversationOmpBody({
     );
   }
   const omp = conversation?.omp ?? null;
+  const unlinked = conversation?.metadata_linkage === "unlinked";
   if (!omp) {
-    if (conversation?.metadata_linkage === "unlinked") {
+    if (unlinked) {
       return (
         <Alert title="元数据未关联" tone="warning">
           <p>
@@ -511,62 +518,74 @@ function ConversationOmpBody({
     }
     return <p className="muted">该会话没有关联的 OMP 元数据（未安装插件或会话键不同源）。</p>;
   }
+  const status = omp.status ?? conversation?.status;
+  const reportedAt = omp.plugin_reported_at ?? conversation?.plugin_reported_at;
   return (
-    <dl className="live-facts">
-      <div>
-        <dt>会话标题</dt>
-        <dd>{omp.title ?? "—"}</dd>
-      </div>
-      <div>
-        <dt>会话 ID</dt>
-        <dd className="live-mono">{omp.session_id}</dd>
-      </div>
-      <div>
-        <dt>目录</dt>
-        <dd className="live-mono">{omp.cwd ?? "—"}</dd>
-      </div>
-      <div>
-        <dt>模型</dt>
-        <dd className="live-mono">
-          {omp.provider && omp.model
-            ? `${omp.provider}/${omp.model}`
-            : (omp.model ?? conversation?.model ?? "—")}
-        </dd>
-      </div>
-      <div>
-        <dt>状态</dt>
-        <dd>{omp.status ?? "—"}</dd>
-      </div>
-      <div>
-        <dt>思考等级</dt>
-        <dd>{omp.thinking_level ?? "—"}</dd>
-      </div>
-      <div>
-        <dt>会话谱系</dt>
-        <dd>
-          {omp.parent_session ? `父会话 ${omp.parent_session}` : "—"}
-          {omp.fork_trigger ? ` · ${omp.fork_trigger}` : ""}
-        </dd>
-      </div>
-      <div>
-        <dt>Agent</dt>
-        <dd>
-          {omp.agent_kind ?? "—"}
-          {omp.agent_name ? ` · ${omp.agent_name}` : ""}
-        </dd>
-      </div>
-      <div>
-        <dt>上报时间</dt>
-        <dd>{omp.plugin_reported_at ? displayTime(omp.plugin_reported_at) : "—"}</dd>
-      </div>
-      <div>
-        <dt>网关累计</dt>
-        <dd>
-          {displayNumber(conversation?.requests)} 次请求 ·{" "}
-          {displayNumber(conversation?.total_tokens)} Token · {displayMoney(conversation?.cost_usd)}
-        </dd>
-      </div>
-    </dl>
+    <>
+      {unlinked ? (
+        <Alert title="元数据未关联" tone="warning">
+          <p>
+            已收到该会话的 OMP 报告，但尚未匹配到网关用量行（会话键可能不同源，或请求尚未到达）。
+          </p>
+        </Alert>
+      ) : null}
+      <dl className="live-facts">
+        <div>
+          <dt>会话标题</dt>
+          <dd>{omp.title ?? conversation?.title ?? "—"}</dd>
+        </div>
+        <div>
+          <dt>会话 ID</dt>
+          <dd className="live-mono">{omp.session_id}</dd>
+        </div>
+        <div>
+          <dt>目录</dt>
+          <dd className="live-mono">{omp.cwd ?? "—"}</dd>
+        </div>
+        <div>
+          <dt>模型</dt>
+          <dd className="live-mono">
+            {omp.provider && omp.model
+              ? `${omp.provider}/${omp.model}`
+              : (omp.model ?? conversation?.model ?? "—")}
+          </dd>
+        </div>
+        <div>
+          <dt>状态</dt>
+          <dd>{status ? statusText(status, conversation?.status_inferred === true) : "—"}</dd>
+        </div>
+        <div>
+          <dt>思考等级</dt>
+          <dd>{omp.thinking_level ?? "—"}</dd>
+        </div>
+        <div>
+          <dt>会话谱系</dt>
+          <dd>
+            {omp.parent_session ? `父会话 ${omp.parent_session}` : "—"}
+            {omp.fork_trigger ? ` · ${omp.fork_trigger}` : ""}
+          </dd>
+        </div>
+        <div>
+          <dt>Agent</dt>
+          <dd>
+            {omp.agent_kind ?? "—"}
+            {omp.agent_name ? ` · ${omp.agent_name}` : ""}
+          </dd>
+        </div>
+        <div>
+          <dt>上报时间</dt>
+          <dd>{reportedAt ? displayTime(reportedAt) : "—"}</dd>
+        </div>
+        <div>
+          <dt>网关累计</dt>
+          <dd>
+            {displayNumber(conversation?.requests)} 次请求 ·{" "}
+            {displayNumber(conversation?.total_tokens)} Token ·{" "}
+            {displayMoney(conversation?.cost_usd)}
+          </dd>
+        </div>
+      </dl>
+    </>
   );
 }
 

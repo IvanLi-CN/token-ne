@@ -25,8 +25,10 @@ type fakeStore struct {
 	conversations          []int64
 	conversationErr        error
 	conversationPruneCalls int
+	conversationCutoffs    []time.Time
 	advanceCalls           int
 	advanceErr             error
+	advanceNow             time.Time
 	advanceIdle            time.Duration
 	advanceEnd             time.Duration
 	renewErr               error
@@ -172,8 +174,9 @@ func (f *fakeStore) PruneRouteRejections(context.Context, time.Time, int) (int64
 	return 0, nil
 }
 
-func (f *fakeStore) PruneConversations(context.Context, time.Time, int) (int64, error) {
+func (f *fakeStore) PruneConversations(_ context.Context, cutoff time.Time, _ int) (int64, error) {
 	f.conversationPruneCalls++
+	f.conversationCutoffs = append(f.conversationCutoffs, cutoff)
 	if f.conversationErr != nil {
 		return 0, f.conversationErr
 	}
@@ -181,8 +184,9 @@ func (f *fakeStore) PruneConversations(context.Context, time.Time, int) (int64, 
 	return value, nil
 }
 
-func (f *fakeStore) AdvanceConversationStatuses(_ context.Context, _ time.Time, idleAfter, endAfter time.Duration) (int64, error) {
+func (f *fakeStore) AdvanceConversationStatuses(_ context.Context, now time.Time, idleAfter, endAfter time.Duration) (int64, error) {
 	f.advanceCalls++
+	f.advanceNow = now
 	f.advanceIdle, f.advanceEnd = idleAfter, endAfter
 	return 0, f.advanceErr
 }
@@ -613,6 +617,9 @@ func TestScheduledRunAdvancesStatusesWhenRollupFails(t *testing.T) {
 	if fake.advanceCalls != 1 {
 		t.Fatalf("status advance calls = %d, want 1", fake.advanceCalls)
 	}
+	if fake.conversationPruneCalls != 0 {
+		t.Fatalf("conversation prune calls = %d, want 0 after rollup failure", fake.conversationPruneCalls)
+	}
 	if run.Status != "failed" {
 		t.Fatalf("run status = %q", run.Status)
 	}
@@ -654,5 +661,65 @@ func TestScheduledRunPassesConversationThresholds(t *testing.T) {
 	}
 	if fake.conversationPruneCalls == 0 {
 		t.Fatal("conversation prune was not called")
+	}
+	if len(fake.conversationCutoffs) == 0 {
+		t.Fatalf("conversation cutoffs = %v", fake.conversationCutoffs)
+	}
+	for _, cutoff := range fake.conversationCutoffs {
+		if age := time.Since(cutoff); age < 14*24*time.Hour-time.Minute || age > 14*24*time.Hour+time.Minute {
+			t.Fatalf("conversation cutoff age = %s, want about 14 days", age)
+		}
+	}
+}
+
+func TestScheduledRunReportsConversationPruneError(t *testing.T) {
+	task := scheduledTask()
+	fake := &fakeStore{task: task, conversationErr: errors.New("conversation prune failed")}
+	service := &Service{Store: fake, RetentionDays: 30, ConversationRetentionDays: 30}
+	run, err := service.runOnce(context.Background(), "scheduled", store.Audit{}, task)
+	if err == nil || !strings.Contains(err.Error(), "prune conversations") {
+		t.Fatalf("run error = %v", err)
+	}
+	if fake.conversationPruneCalls != 1 {
+		t.Fatalf("conversation prune calls = %d, want 1", fake.conversationPruneCalls)
+	}
+	if run.Status != "failed" {
+		t.Fatalf("run status = %q", run.Status)
+	}
+}
+
+func TestScheduledRunJoinsRollupAndStatusErrors(t *testing.T) {
+	task := scheduledTask()
+	fake := &fakeStore{
+		task: task, rollupErr: errors.New("rollup failed"), advanceErr: errors.New("status failed"),
+	}
+	service := &Service{Store: fake, RetentionDays: 30, ConversationRetentionDays: 30}
+	run, err := service.runOnce(context.Background(), "scheduled", store.Audit{}, task)
+	if err == nil || !strings.Contains(err.Error(), "rollup usage before prune") || !strings.Contains(err.Error(), "advance conversation statuses") {
+		t.Fatalf("run error = %v", err)
+	}
+	if fake.conversationPruneCalls != 0 {
+		t.Fatalf("conversation prune calls = %d, want 0", fake.conversationPruneCalls)
+	}
+	if run.Status != "failed" {
+		t.Fatalf("run status = %q", run.Status)
+	}
+}
+
+func TestScheduledRunUsesConversationDefaults(t *testing.T) {
+	task := scheduledTask()
+	fake := &fakeStore{task: task}
+	service := &Service{Store: fake, RetentionDays: 30}
+	if _, err := service.runOnce(context.Background(), "scheduled", store.Audit{}, task); err != nil {
+		t.Fatal(err)
+	}
+	if fake.advanceIdle != 5*time.Minute || fake.advanceEnd != 30*time.Minute {
+		t.Fatalf("default thresholds idle=%s end=%s", fake.advanceIdle, fake.advanceEnd)
+	}
+	if len(fake.conversationCutoffs) != 1 {
+		t.Fatalf("conversation cutoffs = %v", fake.conversationCutoffs)
+	}
+	if age := time.Since(fake.conversationCutoffs[0]); age < 30*24*time.Hour-time.Minute || age > 30*24*time.Hour+time.Minute {
+		t.Fatalf("default conversation cutoff age = %s, want about 30 days", age)
 	}
 }

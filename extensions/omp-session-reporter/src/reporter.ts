@@ -66,7 +66,7 @@ export function settingsFromRecord(record: Record<string, unknown>, env: Record<
   const pickString = (key: string, fallback: string) => {
     const value = record[key];
     if (typeof value === "string" && value.trim() !== "") return value.trim();
-    return fallback;
+    return fallback.trim();
   };
   const pickBool = (key: string, fallback: boolean) => {
     const value = record[key];
@@ -147,17 +147,32 @@ export interface ReportQueue {
 export function createReportQueue(options: ReportQueueOptions): ReportQueue {
   const maxPending = options.maxPending ?? 16;
   const retryDelayMs = options.retryDelayMs ?? ((attempt) => 500 * 2 ** attempt);
-  const sleep =
-    options.sleep ??
-    ((ms: number) => {
-      const { promise, resolve } = Promise.withResolvers<void>();
-      setTimeout(resolve, ms);
-      return promise;
-    });
   const pending: ConversationReportBody[] = [];
   let activeDrain: Promise<void> | null = null;
   let activeController: AbortController | null = null;
+  let retryTimer: ReturnType<typeof setTimeout> | null = null;
+  let retryResolve: (() => void) | null = null;
   let closed = false;
+
+  const sleepWithClose = (ms: number): Promise<void> => {
+    if (options.sleep) return options.sleep(ms);
+    return new Promise<void>((resolve) => {
+      retryResolve = resolve;
+      retryTimer = setTimeout(() => {
+        retryTimer = null;
+        retryResolve = null;
+        resolve();
+      }, ms);
+    });
+  };
+
+  const cancelRetry = () => {
+    if (retryTimer) clearTimeout(retryTimer);
+    retryTimer = null;
+    const resolve = retryResolve;
+    retryResolve = null;
+    resolve?.();
+  };
 
   const drain = (): Promise<void> => {
     if (activeDrain) return activeDrain;
@@ -173,7 +188,7 @@ export function createReportQueue(options: ReportQueueOptions): ReportQueue {
             break;
           } catch {
             if (closed || controller.signal.aborted || attempt === 2) break;
-            await sleep(retryDelayMs(attempt));
+            await sleepWithClose(retryDelayMs(attempt));
           } finally {
             if (activeController === controller) activeController = null;
           }
@@ -203,6 +218,7 @@ export function createReportQueue(options: ReportQueueOptions): ReportQueue {
       pending.length = 0;
       activeController?.abort();
       activeController = null;
+      cancelRetry();
     },
     get size() {
       return pending.length;

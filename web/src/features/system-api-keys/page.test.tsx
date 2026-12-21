@@ -109,7 +109,7 @@ describe("SystemAPIKeysPage create editor", () => {
     );
     expect(JSON.parse(String(post?.[1]?.body))).toEqual({
       name: "demo",
-      scopes: ["upstreams:write", "upstreams:read", "models:fetch"],
+      scopes: ["upstreams:write", "upstreams:read", "models:fetch", "conversations:write"],
     });
     expect(listKeys[0]?.name).toBe("demo");
 
@@ -125,7 +125,9 @@ describe("SystemAPIKeysPage create editor", () => {
     listKeys = [activeKey, { ...activeKey, id: "key-2", name: "second-key" }];
     renderPage();
     const revoke = await screen.findAllByRole("button", { name: "撤销" });
-    fireEvent.click(revoke[1]!);
+    const secondRevoke = revoke[1];
+    if (!secondRevoke) throw new Error("second revoke button missing");
+    fireEvent.click(secondRevoke);
     const confirm = await screen.findByRole("dialog", { name: "撤销系统 API Key" });
     fireEvent.click(within(confirm).getByRole("button", { name: "确认" }));
 

@@ -24,9 +24,8 @@ function topicsFor(params: LiveParams): LiveTopicSpec[] {
     {
       name: "live.sessions",
       params: {
-        limit: conversationSessionLimit(params.conversationLimit),
-        sort:
-          params.conversationSort === "last_invocation" ? "last_activity" : params.conversationSort,
+        limit: conversationSessionLimit(params.persistentLimit),
+        sort: params.persistentSort === "last_invocation" ? "last_activity" : params.persistentSort,
       },
     },
     { name: "live.models" },

@@ -6,7 +6,7 @@
 
 - Context: 当前一级导航为 7 项，实时是 `/live` 单页内的五个二级视图（概览/会话/记录/分析/运行态）；请求页与实时记录、统计页与实时分析、上游管理页与实时上游网格分别维护相似界面。owner 要求把实时能力提升到一级导航，同时通过合并相似模块和降级管理模块减少导航层级，并让上游界面支持实时、列表及未来更多展示形式。
 - In scope: 一级导航、页面归属、路由与重定向、共享实时工作区与单 SSE 连接、总览/记录/分析的实时与历史范围、上游界面的实时/列表展示形式与模型展示形式入口（看板行为见 `../upstream-tier-board/SPEC.md`）、系统 → 访问密钥、命令面板/移动抽屉/页面标题、兼容深链、测试与文档。
-- Out of scope: 后端 API、SSE topic 与数据契约变更（持久会话 API 与 `live.sessions` 由 `../conversation-persistence/SPEC.md` 拥有）；请求/响应正文；会话历史检索（由 `../conversation-persistence/SPEC.md` 拥有）；列偏好跨模式合并；权限/RBAC；新的实时指标；移动端原生能力。
+- Out of scope: 后端 API、SSE topic 与数据契约变更（持久会话 API 与 `live.sessions` 由 [`../conversation-persistence/SPEC.md`](../conversation-persistence/SPEC.md) 拥有）；请求/响应正文；会话历史检索（由 [`../conversation-persistence/SPEC.md`](../conversation-persistence/SPEC.md) 拥有）；列偏好跨模式合并；权限/RBAC；新的实时指标；移动端原生能力。
 
 ## Terms and Interfaces
 

@@ -463,7 +463,7 @@ export function ConversationCard({
   );
 }
 
-function statusText(status: string, inferred: boolean): string {
+export function statusText(status: string, inferred: boolean): string {
   const label =
     status === "active"
       ? "活跃"

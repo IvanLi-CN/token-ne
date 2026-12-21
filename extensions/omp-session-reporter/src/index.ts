@@ -58,6 +58,7 @@ export default function tokenNeSessionReporter(pi: ExtensionApiLike) {
   let latestCtx: ExtensionContextLike | null = null;
   let switching = false;
   let activation: Promise<void> | null = null;
+  let activationGeneration = 0;
 
   const titleSourceOf = (ctx: ExtensionContextLike): string | undefined => {
     const direct = ctx.sessionManager?.titleSource ?? ctx.sessionManager?.getTitleSource?.();
@@ -157,12 +158,12 @@ export default function tokenNeSessionReporter(pi: ExtensionApiLike) {
     }
   };
 
-  const activateSession = async (ctx: ExtensionContextLike) => {
-    if (ctx.agent?.kind === "sub") return;
-    switching = true;
+  const activateSession = async (ctx: ExtensionContextLike, generation: number) => {
+    if (ctx.agent?.kind === "sub" || generation !== activationGeneration) return;
     stopHeartbeat();
     try {
       const nextSettings = await loadSettings(ctx.sessionManager?.getCwd?.() ?? ctx.cwd ?? process.cwd());
+      if (generation !== activationGeneration) return;
       startedAt = new Date().toISOString();
       sessionId = ctx.sessionManager?.getSessionId?.() ?? "";
       latestCtx = ctx;
@@ -176,16 +177,25 @@ export default function tokenNeSessionReporter(pi: ExtensionApiLike) {
       report(ctx, "active");
       startHeartbeat(ctx);
     } finally {
-      switching = false;
+      if (generation === activationGeneration) switching = false;
     }
   };
 
   const runActivation = (ctx: ExtensionContextLike) => {
-    let promise: Promise<void>;
-    promise = activateSession(ctx).finally(() => {
-      if (activation === promise) activation = null;
-    });
+    if (ctx.agent?.kind === "sub") return Promise.resolve();
+    const generation = ++activationGeneration;
+    switching = true;
+    const previous = activation ?? Promise.resolve();
+    const promise = previous.catch(() => {}).then(() => activateSession(ctx, generation));
     activation = promise;
+    promise.then(
+      () => {
+        if (activation === promise) activation = null;
+      },
+      () => {
+        if (activation === promise) activation = null;
+      },
+    );
     return promise;
   };
 
@@ -215,6 +225,8 @@ export default function tokenNeSessionReporter(pi: ExtensionApiLike) {
 
   pi.on("session_shutdown", async (_event, ctx) => {
     if (ctx.agent?.kind === "sub") return;
+    activationGeneration++;
+    switching = true;
     if (activation) await activation.catch(() => {});
     latestCtx = ctx;
     stopHeartbeat();

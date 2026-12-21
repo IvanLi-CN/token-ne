@@ -332,13 +332,59 @@ describe("token-ne OMP extension handlers", () => {
     expect(cleared).toEqual(["timer-1"]);
     expect(next.intervals).toHaveLength(1);
     next.intervals[0]?.fn();
+    await new Promise((resolve) => setTimeout(resolve, 10));
     await invoke("session_shutdown", nextCtx);
     const switched = sent.filter((item) => item.body.omp_session_id === nextSession);
-    expect(switched.length).toBeGreaterThanOrEqual(2);
+    expect(switched.filter((item) => item.body.status === "active").length).toBeGreaterThanOrEqual(2);
     for (const item of switched) {
       expect(item.body.cwd).toBe("other-project");
       expect(item.url).toBe("https://other-gateway.example.com/api/conversation-reports");
       expect(item.authorization).toBe("Bearer tn_other");
     }
+  });
+
+  test("serializes overlapping switches so the latest session wins", async () => {
+    const { invoke } = setup();
+    const { ctx } = makeCtx();
+    await invoke("session_start", ctx);
+    const before = sent.length;
+    const gate = Promise.withResolvers<void>();
+    settingsGate = gate.promise;
+    const firstSession = "0193f0c2-7b1a-7c3e-9f00-000000000007";
+    const secondSession = "0193f0c2-7b1a-7c3e-9f00-000000000008";
+    const firstCtx = makeCtx({
+      sessionManager: { getSessionId: () => firstSession, titleSource: "user" },
+    }).ctx;
+    const secondCtx = makeCtx({
+      sessionManager: { getSessionId: () => secondSession, titleSource: "user" },
+    }).ctx;
+    const firstSwitch = invoke("session_switch", firstCtx);
+    const secondSwitch = invoke("session_switch", secondCtx);
+    gate.resolve();
+    await Promise.all([firstSwitch, secondSwitch]);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    await invoke("session_shutdown", secondCtx);
+    const after = sent.slice(before);
+    expect(after.some((item) => item.body.omp_session_id === firstSession)).toBe(false);
+    expect(after.some((item) => item.body.omp_session_id === secondSession)).toBe(true);
+  });
+
+  test("does not start a heartbeat when shutdown wins a pending activation", async () => {
+    const { invoke } = setup();
+    const { ctx } = makeCtx();
+    await invoke("session_start", ctx);
+    const gate = Promise.withResolvers<void>();
+    settingsGate = gate.promise;
+    const next = makeCtx({
+      sessionManager: {
+        getSessionId: () => "0193f0c2-7b1a-7c3e-9f00-000000000009",
+        titleSource: "user",
+      },
+    });
+    const switching = invoke("session_switch", next.ctx);
+    const shutdown = invoke("session_shutdown", next.ctx);
+    gate.resolve();
+    await Promise.all([switching, shutdown]);
+    expect(next.intervals).toHaveLength(0);
   });
 });

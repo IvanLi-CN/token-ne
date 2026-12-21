@@ -406,6 +406,17 @@ func mergeConversationReportsTx(ctx context.Context, tx pgx.Tx, sessionKeys []st
 	if len(sessionKeys) == 0 {
 		return nil
 	}
+	uuidKeys := make([]string, 0, len(sessionKeys))
+	for _, key := range sessionKeys {
+		parsed, err := uuid.Parse(key)
+		if err != nil {
+			continue
+		}
+		uuidKeys = append(uuidKeys, parsed.String())
+	}
+	if len(uuidKeys) == 0 {
+		return nil
+	}
 	condition := ""
 	if onlyStaged {
 		condition = " and c.plugin_reported_at is null"
@@ -446,8 +457,9 @@ set source = 'omp',
  plugin_reported_at = r.reported_at,
  updated_at = now()
 from conversation_reports r
-where r.omp_session_id::text = c.session_key
- and c.session_key = any($1::text[])`+condition, sessionKeys)
+where r.omp_session_id = any($2::uuid[])
+ and r.omp_session_id::text = c.session_key
+ and c.session_key = any($1::text[])`+condition, sessionKeys, uuidKeys)
 	return err
 }
 
@@ -456,6 +468,11 @@ where r.omp_session_id::text = c.session_key
 // the OMP session id. It never creates a conversation row: a report without a
 // matching usage row stays staged.
 func (s *Store) SaveConversationReport(ctx context.Context, r ConversationReport) error {
+	parsedSessionID, err := uuid.Parse(r.OmpSessionID)
+	if err != nil {
+		return &FieldError{Path: "omp_session_id", Reason: "must be a canonical UUID"}
+	}
+	r.OmpSessionID = parsedSessionID.String()
 	metadata := r.Metadata
 	if len(metadata) == 0 {
 		metadata = json.RawMessage("{}")
@@ -518,6 +535,17 @@ func (s *Store) StagedConversationReports(ctx context.Context, ompSessionIDs []s
 	if len(ompSessionIDs) == 0 {
 		return out, nil
 	}
+	ids := make([]string, 0, len(ompSessionIDs))
+	for _, raw := range ompSessionIDs {
+		parsed, err := uuid.Parse(raw)
+		if err != nil {
+			continue
+		}
+		ids = append(ids, parsed.String())
+	}
+	if len(ids) == 0 {
+		return out, nil
+	}
 	rows, err := s.Pool.Query(ctx, `
 select r.omp_session_id::text
 from conversation_reports r
@@ -526,7 +554,7 @@ where r.omp_session_id = any($1::uuid[])
     select 1 from conversations c
     where c.session_key = r.omp_session_id::text
       and c.plugin_reported_at is not null
-  )`, ompSessionIDs)
+  )`, ids)
 	if err != nil {
 		return nil, normalize(err)
 	}
@@ -548,11 +576,16 @@ where r.omp_session_id = any($1::uuid[])
 // session id is waiting for a usage row. It lets the detail view distinguish a
 // report that has not linked yet from a conversation that never had one.
 func (s *Store) StagedConversationReport(ctx context.Context, ompSessionID string) (bool, error) {
-	staged, err := s.StagedConversationReports(ctx, []string{ompSessionID})
+	parsed, err := uuid.Parse(ompSessionID)
+	if err != nil {
+		return false, nil
+	}
+	canonical := parsed.String()
+	staged, err := s.StagedConversationReports(ctx, []string{canonical})
 	if err != nil {
 		return false, err
 	}
-	return staged[strings.ToLower(ompSessionID)], nil
+	return staged[canonical], nil
 }
 
 // Conversations lists durable conversations with filters, sort and keyset
@@ -589,7 +622,7 @@ func (s *Store) Conversations(ctx context.Context, f ConversationFilter) (Conver
 	}
 	if f.Model != "" {
 		p := arg(f.Model)
-		where = append(where, "(model = "+p+" or "+p+" = any(models))")
+		where = append(where, "(model = "+p+" or models @> ARRAY["+p+"]::text[])")
 	}
 	if q := strings.TrimSpace(f.Query); q != "" {
 		pattern := "%" + escapeLike(q) + "%"
@@ -737,7 +770,7 @@ where status = 'active'
 }
 
 // PruneConversations deletes conversations whose last activity predates cutoff
-// and staged reports that were never linked to a conversation.
+// and staged reports that are no longer linked to any conversation.
 func (s *Store) PruneConversations(ctx context.Context, cutoff time.Time, limit int) (int64, error) {
 	if limit < 1 {
 		limit = 1000
@@ -754,9 +787,15 @@ delete from conversations where id in (
 	}
 	total += tag.RowsAffected()
 	tag, err = s.Pool.Exec(ctx, `
-delete from conversation_reports where omp_session_id in (
- select omp_session_id from conversation_reports where reported_at < $1
- order by reported_at limit $2 for update skip locked
+delete from conversation_reports r where r.omp_session_id in (
+ select r2.omp_session_id from conversation_reports r2
+ where r2.reported_at < $1
+   and not exists (
+     select 1 from conversations c
+     where c.session_key = r2.omp_session_id::text
+       and c.plugin_reported_at is not null
+   )
+ order by r2.reported_at limit $2 for update skip locked
 )`, cutoff, limit)
 	if err != nil {
 		return total, normalize(err)
