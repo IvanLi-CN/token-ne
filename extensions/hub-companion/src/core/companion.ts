@@ -20,7 +20,13 @@ import { hubKeyName, sequencedName, upstreamName } from "./names";
 import { UPSTREAM_BASE_URL } from "../userscript/metadata";
 import type { HubListing } from "./market";
 import type { DiagnosticsSink } from "./ports";
-import type { CreatedHubKey, HubKey, TokenNeUpstream, UpstreamTier } from "./schemas";
+import type {
+  CreatedHubKey,
+  EgressSelection,
+  HubKey,
+  TokenNeUpstream,
+  UpstreamTier,
+} from "./schemas";
 
 /** Profile created/pinned on a HUB LLM Key before it can reach token-ne. */
 export const PINNED_PROFILE_NAME = "hub-companion";
@@ -53,7 +59,8 @@ export interface UpstreamHandoffDraft {
   models: ModelBinding[];
   wire_protocol?: WireProtocol | null;
   request_compression_algorithm?: RequestCompressionAlgorithm | null;
-  egress_proxy_id?: string | null;
+  egress_proxy_ids?: string[];
+  egress_selection?: EgressSelection;
   connect_timeout_ms?: number;
   first_byte_timeout_ms?: number;
   idle_timeout_ms?: number;
@@ -386,7 +393,8 @@ export class Companion {
             })),
             wire_protocol: draft.wire_protocol,
             request_compression_algorithm: draft.request_compression_algorithm,
-            egress_proxy_id: draft.egress_proxy_id,
+            egress_proxy_ids: draft.egress_proxy_ids,
+            egress_selection: draft.egress_selection,
             connect_timeout_ms: draft.connect_timeout_ms,
             first_byte_timeout_ms: draft.first_byte_timeout_ms,
             idle_timeout_ms: draft.idle_timeout_ms,

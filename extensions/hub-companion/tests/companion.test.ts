@@ -252,7 +252,8 @@ describe("Companion create flow", () => {
       base_url: "https://hub.linux.do",
       enabled: false,
       models: [{ upstreamModelId: "gpt-4o", modelId: "gpt-4o" }],
-      egress_proxy_id: "eg-1",
+      egress_proxy_ids: ["eg-1"],
+      egress_selection: "lru",
       connect_timeout_ms: 1200,
       first_byte_timeout_ms: 3000,
       idle_timeout_ms: 4000,
@@ -266,15 +267,35 @@ describe("Companion create flow", () => {
       name: "Edited relay",
       base_url: "https://hub.linux.do",
       enabled: false,
-      egress_proxy_id: "eg-1",
+      egress_proxy_ids: ["eg-1"],
+      egress_selection: "lru",
       connect_timeout_ms: 1200,
       first_byte_timeout_ms: 3000,
       idle_timeout_ms: 4000,
       image_max_attempts: 3,
       source: { type: "hub_companion", hub_key_id: "key-1" },
     });
+    expect(bodyRecord(create!)).not.toHaveProperty("egress_proxy_id");
     // No draft tier: the field is omitted so the server keeps deriving it from enabled.
     expect(bodyRecord(create!)).not.toHaveProperty("tier");
+  });
+
+  it("rejects an empty handoff binding list before calling token-ne", async () => {
+    const { companion, tokenNeRequests } = setup({});
+    await runCreateToModels(companion);
+    await expect(
+      companion.createUpstreamFromDraft({
+        name: "Edited relay",
+        base_url: "https://hub.linux.do",
+        enabled: true,
+        models: [],
+      }),
+    ).rejects.toMatchObject({ kind: "validation", message: "至少选择一个模型绑定。" });
+    expect(
+      tokenNeRequests.some(
+        (request) => request.method === "POST" && request.url.endsWith("/api/upstreams"),
+      ),
+    ).toBe(false);
   });
 
   it("forwards the upstream tier from the handoff draft", async () => {

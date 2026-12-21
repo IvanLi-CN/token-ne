@@ -7,7 +7,12 @@
 import type { Companion, UpstreamHandoffDraft } from "../core/companion";
 import type { ModelBinding } from "../core/flow";
 import { upstreamName } from "../core/names";
-import { upstreamTierSchema, type UpstreamTier } from "../core/schemas";
+import {
+  egressSelectionSchema,
+  upstreamTierSchema,
+  type EgressSelection,
+  type UpstreamTier,
+} from "../core/schemas";
 import { HUB_ORIGIN, normalizeOrigin } from "./metadata";
 
 export type HandoffStatus = "idle" | "waiting" | "submitting" | "error";
@@ -54,6 +59,34 @@ function asCompressionAlgorithm(
   return undefined;
 }
 
+function asEgressProxyIds(record: Rec | null): string[] | null | undefined {
+  if (!record) return undefined;
+  if ("egress_proxy_ids" in record) {
+    const value = record.egress_proxy_ids;
+    if (!Array.isArray(value)) return null;
+    const ids: string[] = [];
+    for (const entry of value) {
+      const id = asText(entry);
+      if (!id) return null;
+      ids.push(id);
+    }
+    return ids;
+  }
+  // Pages older than API 5.0.0 send the removed single-proxy field; keep their
+  // choice as a one-member pool instead of forwarding a field the server rejects.
+  if (!("egress_proxy_id" in record)) return undefined;
+  const legacy = record.egress_proxy_id;
+  if (legacy === null) return [];
+  const id = asText(legacy);
+  return id ? [id] : null;
+}
+
+function asEgressSelection(value: unknown): EgressSelection | null | undefined {
+  if (value === undefined || value === null) return undefined;
+  const parsed = egressSelectionSchema.safeParse(value);
+  return parsed.success ? parsed.data : null;
+}
+
 function asTier(record: Rec | null): UpstreamTier | null | undefined {
   // Absence is a contract break, not "inherit": a pre-2.0 page only sends `enabled`.
   if (!record || !("tier" in record)) return undefined;
@@ -86,7 +119,9 @@ function asModels(value: unknown): ModelBinding[] | null {
     if (!upstreamModelId || !modelId || tier === undefined) return null;
     models.push({ upstreamModelId, modelId, tier });
   }
-  return models.length > 0 ? models : null;
+  // An empty list is a valid page state; the Companion reports the missing
+  // binding with a user-facing message instead of treating it as malformed.
+  return models;
 }
 
 function handoffId(): string {
@@ -166,7 +201,17 @@ export class HubHandoff {
     const tier = asUpstreamTier(record);
     const wireProtocol = asWireProtocol(record?.wire_protocol);
     const compression = asCompressionAlgorithm(record?.request_compression_algorithm);
-    if (!name || !baseUrl || !models || wireProtocol === undefined || compression === undefined) {
+    const egressProxyIds = asEgressProxyIds(record);
+    const egressSelection = asEgressSelection(record?.egress_selection);
+    if (
+      !name ||
+      !baseUrl ||
+      !models ||
+      wireProtocol === undefined ||
+      compression === undefined ||
+      egressProxyIds === null ||
+      egressSelection === null
+    ) {
       this.post("hub-companion:error", { message: "token-ne 返回的上游配置不完整。" });
       return;
     }
@@ -174,10 +219,6 @@ export class HubHandoff {
       this.post("hub-companion:error", { message: "上游 tier 无效，请刷新创建页面后重试。" });
       return;
     }
-    const egressProxyId =
-      record?.egress_proxy_id === null
-        ? null
-        : asText(record?.egress_proxy_id) ?? undefined;
     const draft: UpstreamHandoffDraft = {
       name,
       base_url: baseUrl,
@@ -186,10 +227,12 @@ export class HubHandoff {
       models,
       wire_protocol: wireProtocol,
       request_compression_algorithm: compression,
-      egress_proxy_id: egressProxyId,
+      egress_proxy_ids: egressProxyIds,
+      egress_selection: egressSelection,
       connect_timeout_ms: asNumber(record?.connect_timeout_ms),
       first_byte_timeout_ms: asNumber(record?.first_byte_timeout_ms),
       idle_timeout_ms: asNumber(record?.idle_timeout_ms),
+      image_max_attempts: asNumber(record?.image_max_attempts),
     };
     this.settled = true;
     this.set({ status: "submitting", message: "正在通过 token-ne 创建上游…", recovery: null });

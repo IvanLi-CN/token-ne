@@ -117,6 +117,32 @@ describe("HUB handoff window lifecycle", () => {
     expect(closeSpy).not.toHaveBeenCalled();
   });
 
+  it("rejects an empty model binding list before asking the Companion", async () => {
+    const { hook, opener } = setup();
+    const failure = await act(async (): Promise<Error | null> => {
+      const pending = hook.result.current.submit({
+        name: "HUB upstream",
+        kind: "api_key",
+        auth_style: "bearer",
+        base_url: "https://hub.linux.do",
+        api_key: "hub-llm-secret",
+        enabled: true,
+        models: [],
+        wire_protocol: null,
+        egress_proxy_ids: [],
+      });
+      return pending.then(
+        () => null,
+        (error: unknown) => error as Error,
+      );
+    });
+    expect(failure?.message).toBe("至少选择一个模型绑定。");
+    expect(opener.postMessage).not.toHaveBeenCalledWith(
+      expect.objectContaining({ type: "token-ne:hub-submit" }),
+      expect.anything(),
+    );
+  });
+
   it("forwards the upstream tier in the submit payload", async () => {
     const { hook, opener } = setup();
     await act(async () => {
