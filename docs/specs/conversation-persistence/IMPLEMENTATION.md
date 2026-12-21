@@ -37,7 +37,7 @@
 
 - 后端：新增迁移、存储层、报告/列表/详情接口、scope 与限流、`live.sessions` 话题、在 `retention.prune` 计划任务内推进状态与保留期清理。
 - Web：会话页新增持久会话区块（`live.sessions`），详情页新增 OMP 元数据区块；卡片显示 OMP 标记、标题与推断/实测状态。
-- 插件：`token-ne-omp-session-reporter` 通过 OMP 插件设置或 `TOKENNE_URL`/`TOKENNE_SYSTEM_API_KEY` 配置；主会话上报，subagent 默认跳过。
+- 插件：`token-ne-omp-session-reporter` 通过 OMP 插件设置或 `TOKENNE_URL`/`TOKENNE_SYSTEM_API_KEY` 配置；主会话上报，subagent 跳过。
 - 未在真实 PostgreSQL 上执行迁移与 SQL 集成测试；隔离 OMP 环境已验证 marketplace 安装与插件配置，真实 OMP 会话端到端验证仍待执行。
 
 ## Remaining Gaps
@@ -53,3 +53,5 @@
 
 - `./SPEC.md`
 - `./HISTORY.md`
+- `../../../extensions/omp-session-reporter/README.md`
+- `../../../extensions/omp-session-reporter/AGENTS.md`

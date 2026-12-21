@@ -33,6 +33,7 @@
 - [协议转换 Spec](./specs/protocol-conversion/SPEC.md)：上游线协议声明、OpenAI Responses 与 Chat Completions 双向转换、工具结果媒体与用量归因。
 - [会话亲和 Spec](./specs/conversation-affinity/SPEC.md)：控制面持久化绑定、core 本地缓存、两级亲和、确定性亲和排序、故障接管与 Live 单会话人工控制。
 - [持久化会话 Spec](./specs/conversation-persistence/SPEC.md)：会话持久化实体、网关增量计数、可选 OMP 插件元数据上报、`live.sessions` 持久列表与详情。
+- [OMP 会话插件指南](../extensions/omp-session-reporter/README.md)：可选 OMP 扩展的安装、配置、隐私边界与分发；Agent 操作约束见 [AGENTS.md](../extensions/omp-session-reporter/AGENTS.md)。
 - [产品版本发布 Runbook](./runbooks/release.md)：手动 target、精确镜像与 latest 验证、失败恢复和禁止事项。
 - [管理员 OIDC 登录 Runbook](./runbooks/admin-oidc.md)：Authelia client、首次绑定、私有 CA、强制下线和 break-glass。
 - [核心升级与回滚 Runbook](./runbooks/upgrade.md)：多版本切换、状态码策略和配置紧急恢复的操作步骤。
