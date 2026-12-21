@@ -160,7 +160,12 @@ describe("HubHandoff", () => {
         models: [{ upstream_model_id: "gpt-4o", model_id: "gpt-4o", tier: "disabled" }],
         wire_protocol: "openai_responses",
         request_compression_algorithm: "gzip",
-        egress_proxy_id: null,
+        egress_proxy_ids: ["eg-1", "eg-2"],
+        egress_selection: "lru",
+        connect_timeout_ms: 1200,
+        first_byte_timeout_ms: 3000,
+        idle_timeout_ms: 4000,
+        image_max_attempts: 3,
       },
     });
     await vi.waitFor(() => expect(companion.create).toHaveBeenCalled());
@@ -172,10 +177,12 @@ describe("HubHandoff", () => {
       models: [{ upstreamModelId: "gpt-4o", modelId: "gpt-4o", tier: "disabled" }],
       wire_protocol: "openai_responses",
       request_compression_algorithm: "gzip",
-      egress_proxy_id: null,
-      connect_timeout_ms: undefined,
-      first_byte_timeout_ms: undefined,
-      idle_timeout_ms: undefined,
+      egress_proxy_ids: ["eg-1", "eg-2"],
+      egress_selection: "lru",
+      connect_timeout_ms: 1200,
+      first_byte_timeout_ms: 3000,
+      idle_timeout_ms: 4000,
+      image_max_attempts: 3,
     });
     expect(fake.popup.postMessage).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -185,6 +192,87 @@ describe("HubHandoff", () => {
       }),
       "https://token.example.com",
     );
+  });
+
+  it("forwards an empty model list so the Companion can name the missing binding", async () => {
+    const { fake, companion, id } = openHandoff();
+    fake.emit({
+      type: "token-ne:hub-submit",
+      handoff: id,
+      payload: {
+        name: "Edited relay",
+        base_url: "https://hub.linux.do",
+        enabled: true,
+        tier: "standard",
+        models: [],
+        wire_protocol: null,
+        request_compression_algorithm: null,
+        egress_proxy_ids: [],
+      },
+    });
+    await vi.waitFor(() => expect(companion.create).toHaveBeenCalled());
+    expect(companion.create).toHaveBeenCalledWith(expect.objectContaining({ models: [] }));
+    expect(fake.popup.postMessage).not.toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: "hub-companion:error",
+        payload: { message: "token-ne 返回的上游配置不完整。" },
+      }),
+      expect.anything(),
+    );
+  });
+
+  it("maps a legacy single egress proxy into a one-member pool", async () => {
+    const { fake, companion, id } = openHandoff();
+    fake.emit({
+      type: "token-ne:hub-submit",
+      handoff: id,
+      payload: {
+        name: "Edited relay",
+        base_url: "https://hub.linux.do",
+        enabled: true,
+        tier: "standard",
+        models: [{ upstream_model_id: "gpt-4o", model_id: "gpt-4o", tier: null }],
+        wire_protocol: null,
+        request_compression_algorithm: null,
+        egress_proxy_id: "eg-1",
+      },
+    });
+    await vi.waitFor(() => expect(companion.create).toHaveBeenCalled());
+    expect(companion.create).toHaveBeenCalledWith(
+      expect.objectContaining({ egress_proxy_ids: ["eg-1"] }),
+    );
+    expect(companion.create).not.toHaveBeenCalledWith(
+      expect.objectContaining({ egress_proxy_id: expect.anything() }),
+    );
+  });
+
+  it("rejects an invalid egress selection", async () => {
+    const { fake, companion, handoff, id } = openHandoff();
+    fake.emit({
+      type: "token-ne:hub-submit",
+      handoff: id,
+      payload: {
+        name: "Edited relay",
+        base_url: "https://hub.linux.do",
+        enabled: true,
+        tier: "standard",
+        models: [{ upstream_model_id: "gpt-4o", model_id: "gpt-4o", tier: null }],
+        wire_protocol: null,
+        request_compression_algorithm: null,
+        egress_proxy_ids: [],
+        egress_selection: "random",
+      },
+    });
+    expect(companion.create).not.toHaveBeenCalled();
+    expect(fake.popup.postMessage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: "hub-companion:error",
+        handoff: id,
+        payload: { message: "token-ne 返回的上游配置不完整。" },
+      }),
+      "https://token.example.com",
+    );
+    await handoff.cancel();
   });
 
   it("rejects a per-model tier that is missing or outside the enum", async () => {

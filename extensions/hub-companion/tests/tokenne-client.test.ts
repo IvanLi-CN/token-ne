@@ -87,6 +87,9 @@ describe("TokenNeClient", () => {
       models: [{ upstream_model_id: "gpt-4o", model_id: "gpt-4o", tier: null }],
       wire_protocol: "openai_responses",
       request_compression_algorithm: "gzip",
+      egress_proxy_ids: ["eg-1", "eg-2"],
+      egress_selection: "lru",
+      image_max_attempts: 3,
       source: {
         type: "hub_companion",
         hub_key_id: "k1",
@@ -110,6 +113,9 @@ describe("TokenNeClient", () => {
       models: [{ upstream_model_id: "gpt-4o", model_id: "gpt-4o", tier: null }],
       wire_protocol: "openai_responses",
       request_compression_algorithm: "gzip",
+      egress_proxy_ids: ["eg-1", "eg-2"],
+      egress_selection: "lru",
+      image_max_attempts: 3,
       source: {
         type: "hub_companion",
         hub_key_id: "k1",

@@ -10,6 +10,7 @@ import {
   modelsFetchSchema,
   upstreamListSchema,
   upstreamSchema,
+  type EgressSelection,
   type TokenNeUpstream,
   type UpstreamTier,
 } from "./schemas";
@@ -49,7 +50,8 @@ export interface CreateUpstreamInput {
   tier?: UpstreamTier;
   wire_protocol?: "openai_chat_completions" | "openai_responses" | null;
   request_compression_algorithm?: "follow" | "identity" | "gzip" | "deflate" | "zstd" | null;
-  egress_proxy_id?: string | null;
+  egress_proxy_ids?: string[];
+  egress_selection?: EgressSelection;
   connect_timeout_ms?: number;
   first_byte_timeout_ms?: number;
   idle_timeout_ms?: number;
@@ -310,7 +312,8 @@ export class TokenNeClient {
     if (input.request_compression_algorithm !== undefined) {
       body.request_compression_algorithm = input.request_compression_algorithm;
     }
-    if (input.egress_proxy_id !== undefined) body.egress_proxy_id = input.egress_proxy_id;
+    if (input.egress_proxy_ids !== undefined) body.egress_proxy_ids = input.egress_proxy_ids;
+    if (input.egress_selection !== undefined) body.egress_selection = input.egress_selection;
     if (input.connect_timeout_ms !== undefined) body.connect_timeout_ms = input.connect_timeout_ms;
     if (input.first_byte_timeout_ms !== undefined) {
       body.first_byte_timeout_ms = input.first_byte_timeout_ms;

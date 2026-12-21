@@ -199,6 +199,11 @@ export function useHubHandoff(createMatch: boolean) {
     if (!opener || !handoffId) {
       return Promise.reject(new Error("HUB Companion 父窗口不可用。"));
     }
+    // The Companion rejects an empty binding list; surface it here so older
+    // scripts cannot misreport the page's empty model list as malformed.
+    if (body.models.length === 0) {
+      return Promise.reject(new Error("至少选择一个模型绑定。"));
+    }
     const payload: HubHandoffSubmit = {
       name: body.name,
       base_url: body.base_url,

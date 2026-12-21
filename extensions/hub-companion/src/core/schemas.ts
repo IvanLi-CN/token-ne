@@ -25,6 +25,10 @@ export const upstreamTierSchema = z.enum([
 ]);
 export type UpstreamTier = z.infer<typeof upstreamTierSchema>;
 
+/** How an upstream picks a member from its egress proxy pool. */
+export const egressSelectionSchema = z.enum(["sticky", "lru", "load_balance"]);
+export type EgressSelection = z.infer<typeof egressSelectionSchema>;
+
 export const upstreamSchema = z.object({
   id: z.string().min(1),
   name: z.string().min(1),
