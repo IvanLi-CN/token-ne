@@ -212,8 +212,12 @@ describe("ConversationCard call slots", () => {
     const slots = [...container.querySelectorAll(".live-conv-slot")];
     expect(slots).toHaveLength(2);
     // The server sends the newest call first; the card must not reorder it.
-    expect(slots[0].querySelector("time")?.getAttribute("dateTime")).toBe(current.occurred_at);
-    expect(slots[1].querySelector("time")?.getAttribute("dateTime")).toBe(previous.occurred_at);
+    expect(slots[0].querySelector("time")?.getAttribute("dateTime")).toBe(
+      new Date(Date.parse(current.occurred_at) - (current.duration_ms ?? 0)).toISOString(),
+    );
+    expect(slots[1].querySelector("time")?.getAttribute("dateTime")).toBe(
+      new Date(Date.parse(previous.occurred_at) - (previous.duration_ms ?? 0)).toISOString(),
+    );
     // Each slot reads its own call: upstream, hit rate, tokens and cost.
     expect(slots[0].textContent).toContain("上游一号");
     expect(slots[0].textContent).toContain("Hit 55.0%");

@@ -36,7 +36,11 @@ var topicNames = map[string]bool{
 }
 
 type SummaryParams struct {
-	Window string `json:"window"`
+	Window string `json:"window,omitempty"`
+	// Range is the legacy pre-window selector (today/yesterday/24h). It is
+	// accepted on the wire for pages opened before an upgrade and normalized to
+	// Window before the canonical subscription key is built.
+	Range string `json:"range,omitempty"`
 }
 
 // stringList accepts both the legacy scalar form and a JSON array so an old
@@ -276,9 +280,26 @@ func invalidParams(message string) *Unavailable {
 }
 
 func parseSummaryParams(raw json.RawMessage) (any, *Unavailable) {
-	p := SummaryParams{Window: window24h}
+	p := SummaryParams{}
 	if err := decodeParams(raw, &p); err != nil {
 		return nil, invalidParams("invalid live.summary params")
+	}
+	if p.Window != "" && p.Range != "" {
+		return nil, invalidParams("window and range are mutually exclusive")
+	}
+	if p.Range != "" {
+		switch p.Range {
+		case "today", "24h":
+			p.Window = window24h
+		case "yesterday":
+			p.Window = window48h
+		default:
+			return nil, invalidParams("range must be today, yesterday or 24h")
+		}
+		p.Range = ""
+	}
+	if p.Window == "" {
+		p.Window = window24h
 	}
 	if !validWindow(p.Window) {
 		return nil, invalidParams("window must be 5m, 1h, 24h, 48h, 1w or all")
@@ -322,6 +343,12 @@ func parseRoutingParams(raw json.RawMessage) (any, *Unavailable) {
 	p := RoutingParams{Window: window24h, Limit: 100}
 	if err := decodeParams(raw, &p); err != nil {
 		return nil, invalidParams("invalid live.routing params")
+	}
+	switch p.Window {
+	case "15m":
+		p.Window = window5m
+	case "6h":
+		p.Window = window24h
 	}
 	if !validWindow(p.Window) {
 		return nil, invalidParams("window must be 5m, 1h, 24h, 48h, 1w or all")

@@ -710,6 +710,7 @@ function ConversationDetail({
     ],
     queryFn: ({ signal }) => conversationAffinityApi.get(affinityKey, window, signal),
     staleTime: 5_000,
+    refetchInterval: 5_000,
   });
   // `open` is always true here: on a deep link the panel *is* the page, so the
   // bind / clear / reset operations never depend on drawer state.

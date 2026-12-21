@@ -376,7 +376,6 @@ export function RecordsSection({
     () => activeTopic.payload?.records ?? [],
     [activeTopic.payload?.records],
   );
-  const tracker = useUnknownSince(activeRecords);
   const overflow = activeTopic.payload?.overflow ?? 0;
   const activeIds = useMemo(
     () => new Set(activeRecords.map((record) => record.request_id)),
@@ -432,6 +431,10 @@ export function RecordsSection({
   );
   const visible = pausedView ? pausedView.rows : insertion.rows;
   const newCount = pausedView?.newCount ?? 0;
+  const frozenInflight = pausedView
+    ? pausedView.rows.flatMap((row) => (row.kind === "inflight" ? [row.record] : []))
+    : [];
+  const tracker = useUnknownSince(activeRecords, frozenInflight);
   const trend = recordsTrend(terminalRecords, trendMetric, state.now, 10);
   useLayoutEffect(() => {
     const head = visible[0]?.key ?? null;

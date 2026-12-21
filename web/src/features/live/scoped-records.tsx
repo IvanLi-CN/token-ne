@@ -290,7 +290,22 @@ export function ScopedRecords({
 
   const restoreFocus = () => {
     const target = trigger.current;
-    if (target?.isConnected) target.focus();
+    if (target?.isConnected) {
+      target.focus();
+      return;
+    }
+    // An in-flight row that became terminal changes its row key and DOM. When
+    // the drawer opens that terminal detail, restore focus to the replacement
+    // trigger instead of dropping it on the table host.
+    if (selected?.kind === "terminal") {
+      const replacement = scrollHostRef.current?.querySelector<HTMLButtonElement>(
+        `button[aria-label="查看实时记录 ${selected.record.event_id}"]`,
+      );
+      if (replacement) {
+        trigger.current = replacement;
+        replacement.focus();
+      }
+    }
   };
   const openTerminalForRequest = (record: LiveRecord) => {
     setSelected(terminalRow(record));

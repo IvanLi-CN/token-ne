@@ -24,7 +24,6 @@ type Queries interface {
 	LiveTimeseries(context.Context, store.UsageRange, string) ([]store.LiveSeriesPoint, error)
 	LiveTimeseriesRollup(context.Context, store.UsageRange, string) ([]store.LiveSeriesPoint, error)
 	LiveUpstreamStats(context.Context, time.Time) ([]store.LiveUpstreamStat, error)
-	LiveUpstreamUsage(context.Context, time.Time, time.Time) ([]store.LiveUpstreamUsage, error)
 	LiveUpstreamUsageWindow(context.Context, time.Time, time.Time, time.Time) (map[string]store.UpstreamUsageWindow, error)
 	LiveUpstreamLatency5m(context.Context, time.Time) (map[string]store.UpstreamLatency5m, error)
 	LiveUpstreamRecent(context.Context, time.Time, time.Time, int) ([]store.LiveEvent, error)

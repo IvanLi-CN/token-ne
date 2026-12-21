@@ -78,7 +78,6 @@ function walk(
       records,
       conversations,
       capturedAt: CAPTURED_AT,
-      dayStart: CAPTURED_MS - 86_400_000,
     });
     const rows: Array<UpstreamDetailModel | UpstreamDetailConversation> =
       section === "models" ? (payload.models ?? []) : (payload.conversations ?? []);
@@ -136,7 +135,6 @@ describe("demo upstream detail aggregate", () => {
       records: [member, orphanOfMember, orphanModel],
       conversations: [conversationWith(member, [{ model: "demo-model-member" }])],
       capturedAt: CAPTURED_AT,
-      dayStart: CAPTURED_MS - 86_400_000,
     });
     const byModel = new Map((payload.models ?? []).map((row) => [row.model, row.requests]));
     expect([...byModel.keys()]).toEqual(["demo-model-member"]);
@@ -154,7 +152,6 @@ describe("demo upstream detail aggregate", () => {
       records: [served],
       conversations: [conversation],
       capturedAt: CAPTURED_AT,
-      dayStart: CAPTURED_MS - 86_400_000,
     });
     expect((payload.models ?? []).map((row) => row.model)).toEqual([
       "demo-model-elsewhere",
@@ -190,7 +187,6 @@ describe("demo upstream detail aggregate", () => {
       records: [slow, fast],
       conversations: [conversation],
       capturedAt: CAPTURED_AT,
-      dayStart: CAPTURED_MS - 86_400_000,
     });
     const m5 = payload.metrics?.find((entry) => entry.key === conversation.key)?.m5;
     expect(m5?.ttft_p95_ms).toBe(3_837);
@@ -207,7 +203,6 @@ describe("demo upstream detail aggregate", () => {
       records: [elsewhere, onThisUpstream],
       conversations: [conversation],
       capturedAt: CAPTURED_AT,
-      dayStart: CAPTURED_MS - 86_400_000,
     });
     const row = (payload.conversations ?? []).find((entry) => entry.key === conversation.key);
     expect(row).toBeDefined();
@@ -215,5 +210,37 @@ describe("demo upstream detail aggregate", () => {
     // The conversation's own last call belongs to ELSEWHERE; reporting it here
     // would attribute another upstream's call to this one.
     expect(row?.last_at).toBeNull();
+  });
+
+  it("uses the selected window for row totals and window metrics", () => {
+    const recent = liveRecord(1, { ttft_ms: 100, duration_ms: 500 });
+    const older = liveRecord(2, {
+      prompt_cache_key: recent.prompt_cache_key,
+      occurred_at: new Date(CAPTURED_MS - 2 * 3_600_000).toISOString(),
+      ttft_ms: 900,
+      duration_ms: 1_500,
+    });
+    const conversation = conversationWith(recent, [{ model: "demo-model-window" }]);
+    const base = {
+      upstream_id: UPSTREAM,
+      section: "conversations" as const,
+      limit: 20,
+    };
+    const five = upstreamDetailPage({
+      params: { ...base, window: "5m" },
+      records: [recent, older],
+      conversations: [conversation],
+      capturedAt: CAPTURED_AT,
+    });
+    const day = upstreamDetailPage({
+      params: { ...base, window: "24h" },
+      records: [recent, older],
+      conversations: [conversation],
+      capturedAt: CAPTURED_AT,
+    });
+    expect(five.conversations?.[0]?.requests).toBe(1);
+    expect(day.conversations?.[0]?.requests).toBe(2);
+    expect(five.metrics?.[0]?.window.ttft_avg_ms).toBe(100);
+    expect(day.metrics?.[0]?.window.ttft_avg_ms).toBe(500);
   });
 });

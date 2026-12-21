@@ -80,11 +80,10 @@ type SummaryBounds struct {
 
 func (h *Hub) buildSummary(ctx context.Context, p SummaryParams, active ActivePayload) (any, error) {
 	now := h.now()
-	zone, loc, err := h.opts.Zone(ctx)
+	zone, _, err := h.opts.Zone(ctx)
 	if err != nil {
 		return nil, err
 	}
-	_ = loc
 	r := resolveWindow(p.Window, now)
 	overview, err := h.q.UsageOverviewRollup(ctx, store.UsageRange{From: r.From, To: r.To})
 	if err != nil {
@@ -146,23 +145,6 @@ func (h *Hub) buildSummary(ctx context.Context, p SummaryParams, active ActivePa
 		Active:      activeCounts(active),
 		Comparisons: comparisons,
 	}, nil
-}
-
-func summaryWindow(name string, now time.Time, loc *time.Location) (time.Time, time.Time) {
-	if loc == nil {
-		loc = time.UTC
-	}
-	local := now.In(loc)
-	day := time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, loc)
-	switch name {
-	case "yesterday":
-		previous := time.Date(local.Year(), local.Month(), local.Day()-1, 0, 0, 0, 0, loc)
-		return previous, day
-	case "24h":
-		return now.Add(-24 * time.Hour), now
-	default:
-		return day, now
-	}
 }
 
 // ratio compares two periods and reports the relative change. When the
@@ -335,7 +317,7 @@ func (h *Hub) buildConversations(ctx context.Context, p ConversationsParams, act
 	}
 	for _, e := range events {
 		prompt, ok := normalizedPromptKey(e.PromptCacheKey)
-		if !ok {
+		if !ok || e.DownstreamKeyID == nil {
 			continue
 		}
 		key := conversationKey(e.DownstreamKeyID, &prompt, e.RequestID)
@@ -343,7 +325,7 @@ func (h *Hub) buildConversations(ctx context.Context, p ConversationsParams, act
 	}
 	for _, r := range active.Records {
 		prompt, ok := normalizedPromptKey(r.PromptCacheKey)
-		if !ok {
+		if !ok || r.DownstreamKeyID == nil {
 			continue
 		}
 		key := conversationKey(r.DownstreamKeyID, &prompt, r.RequestID)

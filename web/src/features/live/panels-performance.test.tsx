@@ -25,6 +25,7 @@ const TICK = "2026-12-07T10:00:00.000Z";
 const topics: LiveTopicSpec[] = [
   { name: "live.conversations", params: { limit: 20, sort: "last_invocation" } },
   { name: "live.upstreams" },
+  { name: "live.active" },
 ];
 
 function conversation(overrides: Partial<LiveConversation> = {}): LiveConversation {
@@ -263,6 +264,46 @@ describe("upstream card usage", () => {
     expect(screen.getByText("$0.0020")).toBeTruthy();
     expect(screen.getByText("$0.0001")).toBeTruthy();
     expect(screen.queryByText("$0.00")).toBeNull();
+  });
+
+  it("dedupes an in-flight call whose terminal row is beyond the display limit", async () => {
+    const requestId = "req-beyond-limit";
+    const recent = Array.from({ length: 5 }, (_, index) => ({
+      event_id: `evt-${index}`,
+      request_id: index === 4 ? requestId : `req-${index}`,
+      occurred_at: new Date(Date.parse(TICK) - index * 1_000).toISOString(),
+      outcome: "success" as const,
+      duration_ms: 1_000,
+    }));
+    await openUpstreamGrid(
+      mockLive({
+        "live.conversations": {
+          conversations: [conversation()],
+          has_more: false,
+          captured_at: TICK,
+        },
+        "live.upstreams": {
+          upstreams: [upstream({ recent })],
+          captured_at: TICK,
+        },
+        "live.active": {
+          records: [
+            {
+              request_id: requestId,
+              instance_id: "core-1",
+              upstream_id: "up-1",
+              phase: "responding",
+              started_at: new Date(Date.parse(TICK) - 500).toISOString(),
+            },
+          ],
+        },
+      }),
+    );
+    expect(await screen.findByText("上游一号")).toBeTruthy();
+    const rows = document.querySelectorAll(".live-upstream-call");
+    expect(rows).toHaveLength(4);
+    expect(rows[0]?.classList.contains("is-inflight")).toBe(false);
+    expect(document.body.textContent?.split(requestId)).toHaveLength(1);
   });
 
   it("marks in-flight counts as partial when the active snapshot overflowed", async () => {

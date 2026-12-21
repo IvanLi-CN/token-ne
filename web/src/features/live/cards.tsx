@@ -242,6 +242,11 @@ function terminalStartMs(record: { occurred_at: string; duration_ms?: number | n
     : at;
 }
 
+function terminalStartedAt(record: { occurred_at: string; duration_ms?: number | null }): string {
+  const at = terminalStartMs(record);
+  return at > 0 ? new Date(at).toISOString() : record.occurred_at;
+}
+
 function mergeCallRows<
   T extends {
     event_id: string;
@@ -263,13 +268,14 @@ function mergeCallRows<
     const identity = record.request_id || record.event_id;
     if (seenTerminal.has(identity)) continue;
     seenTerminal.add(identity);
-    terminalRows.push({
-      kind: "terminal",
-      key: `terminal:${record.event_id}`,
-      identity,
-      record,
-    });
-    if (terminalRows.length >= terminalLimit) break;
+    if (terminalRows.length < terminalLimit) {
+      terminalRows.push({
+        kind: "terminal",
+        key: `terminal:${record.event_id}`,
+        identity,
+        record,
+      });
+    }
   }
   const inflightRows: CallRow<T>[] = active
     .filter((record) => matchActive(record) && !seenTerminal.has(record.request_id))
@@ -345,11 +351,12 @@ function ConversationSlot({ row, tracker }: { row: CallRow<LiveRecord>; tracker:
   const endpoint = endpointLabel(record.endpoint);
   const upstream = record.upstream_name ?? record.upstream_id ?? "未知上游";
   const latency = record.duration_ms ?? record.ttft_ms ?? null;
+  const startedAt = terminalStartedAt(record);
   return (
     <div className="live-conv-slot">
       <div className="live-slot-top">
-        <time className="live-slot-time live-mono" dateTime={record.occurred_at}>
-          {timeOfDay(record.occurred_at)}
+        <time className="live-slot-time live-mono" dateTime={startedAt}>
+          {timeOfDay(startedAt)}
         </time>
         <span className="live-slot-model" title={model}>
           {model}
@@ -650,6 +657,7 @@ function UpstreamRecentRow({ row }: { row: LiveUpstreamRecentInvocation }) {
   const model = row.resolved_model ?? row.requested_model ?? row.upstream_model ?? "—";
   const endpoint = endpointLabel(row.endpoint);
   const latency = row.duration_ms ?? row.ttft_ms ?? null;
+  const startedAt = terminalStartedAt(row);
   return (
     <div className="live-upstream-call">
       <div className="live-upstream-call-top">
@@ -674,7 +682,7 @@ function UpstreamRecentRow({ row }: { row: LiveUpstreamRecentInvocation }) {
       </div>
       <div className="live-upstream-call-bottom">
         <span className="live-upstream-call-meta">
-          <time dateTime={row.occurred_at}>{dateTimeShort(row.occurred_at)}</time>
+          <time dateTime={startedAt}>{dateTimeShort(startedAt)}</time>
           <span className="live-sep" aria-hidden="true">
             ·
           </span>

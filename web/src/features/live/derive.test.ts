@@ -46,4 +46,17 @@ describe("activityBuckets", () => {
     expect(result.stride).toBe(5 * MINUTE);
     expect(result.points.map((point) => point.requests)).toEqual([1, 2, 0, 3]);
   });
+
+  it("uses the window fallback stride for a single all-window point", () => {
+    const point = { bucket: bucket(0), requests: 12 };
+    const result = activityBuckets(
+      [point],
+      Date.parse(bucket(0)),
+      Date.parse(bucket(0)) + 24 * 60 * MINUTE,
+      24 * 60 * MINUTE,
+    );
+    expect(result.stride).toBe(24 * 60 * MINUTE);
+    expect(result.points[0]?.requests).toBe(12);
+    expect(result.points.every((entry) => entry.bucket.endsWith("T00:00:00.000Z"))).toBe(true);
+  });
 });

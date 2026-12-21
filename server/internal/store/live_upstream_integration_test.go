@@ -111,31 +111,30 @@ values($1::uuid,$2,$3,'test','test',$4::uuid,$5::uuid,'/v1/chat/completions',$6,
 		_, _ = s.Pool.Exec(cleanupCtx, `delete from usage_events where event_id=any($1::uuid[])`, ids)
 	})
 
-	rows, err := s.LiveUpstreamUsage(ctx, now, dayStart)
+	usageWindow, err := s.LiveUpstreamUsageWindow(ctx, dayStart, now, now)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var usage *LiveUpstreamUsage
-	for i := range rows {
-		if rows[i].UpstreamID == upstream {
-			usage = &rows[i]
-			break
-		}
-	}
-	if usage == nil {
+	usage, ok := usageWindow[upstream]
+	if !ok {
 		t.Fatalf("no usage row for upstream %s", upstream)
 	}
 	if usage.Requests != 4 || usage.SuccessRequests != 3 || usage.FailureRequests != 1 ||
 		usage.TotalTokens != 1800 || usage.InputTokens != 1000 || usage.CachedInputTokens != 450 ||
-		usage.OutputTokens != 800 || usage.M5Requests != 2 || usage.M5TotalTokens != 300 {
+		usage.OutputTokens != 800 {
 		t.Fatalf("usage = %+v", usage)
 	}
-	if usage.CostUSD == nil || *usage.CostUSD != 0.18 || usage.FailureCostUSD == nil || *usage.FailureCostUSD != 0.01 ||
-		usage.M5CostUSD == nil || *usage.M5CostUSD != 0.03 {
+	if usage.CostUSD == nil || *usage.CostUSD != 0.18 || usage.FailureCostUSD == nil || *usage.FailureCostUSD != 0.01 {
 		t.Fatalf("usage costs = %+v", usage)
 	}
-	if usage.M5.TTFTAvgMS == nil || *usage.M5.TTFTAvgMS != 260 || usage.M5.TTFBAvgMS == nil || *usage.M5.TTFBAvgMS != 325 {
-		t.Fatalf("usage m5 latency = %+v", usage.M5)
+	m5, err := s.LiveUpstreamLatency5m(ctx, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m5Row, ok := m5[upstream]
+	if !ok || m5Row.Requests != 2 || m5Row.TotalTokens != 300 || m5Row.CostUSD == nil || *m5Row.CostUSD != 0.03 ||
+		m5Row.TTFTAvgMS == nil || *m5Row.TTFTAvgMS != 260 || m5Row.TTFBAvgMS == nil || *m5Row.TTFBAvgMS != 325 {
+		t.Fatalf("m5 usage = %+v", m5Row)
 	}
 
 	recent, err := s.LiveUpstreamRecent(ctx, now.Add(-5*time.Minute), now, 2)

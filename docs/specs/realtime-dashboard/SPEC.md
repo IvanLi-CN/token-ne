@@ -18,9 +18,9 @@
 - `Terminal record`（终态记录）：已落库的终态用量行；在 `Live records` 中作为非在途行出现，既可能是网关事件，也可能是导入用量桶。
 - `Terminal-only mode`（仅终态模式）：`Live records` 只显示终态记录并隐藏在途请求的状态；由任一仅终态筛选条件（结果分类或 HTTP 状态）隐式触发，没有独立开关。
 - `Paused live records`（暂停实时记录）：`Live records` 的视图状态，冻结行集合但不冻结已有行的状态更新；仅因视图筛选不可见的行不标记“状态未知”。
-- `Working set`（工作集）：在途请求与最近 5 分钟完成事件的集合；会话页列表成员仍只来自工作集，上游详情页的对话/模型列表成员由 **Live statistics window** 决定。
+- `Working set`（工作集）：在途请求与最近 5 分钟完成事件的集合；会话页列表成员仍只来自工作集，上游详情页的对话/模型列表成员由所选 **Live statistics window** 内有落地调用的会话/模型并合并工作集内仍绑定该上游的会话组成。
 - `Live conversation`（实时会话）：共享同一 `(downstream_key_id, prompt_cache_key)` 的请求聚合；列表成员来自 **Working set**，统计范围由 **Live statistics window** 决定；不是持久化会话实体。
-- `Live statistics window`（实时统计窗口）：**Live window selector** 选中的时间范围（`5m/1h/24h/48h/1w/All`）；只决定统计读数与终态调用记录的范围，不改变在途、5m 准实时读数或 **Working set** 成员。
+- `Live statistics window`（实时统计窗口）：**Live window selector** 选中的时间范围（`5m/1h/24h/48h/1w/All`）；只决定统计读数、终态调用记录范围以及上游详情成员中的所选窗口部分，不改变在途、5m 准实时读数或 **Working set** 成员。
 - `Live window selector`（实时窗口选择器）：选择 **Live statistics window** 的控件；**Live workspace** 使用一个全局选择器，会话详情、上游 live 卡片与上游详情各有独立选择器。
 - `Live call list`（调用记录）：会话/上游卡片与详情 scoped 尾部按调用开始时间倒序合并的 **In-flight request** 与 **Terminal record** 列表；在途行不占终态条数上限，不做在途优先。
 - `Pending terminal`（等待终态）：**In-flight request** 从 **Active snapshot** 消失但 **Terminal record** 尚未到达时的短暂状态；保留最后已知阶段，随后才变为 **Unknown state**。
@@ -93,7 +93,7 @@
 - Core MUST 去除首尾空白、把空字符串归一化为 `null`、把超过 256 字符的值截断到 256 字符；同一归一化值用于 **Live conversation** 与 **Affinity key**。控制面 MUST NOT 仅因该字段拒绝整条用量事件，也 MUST NOT 让它参与费用或权限计算。
 - **Live conversation** 的键 MUST 为 `(downstream_key_id, prompt_cache_key)`；显式键与 `x-session-id` 均缺失或归一化为空的请求 MUST NOT 进入 `live.conversations` 会话列表，也 MUST NOT 被合并。这些单请求仍通过 `live.active` 与 `live.records` 展示。
 - 会话键同时作为持久会话实体的键；持久化、增量计数与历史列表由 [`../conversation-persistence/SPEC.md`](../conversation-persistence/SPEC.md) 拥有，本条只约束本主题工作集视图的键与归一化。
-- **Working set** MUST 覆盖在途请求与最近 5 分钟完成事件；本主题的实时视图 MUST NOT 提供可搜索的独立会话历史页或无锚点的跨会话列表（持久会话列表与历史检索由 [`../conversation-persistence/SPEC.md`](../conversation-persistence/SPEC.md) 拥有）。会话/上游详情页的 scoped 调用记录 MUST 只针对单一已寻址实体，且 MUST NOT 成为历史会话检索入口；上游详情的对话/模型列表 MUST 锚定该上游，成员由所选 **Live statistics window** 决定（默认 `24h`），MUST NOT 跨上游汇总。
+- **Working set** MUST 覆盖在途请求与最近 5 分钟完成事件；本主题的实时视图 MUST NOT 提供可搜索的独立会话历史页或无锚点的跨会话列表（持久会话列表与历史检索由 [`../conversation-persistence/SPEC.md`](../conversation-persistence/SPEC.md) 拥有）。会话/上游详情页的 scoped 调用记录 MUST 只针对单一已寻址实体，且 MUST NOT 成为历史会话检索入口；上游详情的对话/模型列表 MUST 锚定该上游，成员由所选 **Live statistics window** 内有落地调用的会话/模型并合并工作集内仍绑定该上游的会话组成（默认 `24h`），MUST NOT 跨上游汇总。
 - 会话聚合 MUST NOT 跨越下游 Key，MUST NOT 把不同 `prompt_cache_key` 合并。
 - Inputs: 请求字段、`x-session-id`、用量事件、`downstream_key_id`。
 - Outputs: 只包含真实 key 的实时会话卡片；单请求只出现在在途与记录视图。
@@ -328,7 +328,7 @@
 ### REQ-LIVE-028
 
 - 上游详情 MUST 是可由 URL 直接打开的页面，路径 `/upstreams/:id/:tab`，并 MUST 支持“对话 / 模型 / 记录 / 路由 / 设置”五个 URL 可寻址的分区；裸 `/upstreams/:id` MUST 重定向到 `conversations`，旧 `/live/upstreams/:id?section=` MUST 重定向到对应分区，设置分区与旧 `/upstreams/:id/edit` 的重定向由 [`../navigation-ia/SPEC.md`](../navigation-ia/SPEC.md) 约束。
-- 对话与模型列表 MUST 锚定该上游，成员由所选 **Live statistics window** 决定（默认 `24h`），来自用量 rollup 与原始事件；对话列表 MUST 一行一个会话并在模型列展示该会话涉及模型；模型列表 MUST 一行一个模型；两者 MUST 使用虚拟列表，并各自独立游标分页（topic 参数 `section=conversations|models`，`limit` 20/50/100）。
+- 对话与模型列表 MUST 锚定该上游，成员由所选 **Live statistics window** 内有落地调用的会话/模型并合并工作集内仍绑定该上游的会话组成（默认 `24h`），来自用量 rollup 与原始事件；对话列表 MUST 一行一个会话并在模型列展示该会话涉及模型；模型列表 MUST 一行一个模型；两者 MUST 使用虚拟列表，并各自独立游标分页（topic 参数 `section=conversations|models`，`limit` 20/50/100）。
 - 上游详情 MUST 提供独立 **Live window selector**，默认 `24h`；切换窗口 MUST 更新表格成员、行统计与指标矩阵的“所选窗口”列。
 - 对话/模型行的聚合与指标 MUST 只统计实际落到该上游的调用（`usage_events.upstream_id = :id`），MUST NOT 统计该会话切换到其他上游的调用；绑定到该上游但本窗口没有实际调用的会话 MAY 出现，指标 MUST 显示 0 或“—”，MUST NOT 伪造用量。`touched_requests` 是只读请求计数，可包含在本上游尝试后转出的请求；它 MUST NOT 计入 `requests`、Token、费用或延迟聚合，MUST NOT 改变落地口径。
 - 对话/模型行 MUST 展示所选窗口的请求数（对话行含成功/失败）、Token 总量与 **Cache hit rate**（paired 口径，未知 `—`）、成本与最近调用；对话行 MAY 展示所选窗口首末调用。
@@ -404,11 +404,11 @@
 ### REQ-LIVE-034
 
 - **Live window selector** MUST 提供 `5m`、`1h`、`24h`、`48h`、`1w`、`All` 六个窗口；**Live workspace** MUST 使用一个全局选择器，默认 `24h`，接管 KPI、活动、会话卡片、路由与拒绝；会话详情 MUST 有独立选择器默认 `All`；上游 live 卡片页与上游详情 MUST 各有独立选择器默认 `24h`。
-- 选择器 MUST 只调整对应界面的统计窗口与终态调用记录范围；在途行、5m 准实时读数（tpm、$/分、TTFT/TTFB 5m 平均、在途数）、**Working set** 成员、亲和摘要、模型性能、错误面板、24h/7d 热图、实时记录、出站代理/核心/新鲜度当前态 MUST 不受选择器影响。
+- 选择器 MUST 只调整对应界面的统计窗口、终态调用记录范围与上游详情成员中的所选窗口部分；在途行、5m 准实时读数（tpm、$/分、TTFT/TTFB 5m 平均、在途数）、**Working set** 成员、亲和摘要、模型性能、错误面板、24h/7d 热图、实时记录、出站代理/核心/新鲜度当前态 MUST 不受选择器影响。
 - KPI MUST 显示所选窗口的统计与前一等长窗口对比；`All` 无基线时 MUST 显示“基线未知”；KPI 标题 MUST 显示所选窗口而非固定“今日”；TPM、$/分、在途/排队/并行会话 MUST 保持实时/1m。
 - 活动图 MUST 跟随所选窗口并自动分桶（`5m→1m`、`1h→5m`、`24h/48h→1h`、`1w→6h`、`All→1d`）；MUST 移除原 `5m/15m/1h` 粒度控件；热图 MUST 使用独立固定时间序列。
 - 路由与拒绝 MUST 跟随所选窗口；`All` 只覆盖原始保留期（路由事件默认 30 天、拒绝记录默认 7 天），MUST NOT 为逐条事件新建 rollup。
-- 上游详情 MUST 保留固定 `5m` 指标列，原 `today` 列改为“所选窗口”列；选 `5m` 时只显示一列；会话详情、上游卡片与上游详情表格的统计与成员 MUST 跟随各自选择器。
+- 上游详情 MUST 保留固定 `5m` 指标列，原 `today` 列改为“所选窗口”列；选 `5m` 时只显示一列；会话详情与上游卡片的统计、上游详情表格的行统计与所选窗口成员 MUST 跟随各自选择器，会话页 **Working set** 成员保持不变。
 - 选择器状态 MUST 写入 URL，刷新/前进/后退 MUST 恢复；窗口值 MUST 在对应接口与 topic 参数中显式传递，MUST NOT 由前端自行按当前时刻切分统计。
 - Inputs: URL 状态、**Live window selector**、用量 rollup 与原始用量、路由/拒绝数据。
 - Outputs: 各界面一致的窗口化统计与固定的准实时读数。

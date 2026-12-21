@@ -12,12 +12,24 @@ export interface UnknownTracker {
  * Tracks when each active request first carried hub `unknown:true` so the UI
  * can show "等待终态" for the first second and "状态未知" afterwards.
  */
-export function useUnknownSince(records: readonly ActiveRecord[]): UnknownTracker {
+export function useUnknownSince(
+  records: readonly ActiveRecord[],
+  fallbackRecords: readonly ActiveRecord[] = [],
+): UnknownTracker {
   const state = useLive();
   const ref = useRef<Map<string, number>>(new Map());
   const map = ref.current;
   const present = new Set<string>();
   for (const record of records) {
+    present.add(record.request_id);
+    if (record.unknown) {
+      if (!map.has(record.request_id)) map.set(record.request_id, state.now);
+    } else {
+      map.delete(record.request_id);
+    }
+  }
+  for (const record of fallbackRecords) {
+    if (present.has(record.request_id)) continue;
     present.add(record.request_id);
     if (record.unknown) {
       if (!map.has(record.request_id)) map.set(record.request_id, state.now);

@@ -10,6 +10,7 @@ import type {
 } from "../../features/live/contract";
 import { fixtureId } from "./fixture-kit";
 import type { DemoRecord } from "./live-records";
+import { demoWindowSpan } from "./live-window";
 import { percentile } from "./usage";
 
 const FIVE_MINUTES = 5 * 60_000;
@@ -103,17 +104,15 @@ export function upstreamDetailPage({
   records,
   conversations,
   capturedAt,
-  dayStart,
 }: {
   params: Record<string, unknown> | undefined;
   records: LiveRecord[];
   conversations: LiveConversation[];
   capturedAt: string;
-  /** Business-zone day start the `today` block is cut at (REQ-LIVE-028). */
-  dayStart: number;
 }): LiveUpstreamDetailPayload {
   const upstreamId = typeof params?.upstream_id === "string" ? params.upstream_id : "";
   const section: UpstreamDetailSection = params?.section === "models" ? "models" : "conversations";
+  const window = typeof params?.window === "string" ? params.window : "24h";
   const limitParam = params?.limit;
   const limit =
     typeof limitParam === "number" && LIMITS.includes(limitParam) ? limitParam : LIMITS[0];
@@ -123,14 +122,17 @@ export function upstreamDetailPage({
     metricBlock(
       rows.filter((record) => capturedAtMs - Date.parse(record.occurred_at) <= FIVE_MINUTES),
     );
-  const today = (rows: LiveRecord[]) =>
-    metricBlock(rows.filter((record) => Date.parse(record.occurred_at) >= dayStart));
+  const span = demoWindowSpan(window);
+  const from = span === null ? Number.NEGATIVE_INFINITY : capturedAtMs - span;
+  const inSelectedWindow = (record: LiveRecord) => {
+    const at = Date.parse(record.occurred_at);
+    return at >= from && at <= capturedAtMs;
+  };
+  const selectedWindow = (rows: LiveRecord[]) => metricBlock(rows.filter(inSelectedWindow));
 
   const members = membersOf(conversations, records, upstreamId);
   const conversationRows: UpstreamDetailConversation[] = members.map((member) => {
-    // The server's totals only cover the business day that starts at dayStart;
-    // a local-day sample before that boundary must not inflate the row.
-    const landed = member.landed.filter((record) => Date.parse(record.occurred_at) >= dayStart);
+    const landed = member.landed.filter(inSelectedWindow);
     const failed = landed.filter((record) => record.outcome !== "success").length;
     return {
       key: member.conversation.key,
@@ -158,7 +160,7 @@ export function upstreamDetailPage({
   const landedByModel = new Map<string, LiveRecord[]>();
   for (const record of records) {
     if (record.upstream_id !== upstreamId) continue;
-    if (Date.parse(record.occurred_at) < dayStart) continue;
+    if (!inSelectedWindow(record)) continue;
     const model = modelNameOf(record);
     const landed = landedByModel.get(model);
     if (landed) landed.push(record);
@@ -196,7 +198,7 @@ export function upstreamDetailPage({
             scope: "model" as const,
             key: row.model,
             m5: inWindow(landed),
-            window: today(landed),
+            window: selectedWindow(landed),
           };
         })
       : pageConversations.map((row) => {
@@ -207,7 +209,7 @@ export function upstreamDetailPage({
             scope: "conversation" as const,
             key: row.key,
             m5: inWindow(landed),
-            window: today(landed),
+            window: selectedWindow(landed),
           };
         });
 

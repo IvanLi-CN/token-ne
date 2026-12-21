@@ -289,8 +289,24 @@ func fillLiveDayBuckets(points []LiveSeriesPoint, r UsageRange) ([]LiveSeriesPoi
 	for _, p := range points {
 		byBucket[p.Bucket.Unix()] = p
 	}
-	out := make([]LiveSeriesPoint, 0, len(points))
-	for _, day := range dayBucketStarts(r.From, r.To, loc) {
+	starts := dayBucketStarts(r.From, r.To, loc)
+	// The rollup branch reaches back to the whole hour holding From, and a bucket
+	// is attributed to the local day of its start. With a non-whole-hour business
+	// offset that day can precede From's own, so those points lead the grid
+	// instead of being dropped.
+	lead := 0
+	for lead < len(points) && (len(starts) == 0 || points[lead].Bucket.Before(starts[0])) {
+		lead++
+	}
+	if lead > 0 {
+		leadDays := make([]time.Time, 0, lead)
+		for _, p := range points[:lead] {
+			leadDays = append(leadDays, p.Bucket)
+		}
+		starts = append(leadDays, starts...)
+	}
+	out := make([]LiveSeriesPoint, 0, len(starts))
+	for _, day := range starts {
 		if p, ok := byBucket[day.Unix()]; ok {
 			out = append(out, p)
 			continue
@@ -358,54 +374,6 @@ func (s *Store) LiveUpstreamStats(ctx context.Context, now time.Time) ([]LiveUps
 	})
 }
 
-// LiveUpstreamUsage is one upstream's usage for the live upstream card: the
-// business-day totals plus the five-minute figures the card's header reads.
-// Today's totals reuse the upstream-detail aggregate columns so both surfaces
-// report the same numbers for the same upstream and day; the M5 fields are a
-// separate window on the same scan.
-type LiveUpstreamUsage struct {
-	UpstreamID string
-	LiveUpstreamUsageTotals
-	InputTokens    int64
-	OutputTokens   int64
-	FailureCostUSD *float64
-	M5Requests     int64
-	M5TotalTokens  int64
-	M5CostUSD      *float64
-}
-
-// LiveUpstreamUsage aggregates every upstream over the business day and the
-// last five minutes in one scan. $1 is always nil (all upstreams) so the shared
-// columns keep their $2/$3 placeholders typed; $2 is the business-day start
-// and $3 the request time, matching liveUpstreamUsageColumns.
-func (s *Store) LiveUpstreamUsage(ctx context.Context, now, dayStart time.Time) ([]LiveUpstreamUsage, error) {
-	rows, err := s.Pool.Query(ctx, `select upstream_id::text, `+liveUpstreamUsageColumns+`,
- coalesce(sum(input_tokens) filter (where occurred_at >= $2::timestamptz),0),
- coalesce(sum(output_tokens) filter (where occurred_at >= $2::timestamptz),0),
- (sum(cost_usd) filter (where occurred_at >= $2::timestamptz and outcome<>'success'))::float8,
- coalesce(sum(request_count) filter (where occurred_at >= $3::timestamptz - interval '5 minutes'),0),
- coalesce(sum(total_tokens) filter (where occurred_at >= $3::timestamptz - interval '5 minutes'),0),
- (sum(cost_usd) filter (where occurred_at >= $3::timestamptz - interval '5 minutes'))::float8
- from usage_events
- where ($1::uuid is null or upstream_id = $1::uuid)
-   and upstream_id is not null
-   and occurred_at >= least($2::timestamptz,$3::timestamptz - interval '5 minutes')
-   and occurred_at < $3::timestamptz
- group by upstream_id`, nil, dayStart, now)
-	if err != nil {
-		return nil, err
-	}
-	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (LiveUpstreamUsage, error) {
-		var v LiveUpstreamUsage
-		args := append([]any{&v.UpstreamID}, v.fields()...)
-		args = append(args, &v.InputTokens, &v.OutputTokens, &v.FailureCostUSD,
-			&v.M5Requests, &v.M5TotalTokens, &v.M5CostUSD)
-		err := row.Scan(args...)
-		v.normalize()
-		return v, err
-	})
-}
-
 // LiveUpstreamRecent returns the newest terminal events of every upstream in
 // [from, to), at most perUpstream per upstream. The bound is per upstream so
 // one busy upstream cannot starve the cards beside it.
@@ -413,13 +381,20 @@ func (s *Store) LiveUpstreamRecent(ctx context.Context, from, to time.Time, perU
 	if perUpstream < 1 || perUpstream > 20 {
 		return nil, errors.New("live upstream recent limit must be between 1 and 20")
 	}
+	if cutoff := RawCutoff(to, s.UsageRetentionDays); from.Before(cutoff) {
+		from = cutoff
+	}
 	rows, err := s.Pool.Query(ctx, `select `+requestColumns+`,
  u.status_rewritten_from
- from (select u.*, row_number() over (partition by u.upstream_id order by u.occurred_at desc, u.event_id desc) as rn
-  from usage_events u where u.occurred_at >= $1 and u.occurred_at < $2 and u.upstream_id is not null) u
+ from upstreams card
+ cross join lateral (
+  select u.* from usage_events u
+  where u.upstream_id = card.id and u.occurred_at >= $1 and u.occurred_at < $2
+  order by u.occurred_at desc, u.event_id desc
+  limit $3
+ ) u
  left join upstreams up on up.id=u.upstream_id
  left join downstream_api_keys k on k.id=u.downstream_key_id
- where u.rn <= $3
  order by u.occurred_at desc, u.event_id desc`, from, to, perUpstream)
 	if err != nil {
 		return nil, err

@@ -57,18 +57,36 @@ function windowDuration(window: LiveWindow): number {
   }
 }
 
+function activityStride(window: LiveWindow): number {
+  switch (window) {
+    case "5m":
+      return MINUTE;
+    case "1h":
+      return 5 * MINUTE;
+    case "24h":
+    case "48h":
+      return HOUR;
+    case "1w":
+      return 6 * HOUR;
+    case "all":
+      return 24 * HOUR;
+  }
+}
+
 function ActivityChart({
   points,
   metric,
   from,
   to,
+  window,
 }: {
   points: LiveTimeseriesPoint[];
   metric: ActivityMetric;
   from: number;
   to: number;
+  window: LiveWindow;
 }) {
-  const { points: filled } = activityBuckets(points, from, to);
+  const { points: filled } = activityBuckets(points, from, to, activityStride(window));
   if (filled.length === 0) return null;
   const cumulativeUpload = filled.reduce((sum, point) => sum + (point.upload_bytes ?? 0), 0);
   const cumulativeDownload = filled.reduce((sum, point) => sum + (point.download_bytes ?? 0), 0);
@@ -383,7 +401,7 @@ export function ActivitySection({
               <p>当前范围没有请求；新的终态事件到达后会绘制活动图。</p>
             </div>
           ) : (
-            <ActivityChart points={points} metric={metric} from={from} to={to} />
+            <ActivityChart points={points} metric={metric} from={from} to={to} window={window} />
           )}
         </TopicGate>
         <TopicGate view={active} label="正在等待在途请求">

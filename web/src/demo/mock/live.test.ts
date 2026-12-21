@@ -329,6 +329,77 @@ describe("demo live channel", () => {
     handle.close();
   });
 
+  it("applies the selected window to demo conversations, upstreams and timeseries", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-21T12:00:00Z"));
+
+    const collectOne = (topic: LiveTopicSpec) => {
+      const runtime = createDemoRuntime("live", "active");
+      const { frames, handle } = collect(runtime, [topic]);
+      vi.advanceTimersByTime(50);
+      const payload = frames[0]?.payload;
+      handle.close();
+      return payload;
+    };
+
+    const summary = collectOne({ name: "live.summary", params: { window: "all" } }) as {
+      comparisons: { requests: number | null };
+    };
+    expect(summary.comparisons.requests).toBeNull();
+
+    const conversations24 = collectOne({
+      name: "live.conversations",
+      params: { limit: 20, window: "24h" },
+    }) as { conversations: Array<{ requests: number; recent: unknown[] }> };
+    const conversations5 = collectOne({
+      name: "live.conversations",
+      params: { limit: 20, window: "5m" },
+    }) as { conversations: Array<{ requests: number; recent: unknown[] }> };
+    expect(conversations24.conversations.length).toBeGreaterThan(0);
+    expect(
+      conversations24.conversations.reduce((sum, row) => sum + row.requests, 0),
+    ).toBeGreaterThanOrEqual(
+      conversations5.conversations.reduce((sum, row) => sum + row.requests, 0),
+    );
+
+    const upstreams24 = collectOne({ name: "live.upstreams", params: { window: "24h" } }) as {
+      upstreams: Array<{ usage: { requests: number } | null }>;
+    };
+    const upstreams5 = collectOne({ name: "live.upstreams", params: { window: "5m" } }) as {
+      upstreams: Array<{ usage: { requests: number } | null }>;
+    };
+    expect(upstreams24.upstreams[0]?.usage?.requests ?? 0).toBeGreaterThan(
+      upstreams5.upstreams[0]?.usage?.requests ?? 0,
+    );
+
+    const series24 = collectOne({
+      name: "live.timeseries",
+      params: { metric: "requests", window: "24h" },
+    }) as { points: unknown[] };
+    const series5 = collectOne({
+      name: "live.timeseries",
+      params: { metric: "requests", window: "5m" },
+    }) as { points: unknown[] };
+    expect(series24.points).toHaveLength(25);
+    expect(series5.points).toHaveLength(6);
+  });
+
+  it("keeps demo summary totals monotonic across windows", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-21T12:00:00Z"));
+    const totals = ["5m", "1h", "24h", "48h", "1w", "all"].map((window) => {
+      const runtime = createDemoRuntime("live", "active");
+      const { frames, handle } = collect(runtime, [{ name: "live.summary", params: { window } }]);
+      vi.advanceTimersByTime(50);
+      const payload = frames[0]?.payload as { totals: { requests: number } };
+      handle.close();
+      return payload.totals.requests;
+    });
+    for (let i = 1; i < totals.length; i += 1) {
+      expect(totals[i]).toBeGreaterThanOrEqual(totals[i - 1]);
+    }
+  });
+
   it("keeps the many-conversations preset paginable", () => {
     vi.useFakeTimers();
     const runtime = createDemoRuntime("live", "many-conversations");

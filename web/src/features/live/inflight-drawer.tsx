@@ -45,10 +45,12 @@ export function InflightRecordDrawer({
   const state = useLive();
   const active = useLiveTopic("live.active");
   const records = useLiveTopic("live.records");
-  const tracker = useUnknownSince(active.payload?.records ?? []);
-  const activeRecord = active.payload?.records.find((record) => record.request_id === requestId);
+  const activeRecords = active.payload?.records ?? [];
+  const activeRecord = activeRecords.find((record) => record.request_id === requestId);
   const terminal =
     records.payload?.records.find((record) => record.request_id === requestId) ?? null;
+  const missing = !terminal && active.payload !== undefined && !activeRecord;
+  const tracker = useUnknownSince(activeRecords, missing ? [{ ...fallback, unknown: true }] : []);
   const current = activeRecord ?? fallback;
   const unknown =
     !terminal && active.payload !== undefined && (!activeRecord || activeRecord.unknown === true);
@@ -64,7 +66,9 @@ export function InflightRecordDrawer({
       {outcomeLabels[terminal.outcome] ?? "未知状态"}
     </StatusBadge>
   ) : unknown ? (
-    <StatusBadge tone="warning">{inflightStatus(current, tracker).label}</StatusBadge>
+    <StatusBadge tone="warning">
+      {inflightStatus(missing ? { ...fallback, unknown: true } : current, tracker).label}
+    </StatusBadge>
   ) : (
     <StatusBadge tone="neutral">{phase}</StatusBadge>
   );

@@ -605,6 +605,28 @@ describe("live page", () => {
       expect(cleared.get(key), key).toBeNull();
   });
 
+  it("resubscribes windowed topics when the workspace selector changes", async () => {
+    const transport = mockTransport(basePayloads());
+    const { router } = renderLivePage(transport);
+    await screen.findByText("1,840");
+    expect(new URLSearchParams(router.state.location.search).get("window")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "5m" }));
+    await waitFor(() =>
+      expect(new URLSearchParams(router.state.location.search).get("window")).toBe("5m"),
+    );
+    const latest = transport.calls.at(-1);
+    if (!latest) throw new Error("live transport was not opened");
+    for (const name of ["live.summary", "live.conversations", "live.routing", "live.timeseries"]) {
+      expect(latest.topics.find((topic) => topic.name === name)?.params).toEqual(
+        expect.objectContaining({ window: "5m" }),
+      );
+    }
+    expect(latest.topics.find((topic) => topic.name === "live.upstreams")?.params).toEqual(
+      expect.objectContaining({ window: "24h" }),
+    );
+  });
+
   it("restores the filtered records list on Back and Forward", async () => {
     const transport = mockTransport(basePayloads());
     const { router } = renderLivePage(

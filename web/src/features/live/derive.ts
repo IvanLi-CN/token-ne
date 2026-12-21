@@ -93,8 +93,9 @@ export function activityBuckets(
   points: LiveTimeseriesPoint[],
   from: number,
   to: number,
+  fallbackStride = 5 * MINUTE,
 ): ActivityBucket {
-  const stride = seriesStride(points);
+  const stride = seriesStride(points, fallbackStride);
   const inWindow = points.filter((point) => {
     const at = Date.parse(point.bucket);
     return at >= from && at <= to;

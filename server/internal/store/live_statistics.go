@@ -142,7 +142,15 @@ rollup as (
   sum(r.reasoning_tokens)::bigint as reasoning_tokens,
   sum(r.cost_usd)::float8 as cost_usd,
   min(r.first_occurred_at) as first_occurred_at,
-  max(r.last_occurred_at) as last_occurred_at,
+  max(r.last_occurred_at) as last_occurred_at
+ from usage_conversation_rollup_hourly r
+ join keys k on k.downstream_key_id = r.downstream_key_id and k.prompt_cache_key = r.prompt_cache_key
+ where r.bucket_start >= date_trunc('hour', $3::timestamptz at time zone 'UTC') at time zone 'UTC'
+  and r.bucket_start < $4 and r.bucket_start < $5
+ group by 1,2
+),
+rollup_models as (
+ select r.downstream_key_id, r.prompt_cache_key,
   coalesce(array_agg(distinct m.model) filter (where m.model is not null), '{}'::text[]) as models
  from usage_conversation_rollup_hourly r
  join keys k on k.downstream_key_id = r.downstream_key_id and k.prompt_cache_key = r.prompt_cache_key
@@ -191,9 +199,10 @@ select coalesce(r.downstream_key_id, w.downstream_key_id)::text,
  case when r.cost_usd is null and w.cost_usd is null then null else coalesce(r.cost_usd,0) + coalesce(w.cost_usd,0) end,
  least(r.first_occurred_at, w.first_occurred_at),
  greatest(r.last_occurred_at, w.last_occurred_at),
- array(select distinct x from unnest(coalesce(r.models,'{}'::text[]) || coalesce(w.models,'{}'::text[])) as x order by x)
+ array(select distinct x from unnest(coalesce(rm.models,'{}'::text[]) || coalesce(w.models,'{}'::text[])) as x order by x)
 from rollup r
-full outer join raw w on r.downstream_key_id = w.downstream_key_id and r.prompt_cache_key = w.prompt_cache_key`,
+full outer join raw w on r.downstream_key_id = w.downstream_key_id and r.prompt_cache_key = w.prompt_cache_key
+left join rollup_models rm on rm.downstream_key_id = r.downstream_key_id and rm.prompt_cache_key = r.prompt_cache_key`,
 		downstream, prompts, from, to, cutoff)
 	if err != nil {
 		return nil, err
@@ -368,13 +377,17 @@ full outer join raw w on r.upstream_id = w.upstream_id`,
 // UpstreamLatency5m is the fixed five-minute TTFT/TTFB pair shown on the
 // upstream card, independent of the selected statistics window.
 type UpstreamLatency5m struct {
-	TTFTAvgMS *float64
-	TTFBAvgMS *float64
+	TTFTAvgMS   *float64
+	TTFBAvgMS   *float64
+	Requests    int64
+	TotalTokens int64
+	CostUSD     *float64
 }
 
 func (s *Store) LiveUpstreamLatency5m(ctx context.Context, now time.Time) (map[string]UpstreamLatency5m, error) {
 	rows, err := s.Pool.Query(ctx, `
-select upstream_id::text, avg(ttft_ms)::float8, avg(attempt_ttfb_ms)::float8
+select upstream_id::text, avg(ttft_ms)::float8, avg(attempt_ttfb_ms)::float8,
+ coalesce(sum(request_count),0)::bigint, coalesce(sum(total_tokens),0)::bigint, (sum(cost_usd))::float8
 from usage_events
 where source = 'gateway' and upstream_id is not null
   and occurred_at >= $1 and occurred_at < $2
@@ -387,7 +400,7 @@ group by upstream_id`, now.Add(-5*time.Minute), now)
 	for rows.Next() {
 		var id string
 		var v UpstreamLatency5m
-		if err := rows.Scan(&id, &v.TTFTAvgMS, &v.TTFBAvgMS); err != nil {
+		if err := rows.Scan(&id, &v.TTFTAvgMS, &v.TTFBAvgMS, &v.Requests, &v.TotalTokens, &v.CostUSD); err != nil {
 			return nil, err
 		}
 		out[id] = v
@@ -432,7 +445,15 @@ with rollup as (
   sum(r.cost_usd)::float8 as cost_usd,
   sum(r.cost_known_requests)::bigint as cost_known_requests,
   min(r.first_occurred_at) as first_occurred_at,
-  max(r.last_occurred_at) as last_occurred_at,
+  max(r.last_occurred_at) as last_occurred_at
+ from usage_conversation_rollup_hourly r
+ where r.upstream_id = $1::uuid
+  and r.bucket_start >= date_trunc('hour', $2::timestamptz at time zone 'UTC') at time zone 'UTC'
+  and r.bucket_start < $3 and r.bucket_start < $4
+ group by 1,2
+),
+rollup_models as (
+ select r.downstream_key_id, r.prompt_cache_key,
   coalesce(array_agg(distinct m.model) filter (where m.model is not null), '{}'::text[]) as models
  from usage_conversation_rollup_hourly r
  left join lateral unnest(r.models) as m(model) on true
@@ -464,7 +485,7 @@ raw as (
 combined as (
  select coalesce(r.downstream_key_id, w.downstream_key_id)::text as downstream_key_id,
   coalesce(r.prompt_cache_key, w.prompt_cache_key) as prompt_cache_key,
-  array(select distinct x from unnest(coalesce(r.models,'{}'::text[]) || coalesce(w.models,'{}'::text[])) as x order by x) as models,
+  array(select distinct x from unnest(coalesce(rm.models,'{}'::text[]) || coalesce(w.models,'{}'::text[])) as x order by x) as models,
   coalesce(r.requests,0) + coalesce(w.requests,0) as requests,
   coalesce(r.success_requests,0) + coalesce(w.success_requests,0) as success_requests,
   coalesce(r.failure_requests,0) + coalesce(w.failure_requests,0) as failure_requests,
@@ -478,6 +499,8 @@ combined as (
   greatest(r.last_occurred_at, w.last_occurred_at) as last_occurred_at
  from rollup r
  full outer join raw w on r.downstream_key_id = w.downstream_key_id and r.prompt_cache_key = w.prompt_cache_key
+ left join rollup_models rm on rm.downstream_key_id = coalesce(r.downstream_key_id, w.downstream_key_id)
+  and rm.prompt_cache_key = coalesce(r.prompt_cache_key, w.prompt_cache_key)
 )
 select downstream_key_id, prompt_cache_key, models, requests, success_requests, failure_requests,
  total_tokens, cached_input_tokens, cached_input_tokens_paired, input_tokens_paired,

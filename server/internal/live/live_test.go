@@ -34,10 +34,13 @@ type fakeQueries struct {
 	upstreams      []store.Upstream
 	series         []store.LiveSeriesPoint
 	upstreamStats  []store.LiveUpstreamStat
-	upstreamUsage  []store.LiveUpstreamUsage
+	upstreamUsage  map[string]store.UpstreamUsageWindow
+	upstreamM5     map[string]store.UpstreamLatency5m
 	upstreamRecent []store.LiveEvent
-	usageNow       time.Time
-	usageDayStart  time.Time
+	windowFrom     time.Time
+	windowTo       time.Time
+	windowNow      time.Time
+	m5Now          time.Time
 	recentFrom     time.Time
 	recentTo       time.Time
 	recentLimit    int
@@ -60,6 +63,8 @@ type fakeQueries struct {
 	detailUpstreamID string
 	detailNow        time.Time
 	detailDayStart   time.Time
+	detailFrom       time.Time
+	detailTo         time.Time
 	detailKeys       []store.AffinityKey
 	detailModels     []string
 }
@@ -95,24 +100,22 @@ func (f *fakeQueries) LiveTimeseriesRollup(context.Context, store.UsageRange, st
 
 func (f *fakeQueries) LiveUpstreamUsageWindow(_ context.Context, from, to, now time.Time) (map[string]store.UpstreamUsageWindow, error) {
 	f.mu.Lock()
-	f.detailNow, f.detailDayStart, f.usageDayStart = now, from, from
+	f.windowFrom, f.windowTo, f.windowNow = from, to, now
 	f.mu.Unlock()
 	out := map[string]store.UpstreamUsageWindow{}
-	for _, u := range f.upstreamUsage {
-		out[u.UpstreamID] = store.UpstreamUsageWindow{
-			UpstreamID: u.UpstreamID, Requests: u.Requests, SuccessRequests: u.SuccessRequests,
-			FailureRequests: u.FailureRequests, CostKnownRequests: u.Requests,
-			TotalTokens: u.TotalTokens, InputTokens: u.InputTokens, CachedInputTokens: u.CachedInputTokens,
-			OutputTokens: u.OutputTokens, CostUSD: u.CostUSD, FailureCostUSD: u.FailureCostUSD,
-		}
+	for id, u := range f.upstreamUsage {
+		out[id] = u
 	}
 	return out, f.err
 }
 
-func (f *fakeQueries) LiveUpstreamLatency5m(context.Context, time.Time) (map[string]store.UpstreamLatency5m, error) {
+func (f *fakeQueries) LiveUpstreamLatency5m(_ context.Context, now time.Time) (map[string]store.UpstreamLatency5m, error) {
+	f.mu.Lock()
+	f.m5Now = now
+	f.mu.Unlock()
 	out := map[string]store.UpstreamLatency5m{}
-	for _, u := range f.upstreamUsage {
-		out[u.UpstreamID] = store.UpstreamLatency5m{TTFTAvgMS: u.M5.TTFTAvgMS, TTFBAvgMS: u.M5.TTFBAvgMS}
+	for id, u := range f.upstreamM5 {
+		out[id] = u
 	}
 	return out, f.err
 }
@@ -208,7 +211,7 @@ func (f *fakeQueries) LiveConversationRecent(_ context.Context, keys []store.Aff
 func (f *fakeQueries) LiveUpstreamConversationPage(_ context.Context, upstreamID string, from, to, now time.Time, afterDownstream, afterPrompt string, limit int) ([]store.UpstreamConversationRow, bool, error) {
 	f.mu.Lock()
 	f.detailCalls++
-	f.detailUpstreamID, f.detailNow = upstreamID, now
+	f.detailUpstreamID, f.detailNow, f.detailFrom, f.detailTo = upstreamID, now, from, to
 	f.mu.Unlock()
 	rows := make([]store.UpstreamConversationRow, 0, len(f.conversationUsage))
 	for _, u := range f.conversationUsage {
@@ -239,7 +242,7 @@ func (f *fakeQueries) LiveUpstreamConversationPage(_ context.Context, upstreamID
 func (f *fakeQueries) LiveUpstreamModelPage(_ context.Context, upstreamID string, from, to, now time.Time, afterModel string, limit int) ([]store.UpstreamModelRow, bool, error) {
 	f.mu.Lock()
 	f.detailCalls++
-	f.detailUpstreamID, f.detailNow = upstreamID, now
+	f.detailUpstreamID, f.detailNow, f.detailFrom, f.detailTo = upstreamID, now, from, to
 	f.mu.Unlock()
 	rows := make([]store.UpstreamModelRow, 0, len(f.modelUsage))
 	for _, u := range f.modelUsage {
@@ -261,7 +264,7 @@ func (f *fakeQueries) LiveUpstreamModelPage(_ context.Context, upstreamID string
 
 func (f *fakeQueries) LiveUpstreamConversationLatency(_ context.Context, upstreamID string, keys []store.AffinityKey, from, to, now time.Time) (map[store.AffinityKey]store.UpstreamLatencyPair, error) {
 	f.mu.Lock()
-	f.detailUpstreamID, f.detailNow = upstreamID, now
+	f.detailUpstreamID, f.detailNow, f.detailFrom, f.detailTo = upstreamID, now, from, to
 	f.detailKeys = append([]store.AffinityKey{}, keys...)
 	f.mu.Unlock()
 	out := map[store.AffinityKey]store.UpstreamLatencyPair{}
@@ -274,7 +277,7 @@ func (f *fakeQueries) LiveUpstreamConversationLatency(_ context.Context, upstrea
 
 func (f *fakeQueries) LiveUpstreamModelLatency(_ context.Context, upstreamID string, models []string, from, to, now time.Time) (map[string]store.UpstreamLatencyPair, error) {
 	f.mu.Lock()
-	f.detailUpstreamID, f.detailNow = upstreamID, now
+	f.detailUpstreamID, f.detailNow, f.detailFrom, f.detailTo = upstreamID, now, from, to
 	f.detailModels = append([]string{}, models...)
 	f.mu.Unlock()
 	out := map[string]store.UpstreamLatencyPair{}
@@ -332,12 +335,6 @@ func (f *fakeQueries) LiveTimeseries(context.Context, store.UsageRange, string) 
 }
 func (f *fakeQueries) LiveUpstreamStats(context.Context, time.Time) ([]store.LiveUpstreamStat, error) {
 	return append([]store.LiveUpstreamStat{}, f.upstreamStats...), f.err
-}
-func (f *fakeQueries) LiveUpstreamUsage(_ context.Context, now, dayStart time.Time) ([]store.LiveUpstreamUsage, error) {
-	f.mu.Lock()
-	f.usageNow, f.usageDayStart = now, dayStart
-	f.mu.Unlock()
-	return append([]store.LiveUpstreamUsage{}, f.upstreamUsage...), f.err
 }
 func (f *fakeQueries) LiveUpstreamRecent(_ context.Context, from, to time.Time, limit int) ([]store.LiveEvent, error) {
 	f.mu.Lock()
@@ -424,12 +421,36 @@ func TestWorkingSetTruncationIsReported(t *testing.T) {
 func (f *fakeQueries) Upstreams(context.Context) ([]store.Upstream, error) {
 	return append([]store.Upstream{}, f.upstreams...), f.err
 }
+
 func (f *fakeQueries) Conversations(_ context.Context, filter store.ConversationFilter) (store.ConversationPage, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.conversationFilter = filter
 	return store.ConversationPage{Conversations: append([]store.Conversation{}, f.conversations...), NextCursor: f.conversationNextCursor}, f.err
 }
+
+func TestConversationMembershipRequiresBothAffinityKeys(t *testing.T) {
+	now := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
+	prompt := "prompt-only"
+	model := "model-only"
+	f := &fakeQueries{events: []store.LiveEvent{{RequestSummary: store.RequestSummary{
+		EventID: "evt", RequestID: "req", OccurredAt: now.Add(-time.Second), Outcome: "success",
+		PromptCacheKey: &prompt, DownstreamKeyID: nil, ResolvedModel: &model,
+	}}}}
+	h := NewHub(Options{Queries: f, Now: func() time.Time { return now }})
+	active := ActivePayload{Records: []cores.ActiveRecord{{
+		RequestID: "req-active", InstanceID: "core", PromptCacheKey: &prompt, DownstreamKeyID: nil,
+		StartedAt: now.Add(-time.Second), Phase: "requesting",
+	}}}
+	payload, err := h.buildConversations(context.Background(), ConversationsParams{Limit: 50, Sort: "last_invocation"}, active)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := len(payload.(ConversationsPayload).Conversations); got != 0 {
+		t.Fatalf("conversations without downstream_key_id = %d, want 0", got)
+	}
+}
+
 func (f *fakeQueries) AffinityStatesFor(_ context.Context, keys []store.AffinityKey) (map[store.AffinityKey]store.AffinitySnapshotKey, error) {
 	f.mu.Lock()
 	f.affinityCalls++
@@ -970,6 +991,33 @@ func TestSummaryCarriesKPIReadoutsAndRelativeComparisons(t *testing.T) {
 	}
 }
 
+func TestLegacySummaryAndRoutingParamsNormalize(t *testing.T) {
+	cases := []struct {
+		name string
+		raw  string
+		want any
+	}{
+		{"live.summary", `{"range":"today"}`, SummaryParams{Window: "24h"}},
+		{"live.summary", `{"range":"yesterday"}`, SummaryParams{Window: "48h"}},
+		{"live.summary", `{"range":"24h"}`, SummaryParams{Window: "24h"}},
+		{"live.summary", `{}`, SummaryParams{Window: "24h"}},
+		{"live.routing", `{"window":"15m"}`, RoutingParams{Window: "5m", Limit: 100}},
+		{"live.routing", `{"window":"6h"}`, RoutingParams{Window: "24h", Limit: 100}},
+	}
+	for _, tc := range cases {
+		s := parseSpec(tc.name, json.RawMessage(tc.raw))
+		if s.paramErr != nil {
+			t.Fatalf("%s %s rejected: %+v", tc.name, tc.raw, s.paramErr)
+		}
+		if !reflect.DeepEqual(s.value, tc.want) {
+			t.Fatalf("%s %s = %+v, want %+v", tc.name, tc.raw, s.value, tc.want)
+		}
+	}
+	if s := parseSpec("live.summary", json.RawMessage(`{"window":"24h","range":"today"}`)); s.paramErr == nil {
+		t.Fatal("summary accepted window and range together")
+	}
+}
+
 // Blank form filters mean "no filter"; status filters the terminal outcome,
 // not the HTTP status of the historical request list. Legacy scalar params
 // still decode, while arrays map to OR filters.
@@ -1242,16 +1290,18 @@ func TestUpstreamCardsUseFullUsageAggregates(t *testing.T) {
 			UpstreamID: upstream, M5Requests: 12, M5Success: 11, M5Failure: 1,
 			H1Requests: 140, H1Success: 131, H1Failure: 9, LastError: new("upstream_http_error"),
 		}},
-		upstreamUsage: []store.LiveUpstreamUsage{{
-			UpstreamID: upstream,
-			LiveUpstreamUsageTotals: store.LiveUpstreamUsageTotals{
-				Requests: 1620, SuccessRequests: 1563, FailureRequests: 57,
-				TotalTokens: 180_000_000, CachedInputTokens: 146_000_000, CostUSD: new(75.0), LastAt: &now,
-				M5: store.LiveUpstreamLatency{TTFTAvgMS: new(720.0), TTFBAvgMS: new(198.0)},
+		upstreamUsage: map[string]store.UpstreamUsageWindow{
+			upstream: {
+				UpstreamID: upstream, Requests: 1620, SuccessRequests: 1563, FailureRequests: 57,
+				CostKnownRequests: 1620, TotalTokens: 180_000_000, InputTokens: 179_000_000,
+				CachedInputTokens: 146_000_000, CachedInputTokensPaired: 146_000_000,
+				InputTokensPaired: 179_000_000, OutputTokens: 1_000_000, CostUSD: new(75.0),
+				FailureCostUSD: new(2.40), LastOccurredAt: &now,
 			},
-			InputTokens: 179_000_000, OutputTokens: 1_000_000, FailureCostUSD: new(2.40),
-			M5Requests: 12, M5TotalTokens: 30_000, M5CostUSD: new(0.02),
-		}},
+		},
+		upstreamM5: map[string]store.UpstreamLatency5m{
+			upstream: {TTFTAvgMS: new(720.0), TTFBAvgMS: new(198.0), Requests: 12, TotalTokens: 30_000, CostUSD: new(0.02)},
+		},
 		upstreamRecent: []store.LiveEvent{
 			{RequestSummary: store.RequestSummary{
 				EventID: "evt-1", RequestID: "req-1", OccurredAt: now.Add(-time.Second), Outcome: "success",
@@ -1306,11 +1356,13 @@ func TestUpstreamCardsUseFullUsageAggregates(t *testing.T) {
 	if out.Upstreams[1].Recent != nil {
 		t.Fatalf("card without recent rows must keep a nil slice: %+v", out.Upstreams[1].Recent)
 	}
-	dayStart := now.Add(-24 * time.Hour)
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if !f.usageNow.Equal(now) || !f.usageDayStart.Equal(dayStart) {
-		t.Fatalf("usage window = (%v, %v), want (%v, %v)", f.usageNow, f.usageDayStart, now, dayStart)
+	if !f.windowFrom.Equal(now.Add(-24*time.Hour)) || !f.windowTo.Equal(now) || !f.windowNow.Equal(now) {
+		t.Fatalf("usage window = (%v, %v, %v), want (%v, %v, %v)", f.windowFrom, f.windowTo, f.windowNow, now.Add(-24*time.Hour), now, now)
+	}
+	if !f.m5Now.Equal(now) {
+		t.Fatalf("m5 window now = %v, want %v", f.m5Now, now)
 	}
 	if !f.recentFrom.Equal(now.Add(-24*time.Hour)) || !f.recentTo.Equal(now) || f.recentLimit != maxUpstreamRecent {
 		t.Fatalf("recent window = (%v, %v, %d), want (%v, %v, %d)", f.recentFrom, f.recentTo, f.recentLimit, now.Add(-24*time.Hour), now, maxUpstreamRecent)
@@ -1649,31 +1701,14 @@ func TestSystemSpoolAttachmentReflectsServingCores(t *testing.T) {
 	}
 }
 
-// The KPI day boundary follows the business timezone, not UTC, and the payload
-// names that timezone so the console never recomputes the window itself.
+// The summary payload names the business timezone so the console never
+// recomputes the window itself, while the rolling bounds stay clock-based.
 func TestSummaryDayBoundaryFollowsBusinessTimezone(t *testing.T) {
 	loc, err := time.LoadLocation("Asia/Shanghai")
 	if err != nil {
 		t.Fatal(err)
 	}
-	// 03:00 UTC is 11:00 local on the same calendar day.
 	now := time.Date(2026, 12, 4, 3, 0, 0, 0, time.UTC)
-	todayFrom, to := summaryWindow("today", now, loc)
-	if want := time.Date(2026, 12, 4, 0, 0, 0, 0, loc); !todayFrom.Equal(want) || !to.Equal(now) {
-		t.Fatalf("today window = %s..%s, want %s..%s", todayFrom, to, want, now)
-	}
-	from, to := summaryWindow("yesterday", now, loc)
-	if wantFrom := time.Date(2026, 12, 3, 0, 0, 0, 0, loc); !from.Equal(wantFrom) || !to.Equal(time.Date(2026, 12, 4, 0, 0, 0, 0, loc)) {
-		t.Fatalf("yesterday window = %s..%s", from, to)
-	}
-	// 20:00 UTC is already the next local day.
-	later := time.Date(2026, 12, 4, 20, 0, 0, 0, time.UTC)
-	if from, _ := summaryWindow("today", later, loc); !from.Equal(time.Date(2026, 12, 5, 0, 0, 0, 0, loc)) {
-		t.Fatalf("cross-midnight window starts at %s", from)
-	}
-	if from, to := summaryWindow("24h", now, loc); !to.Equal(now) || !from.Equal(now.Add(-24*time.Hour)) {
-		t.Fatalf("24h window = %s..%s", from, to)
-	}
 
 	h := NewHub(Options{Queries: &fakeQueries{}, Now: func() time.Time { return now },
 		Zone: func(context.Context) (string, *time.Location, error) { return "Asia/Shanghai", loc, nil }})
@@ -2813,7 +2848,7 @@ func TestUpstreamDetailTodayUsesBusinessTimezone(t *testing.T) {
 		t.Fatal(err)
 	}
 	out := payload.(UpstreamDetailPayload)
-	if out.Window != "24h" || !f.detailNow.Equal(now) {
+	if out.Window != "24h" || !f.detailNow.Equal(now) || !f.detailFrom.Equal(now.Add(-24*time.Hour)) || !f.detailTo.Equal(now) {
 		t.Fatalf("detail window = %q, aggregate time = %s", out.Window, f.detailNow)
 	}
 	if len(out.Metrics) != 1 {

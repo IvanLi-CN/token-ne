@@ -139,6 +139,13 @@ create unique index usage_model_rollup_hourly_key on usage_model_rollup_hourly
 create index usage_model_rollup_hourly_upstream_time on usage_model_rollup_hourly
   (upstream_id, bucket_start);
 
+-- New dimension tables start empty. Reset the durable backfill watermark so the
+-- next retention/rollup pass rebuilds the retained raw window into them instead
+-- of advancing from the old progress row and leaving historical hours missing.
+update usage_rollup_progress
+set resume_from = null, covered_through = null, updated_at = now()
+where id = true;
+
 -- +goose Down
 drop table if exists usage_model_rollup_hourly;
 drop table if exists usage_upstream_rollup_hourly;

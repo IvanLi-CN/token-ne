@@ -84,7 +84,7 @@ export function basePayloads(): Partial<Record<LiveTopicName, unknown>> {
           first_at: new Date(Date.now() - 60_000).toISOString(),
           last_at: new Date().toISOString(),
           recent: [record(0)],
-          sparkline: [{ bucket: new Date().toISOString(), requests: 2 }],
+          sparkline: [],
           affinity: [
             {
               model: "atlas-1",
@@ -289,8 +289,10 @@ export function basePayloads(): Partial<Record<LiveTopicName, unknown>> {
     },
     "live.timeseries": {
       metric: "requests",
-      points: Array.from({ length: 24 * 6 }, (_, index) => ({
-        bucket: new Date(Date.now() - (24 * 6 - index) * 10 * 60_000).toISOString(),
+      window: "24h",
+      interval: "1h",
+      points: Array.from({ length: 25 }, (_, index) => ({
+        bucket: new Date(now - (24 - index) * 60 * 60_000).toISOString(),
         requests: 10 + (index % 7),
         total_tokens: 4_200 + index,
         cost_usd: 0.01,

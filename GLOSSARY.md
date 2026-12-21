@@ -701,7 +701,7 @@ _Avoid_: Active call, running request
 _Avoid_: Live table, dump
 
 **Working set** (工作集):
-会话页与总览实时范围展示的在途请求与最近 5 分钟完成事件集合；上游运行态网格不进入这两个页面的工作集展示；上游详情页的对话/模型列表成员由 **Live statistics window** 决定，不属于工作集。
+会话页与总览实时范围展示的在途请求与最近 5 分钟完成事件集合；上游运行态网格不进入这两个页面的工作集展示；上游详情页的对话/模型列表成员由所选 **Live statistics window** 内有落地调用的会话/模型并合并工作集内仍绑定该上游的会话组成，不属于工作集。
 _Avoid_: Cache, retention window
 
 **Live conversation** (实时会话):
@@ -709,7 +709,7 @@ _Avoid_: Cache, retention window
 _Avoid_: Session, chat history
 
 **Live statistics window** (实时统计窗口):
-**Live window selector** 选中的时间范围，取值为 `5m`、`1h`、`24h`、`48h`、`1w` 或 `All`；只决定统计读数与终态调用记录的范围，不改变在途、5m 准实时读数或 **Working set** 成员。
+**Live window selector** 选中的时间范围，取值为 `5m`、`1h`、`24h`、`48h`、`1w` 或 `All`；只决定统计读数、终态调用记录范围以及上游详情成员中的所选窗口部分，不改变在途、5m 准实时读数或 **Working set** 成员。
 _Avoid_: KPI range, time filter, timeline window, history window
 
 **Live window selector** (实时窗口选择器):
