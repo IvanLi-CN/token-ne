@@ -48,7 +48,7 @@ create table conversations (
   unique (downstream_key_id, session_key)
 );
 
-create index conversations_recent on conversations (last_activity_at desc nulls last);
+create index conversations_recent on conversations (last_activity_at desc, id desc);
 create index conversations_status on conversations (status, last_activity_at desc);
 create index conversations_session_key on conversations (session_key);
 create index conversations_omp_session on conversations (omp_session_id) where omp_session_id is not null;

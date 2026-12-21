@@ -2,7 +2,6 @@ package live
 
 import (
 	"context"
-	"encoding/json"
 	"sort"
 	"time"
 
@@ -180,29 +179,10 @@ func (h *Hub) buildSessions(ctx context.Context, p SessionsParams) (any, error) 
 			PluginReportedAt: c.PluginReportedAt, Affinity: affinity,
 		})
 	}
-	out := SessionsPayload{CapturedAt: now, Conversations: cards, HasMore: page.NextCursor != ""}
+	out := SessionsPayload{CapturedAt: h.affinityCapturedAt(now), Conversations: cards, HasMore: page.NextCursor != ""}
 	if page.NextCursor != "" {
 		cursor := page.NextCursor
 		out.NextCursor = &cursor
-	}
-	// Keep the frame within the hub budget even if many large cards accumulate.
-	const sessionsFrameHeadroom = 512
-	budget := h.opts.MaxFrameBytes - sessionsFrameHeadroom
-	if budget < 0 {
-		budget = 0
-	}
-	trimmed := false
-	for {
-		raw, err := json.Marshal(out)
-		if err != nil || len(raw) <= budget || len(out.Conversations) == 0 {
-			break
-		}
-		out.Conversations = out.Conversations[:len(out.Conversations)-1]
-		trimmed = true
-	}
-	if trimmed {
-		out.HasMore = true
-		out.NextCursor = nil
 	}
 	return out, nil
 }

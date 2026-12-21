@@ -17,6 +17,7 @@ describe("settingsFromRecord", () => {
     });
     expect(settings.gatewayUrl).toBe("https://token.example.com");
     expect(settings.systemApiKey).toBe("tn_secret");
+    expect(settings.enabled).toBe(true);
     expect(settings.reportTitle).toBe(false);
     expect(settings.reportCwd).toBe(true);
   });
@@ -88,6 +89,17 @@ describe("buildReport", () => {
     expect(body?.title_source).toBeUndefined();
   });
 
+  test("respects the enabled master switch", () => {
+    const disabled = settingsFromRecord({
+      enabled: false,
+      gateway_url: "https://token.example.com",
+      system_api_key: "k",
+      report_title: true,
+      report_cwd: true,
+    });
+    expect(buildReport({ sessionId: SESSION, title: "Fix login", titleSource: "user", status: "active" }, disabled)).toBeNull();
+  });
+
   test("rejects non-UUID session ids", () => {
     expect(buildReport({ sessionId: "not-a-uuid", status: "active" }, settings)).toBeNull();
   });
@@ -135,5 +147,27 @@ describe("createReportQueue", () => {
     await queue.flush();
     expect(sent.map((item) => item.status)).toEqual(["active", "ended"]);
     queue.close();
+  });
+
+  test("close aborts an in-flight send and stops retries", async () => {
+    let calls = 0;
+    const started = Promise.withResolvers<void>();
+    const queue = createReportQueue({
+      maxPending: 4,
+      sleep: async () => {},
+      send: async (_body, signal) => {
+        calls++;
+        started.resolve();
+        await new Promise<void>((_resolve, reject) => {
+          signal?.addEventListener("abort", () => reject(new Error("aborted")), { once: true });
+        });
+      },
+    });
+    const first = { omp_session_id: SESSION, client_name: "omp", client_version: "0.1.0", status: "active" } as const;
+    queue.enqueue(first);
+    await started.promise;
+    queue.close();
+    await queue.flush();
+    expect(calls).toBe(1);
   });
 });

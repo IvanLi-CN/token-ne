@@ -14,7 +14,7 @@
 - **Session key**（会话键）：沿用 `usage_events.prompt_cache_key` 的归一化值——显式 `prompt_cache_key`/`sticky_key` 及其请求头优先，均缺失时回退请求头 `x-session-id`；trim、空串视为缺失、超过 256 字符截断。两者均缺失的请求不属于任何会话。
 - **Conversation report**（会话报告）：OMP 插件上报的客户端元数据快照，按 `omp_session_id` 寻址，只含元数据。
 - **Metadata linkage**（元数据关联）：报告能落到会话行的条件——存在某 `(downstream_key_id, session_key)` 行，且其 `session_key` 等于该 OMP 会话发送的 `X-Session-Id`。
-- **Conversation status**（会话状态）：`active`、`idle`、`ended`、`unknown`；只有插件上报或明确超时才能把会话判为 `ended`。
+- **Conversation status**（会话状态）：`active`、`idle`、`ended`、`unknown`；只有插件上报，或已合并插件报告的会话明确超时，才能把会话判为 `ended`。
 - **Derived status**（推断状态）：没有插件时按最近请求时间得到的 `active`/`idle`/`unknown`，界面 MUST 标为推断而非实测。
 - Interface: `GET /api/conversations`、`GET /api/conversations/{downstream_key_id}/{session_key}`、`POST /api/conversation-reports`、SSE 话题 `live.sessions`、前端路由 `/live/sessions` 与 `/live/conversations/:downstream_key_id/:session_key`。
 
@@ -31,7 +31,7 @@
 ### REQ-CONV-002
 
 - 网关 MUST 在写入 `usage_events` 的同一摄入事务内增量维护会话行：首见时创建并写 `started_at`、`first_request_at`；每次终态累加 `requests`、`success_requests`、`failure_requests`、token 分项与 `cost_usd`；每次事件更新 `last_request_at` 与 `last_activity_at`。
-- 摄入 MUST 按 `request_id` 幂等：重放或重复投递 MUST NOT 重复累加计数或改变 `first_request_at`。
+- 摄入 MUST 按 `event_id` 幂等：重放或重复投递 MUST NOT 重复累加计数或改变 `first_request_at`。
 - 终态失败 MUST NOT 回滚会话累计计数；`cost_usd` 为未知时 MUST 保持 `null` 并单独计数，MUST NOT 折算为 0。
 - Inputs: `usage_events` 终态行、摄入事务。
 - Outputs: 与会话一致的累计计数与时间边界。
@@ -46,16 +46,16 @@
 
 ### REQ-CONV-004
 
-- 报告 MUST 先按 `omp_session_id` 暂存；只有当存在 `(downstream_key_id, session_key)` 且 `session_key` 等于该报告的 `X-Session-Id` 时，服务端 MUST 把元数据合并进所有匹配行，并把 `source` 置为 `omp`、写入 `plugin_reported_at`。
+- 报告 MUST 先按 `omp_session_id` 暂存；只有当存在 `(downstream_key_id, session_key)` 且 `session_key` 等于该报告的 `omp_session_id`（即该 OMP 会话请求携带的 `X-Session-Id`）时，服务端 MUST 把元数据合并进所有匹配行，并把 `source` 置为 `omp`、写入 `plugin_reported_at`。
 - 报告 MUST NOT 单独创建会话行：没有命中任何用量行时 MUST 只保留暂存，直到窗口/保留期过期；无任何请求的 OMP 会话 MUST NOT 出现在会话列表。
 - 同一 OMP 会话命中多个下游 Key 的会话行时 MUST 向每一行合并，MUST NOT 只取其中一个。
 - 报告与用量行无法关联时，会话详情 MUST 显示「元数据未关联」状态，MUST NOT 伪造标题或状态。
-- Inputs: 暂存报告、会话行、`X-Session-Id`。
+- Inputs: 暂存报告、会话行、`omp_session_id`（对应请求的 `X-Session-Id`）。
 - Outputs: 已关联的会话元数据，或明确的未关联状态。
 
 ### REQ-CONV-005
 
-- 状态机 MUST 为：有插件心跳或最近请求时为 `active`；超过 `conversations.idleAfterMinutes`（默认 5）无活动为 `idle`；插件上报 `session_shutdown` 或超过 `conversations.endAfterMinutes`（默认 30）为 `ended`。
+- 状态机 MUST 为：有插件心跳或最近请求时为 `active`；超过 `CONVERSATION_IDLE_AFTER_MINUTES`（默认 5）无活动为 `idle`；插件上报 `session_shutdown` 直接为 `ended`，已合并插件报告（`source=omp`）的会话超过 `CONVERSATION_END_AFTER_MINUTES`（默认 30）无活动为 `ended`。
 - 没有插件时 MUST 只产生推断状态（`active`/`idle`/`unknown`），MUST NOT 推断为 `ended`；推断状态 MUST 在界面标注为推断。
 - 状态推进 MUST 由既有计划任务或事件驱动，MUST NOT 依赖前端轮询计算。
 - Inputs: 插件报告、请求时间、计划任务。
@@ -97,7 +97,7 @@
 ### REQ-CONV-010
 
 - 插件 MAY 上报的字段 MUST 限于：`omp_session_id`、客户端名与版本、标题与标题来源、路径基名与项目标签、父会话与分叉触发、agent 类型与名称、模型与 provider、思考等级、状态、消息/轮数、工具调用数、上下文占用与窗口、以及命名空间化的扩展元数据。
-- 标题 MUST 默认只在用户显式设置时上报；路径 MUST 默认只上报基名；插件 MUST 提供关闭标题、关闭路径与总开关。
+- 标题 MUST 默认只在用户显式设置时上报；路径 MUST 默认只上报基名；插件 MUST 提供 `enabled` 总开关、关闭标题与关闭路径。
 - 插件 MUST NOT 上报 prompt、响应正文、工具输出、文件内容或凭据。
 - Inputs: 会话头、`ExtensionContext`、插件设置开关。
 - Outputs: 符合隐私边界的元数据报告。
@@ -112,7 +112,7 @@
 
 ### REQ-CONV-012
 
-- `conversations` 与报告暂存 MUST 纳入既有归档/保留语义：默认保留 `conversations.retentionDays`（30 天，可配置），过期清理 MUST 由既有计划任务执行。
+- `conversations` 与报告暂存 MUST 纳入既有归档/保留语义：默认保留 `CONVERSATION_RETENTION_DAYS`（30 天，可配置），过期清理 MUST 由既有计划任务执行。
 - 清理 MUST 级联删除报告暂存与不再引用的行，MUST NOT 删除仍被引用或在保留期内的数据。
 - 会话计数 MUST 独立于 `usage_events` 保留期：`usage_events` 被清理后，保留期内的会话行 MUST 仍能显示其累计用量。
 - Inputs: 保留配置、计划任务。
@@ -136,7 +136,7 @@
 
 ### VER-CONV-002
 
-- Method: 摄入事务与重放测试（重复投递同一 `request_id`，含 `cost_usd=null` 事件）。
+- Method: 摄入事务与重放测试（重复投递同一 `event_id`，含 `cost_usd=null` 事件）。
 - covers: `REQ-CONV-002`
 - Pass condition: 计数与 token 只累加一次；`first_request_at` 不被覆盖；未知成本保持 `null` 且有未知计数。
 
@@ -184,7 +184,7 @@
 
 ### VER-CONV-010
 
-- Method: 报告字段白名单与隐私测试（默认标题/路径策略、总开关）。
+- Method: 报告字段白名单与隐私测试（默认标题/路径策略、`enabled` 总开关）。
 - covers: `REQ-CONV-010`
 - Pass condition: 默认只发用户标题与路径基名；关闭开关后不发对应字段；正文类字段不会被构造。
 

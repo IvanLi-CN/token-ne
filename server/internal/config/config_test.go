@@ -164,3 +164,32 @@ func TestLoadForAuthCLIIgnoresBrokenAuthEnv(t *testing.T) {
 		t.Fatalf("auth CLI unexpectedly loaded OIDC env: %+v", c)
 	}
 }
+
+func TestValidateConversationThresholds(t *testing.T) {
+	for k, v := range map[string]string{
+		"MASTER_KEY":         base64.StdEncoding.EncodeToString(make([]byte, 32)),
+		"PUBLIC_ORIGIN":      "https://example.com",
+		"DATABASE_URL":       "postgres://user:password@db/token_ne",
+		"ADMIN_USERNAME":     "admin",
+		"ADMIN_PASSWORD":     "secret",
+		"SESSION_SECRET":     strings.Repeat("s", 32),
+		"METRICS_TOKEN":      "metrics",
+		"CORE_CONTROL_TOKEN": strings.Repeat("c", 32),
+	} {
+		t.Setenv(k, v)
+	}
+	c, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.ConversationIdleAfterMinutes = 0
+	c.ConversationEndAfterMinutes = 1
+	if c.Validate() == nil {
+		t.Fatal("zero idle threshold accepted")
+	}
+	c.ConversationIdleAfterMinutes = 30
+	c.ConversationEndAfterMinutes = 5
+	if c.Validate() == nil {
+		t.Fatal("end threshold below idle accepted")
+	}
+}

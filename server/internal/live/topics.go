@@ -7,8 +7,11 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"strings"
 	"time"
+	"unicode"
 
+	"github.com/IvanLi-CN/token-ne/server/internal/store"
 	"github.com/google/uuid"
 )
 
@@ -275,6 +278,25 @@ func parseParams(name string, raw json.RawMessage) (any, []byte, *Unavailable) {
 		}
 		if p.Source != nil && *p.Source != "" && *p.Source != "gateway" && *p.Source != "omp" {
 			return invalid("source must be gateway or omp")
+		}
+		if p.Model != nil {
+			trimmed := strings.TrimSpace(*p.Model)
+			if strings.ContainsFunc(trimmed, unicode.IsControl) {
+				return invalid("model must not contain control characters")
+			}
+			p.Model = &trimmed
+		}
+		if p.Query != nil {
+			trimmed := strings.TrimSpace(*p.Query)
+			if strings.ContainsFunc(trimmed, unicode.IsControl) {
+				return invalid("q must not contain control characters")
+			}
+			p.Query = &trimmed
+		}
+		if p.Cursor != nil && *p.Cursor != "" {
+			if err := store.ValidateConversationCursor(*p.Cursor, p.Sort); err != nil {
+				return invalid("cursor must be a cursor returned by this endpoint")
+			}
 		}
 		v = p
 	case "live.errors":

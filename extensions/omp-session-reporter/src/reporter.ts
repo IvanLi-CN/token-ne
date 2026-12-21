@@ -2,6 +2,7 @@ export const PLUGIN_NAME = "token-ne-omp-session-reporter";
 export const PLUGIN_VERSION = "0.1.0";
 
 export interface ReporterSettings {
+  enabled: boolean;
   gatewayUrl: string;
   systemApiKey: string;
   reportTitle: boolean;
@@ -74,6 +75,7 @@ export function settingsFromRecord(record: Record<string, unknown>, env: Record<
     return fallback;
   };
   return {
+    enabled: pickBool("enabled", true),
     gatewayUrl:
       normalizeOrigin(pickString("gateway_url", "")) ||
       normalizeOrigin(env.TOKENNE_URL ?? ""),
@@ -84,6 +86,7 @@ export function settingsFromRecord(record: Record<string, unknown>, env: Record<
 }
 
 export function buildReport(snapshot: SessionSnapshot, settings: ReporterSettings): ConversationReportBody | null {
+  if (!settings.enabled) return null;
   const sessionId = snapshot.sessionId.trim().toLowerCase();
   if (!UUID_RE.test(sessionId)) return null;
   const report: ConversationReportBody = {
@@ -123,7 +126,7 @@ export function basename(path: string): string {
 }
 
 export interface ReportQueueOptions {
-  send: (body: ConversationReportBody) => Promise<void>;
+  send: (body: ConversationReportBody, signal?: AbortSignal) => Promise<void>;
   maxPending?: number;
   retryDelayMs?: (attempt: number) => number;
   sleep?: (ms: number) => Promise<void>;
@@ -153,6 +156,7 @@ export function createReportQueue(options: ReportQueueOptions): ReportQueue {
     });
   const pending: ConversationReportBody[] = [];
   let activeDrain: Promise<void> | null = null;
+  let activeController: AbortController | null = null;
   let closed = false;
 
   const drain = (): Promise<void> => {
@@ -161,12 +165,17 @@ export function createReportQueue(options: ReportQueueOptions): ReportQueue {
       while (!closed && pending.length > 0) {
         const body = pending.shift() as ConversationReportBody;
         for (let attempt = 0; attempt < 3; attempt++) {
+          if (closed) break;
+          const controller = new AbortController();
+          activeController = controller;
           try {
-            await options.send(body);
+            await options.send(body, controller.signal);
             break;
           } catch {
-            if (attempt === 2) break;
+            if (closed || controller.signal.aborted || attempt === 2) break;
             await sleep(retryDelayMs(attempt));
+          } finally {
+            if (activeController === controller) activeController = null;
           }
         }
       }
@@ -192,6 +201,8 @@ export function createReportQueue(options: ReportQueueOptions): ReportQueue {
     close() {
       closed = true;
       pending.length = 0;
+      activeController?.abort();
+      activeController = null;
     },
     get size() {
       return pending.length;
@@ -199,18 +210,28 @@ export function createReportQueue(options: ReportQueueOptions): ReportQueue {
   };
 }
 
-export async function sendReport(origin: string, apiKey: string, body: ConversationReportBody, fetchImpl: typeof fetch = fetch): Promise<void> {
-  const response = await fetchImpl(`${origin}/api/conversation-reports`, {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${apiKey}`,
-      "Content-Type": "application/json",
-      Accept: "application/json",
-    },
-    body: JSON.stringify(body),
-    signal: AbortSignal.timeout(5000),
-  });
-  if (!response.ok) {
-    throw new Error(`token-ne report failed with HTTP ${response.status}`);
+export async function sendReport(origin: string, apiKey: string, body: ConversationReportBody, fetchImpl: typeof fetch = fetch, signal?: AbortSignal): Promise<void> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 5000);
+  const onAbort = () => controller.abort();
+  if (signal?.aborted) controller.abort();
+  else signal?.addEventListener("abort", onAbort, { once: true });
+  try {
+    const response = await fetchImpl(`${origin}/api/conversation-reports`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        "Content-Type": "application/json",
+        Accept: "application/json",
+      },
+      body: JSON.stringify(body),
+      signal: controller.signal,
+    });
+    if (!response.ok) {
+      throw new Error(`token-ne report failed with HTTP ${response.status}`);
+    }
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener("abort", onAbort);
   }
 }

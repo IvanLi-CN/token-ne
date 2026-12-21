@@ -403,6 +403,9 @@ func (c Config) Validate() error {
 	if _, e := businesstime.Normalize(c.Timezone); e != nil {
 		return errors.New("TZ must be an IANA timezone region name")
 	}
+	if c.ConversationIdleAfterMinutes <= 0 || c.ConversationEndAfterMinutes <= 0 {
+		return errors.New("CONVERSATION_IDLE_AFTER_MINUTES and CONVERSATION_END_AFTER_MINUTES must be positive")
+	}
 	if c.ConversationEndAfterMinutes <= c.ConversationIdleAfterMinutes {
 		return errors.New("CONVERSATION_END_AFTER_MINUTES must be greater than CONVERSATION_IDLE_AFTER_MINUTES")
 	}

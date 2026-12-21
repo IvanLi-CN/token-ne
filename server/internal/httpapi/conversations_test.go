@@ -3,8 +3,10 @@ package httpapi
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -19,12 +21,15 @@ type conversationRepo struct {
 	*fakeRepo
 	conversations map[string]store.Conversation
 	reports       []store.ConversationReport
+	staged        map[string]bool
+	affinity      map[store.AffinityKey]store.AffinitySnapshotKey
 }
 
 func conversationKeyOf(downstream, session string) string { return downstream + "|" + session }
 
 func (r *conversationRepo) SaveConversationReport(_ context.Context, report store.ConversationReport) error {
 	r.reports = append(r.reports, report)
+	matched := false
 	for key, conv := range r.conversations {
 		if conv.SessionKey != report.OmpSessionID {
 			continue
@@ -48,8 +53,36 @@ func (r *conversationRepo) SaveConversationReport(_ context.Context, report stor
 		now := time.Now().UTC()
 		conv.PluginReportedAt = &now
 		r.conversations[key] = conv
+		matched = true
+	}
+	if r.staged == nil {
+		r.staged = map[string]bool{}
+	}
+	if matched {
+		delete(r.staged, report.OmpSessionID)
+	} else {
+		r.staged[report.OmpSessionID] = true
 	}
 	return nil
+}
+
+func (r *conversationRepo) StagedConversationReport(_ context.Context, ompSessionID string) (bool, error) {
+	return r.staged[ompSessionID], nil
+}
+
+func (r *conversationRepo) AffinityStatesFor(_ context.Context, keys []store.AffinityKey) (map[store.AffinityKey]store.AffinitySnapshotKey, error) {
+	if r.affinity == nil {
+		return nil, errors.New("affinity unavailable")
+	}
+	out := make(map[store.AffinityKey]store.AffinitySnapshotKey, len(keys))
+	for _, key := range keys {
+		if state, ok := r.affinity[key]; ok {
+			out[key] = state
+		} else {
+			out[key] = store.AffinitySnapshotKey{AffinityKey: key}
+		}
+	}
+	return out, nil
 }
 
 func containsString(list []string, want string) bool {
@@ -64,18 +97,54 @@ func containsString(list []string, want string) bool {
 func (r *conversationRepo) Conversations(_ context.Context, f store.ConversationFilter) (store.ConversationPage, error) {
 	out := []store.Conversation{}
 	for _, conv := range r.conversations {
+		if f.From != nil && (conv.LastActivityAt == nil || conv.LastActivityAt.Before(*f.From)) {
+			continue
+		}
+		if f.To != nil && (conv.LastActivityAt == nil || !conv.LastActivityAt.Before(*f.To)) {
+			continue
+		}
 		if f.Source != "" && conv.Source != f.Source {
 			continue
 		}
 		if len(f.Statuses) > 0 && !containsString(f.Statuses, conv.Status) {
 			continue
 		}
-		if f.Query != "" && !strings.Contains(strings.ToLower(conv.SessionKey+" "+deref(conv.Title)), strings.ToLower(f.Query)) {
+		if f.Model != "" && !containsString(conv.Models, f.Model) && (conv.Model == nil || *conv.Model != f.Model) {
+			continue
+		}
+		if f.Query != "" && !strings.Contains(strings.ToLower(conv.SessionKey+" "+deref(conv.Title)+" "+deref(conv.Cwd)+" "+deref(conv.ProjectLabel)), strings.ToLower(f.Query)) {
 			continue
 		}
 		out = append(out, conv)
 	}
-	return store.ConversationPage{Conversations: out}, nil
+	sort.Slice(out, func(i, j int) bool {
+		switch f.Sort {
+		case "cost":
+			return (out[i].CostUSD != nil && (out[j].CostUSD == nil || *out[i].CostUSD > *out[j].CostUSD)) || (out[i].CostUSD == nil && out[j].CostUSD == nil && out[i].ID > out[j].ID)
+		case "tokens":
+			return out[i].TotalTokens > out[j].TotalTokens || (out[i].TotalTokens == out[j].TotalTokens && out[i].ID > out[j].ID)
+		case "created_at":
+			return out[i].CreatedAt.After(out[j].CreatedAt)
+		default:
+			if out[i].LastActivityAt == nil || out[j].LastActivityAt == nil {
+				return out[i].ID > out[j].ID
+			}
+			if out[i].LastActivityAt.Equal(*out[j].LastActivityAt) {
+				return out[i].ID > out[j].ID
+			}
+			return out[i].LastActivityAt.After(*out[j].LastActivityAt)
+		}
+	})
+	limit := f.Limit
+	if limit <= 0 {
+		limit = 20
+	}
+	page := store.ConversationPage{Conversations: out}
+	if len(out) > limit {
+		page.Conversations = out[:limit]
+		page.NextCursor = "next-cursor"
+	}
+	return page, nil
 }
 
 func deref(s *string) string {
@@ -106,7 +175,7 @@ func newConversationHarness(t *testing.T) (http.Handler, config.Config, *http.Co
 		keys:      map[string]store.Key{},
 		audits:    []store.Audit{},
 	}
-	repo := &conversationRepo{fakeRepo: base, conversations: map[string]store.Conversation{}}
+	repo := &conversationRepo{fakeRepo: base, conversations: map[string]store.Conversation{}, staged: map[string]bool{}}
 	token, _ := auth.EncodeSession([]byte(cfg.SessionSecret), auth.Session{AdminID: base.admin.ID, Expires: time.Now().Add(time.Hour).Unix(), Version: 1})
 	return NewRouter(cfg, repo), cfg, &http.Cookie{Name: auth.CookieName, Value: token}, repo
 }
@@ -165,6 +234,53 @@ func TestConversationReportRequiresScopedSystemKeyAndRejectsContent(t *testing.T
 	if w.Code != 403 {
 		t.Fatalf("cookie report: %d %s", w.Code, w.Body.String())
 	}
+
+	// A system key with a different scope is refused.
+	otherKey := mustCreateKey(t, h, cfg, cookie, "upstreams:read")
+	r = httptest.NewRequest("POST", "/api/conversation-reports", strings.NewReader(body))
+	r.Header.Set("Authorization", "Bearer "+otherKey)
+	r.Header.Set("Content-Type", "application/json")
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	if w.Code != 403 {
+		t.Fatalf("wrong scope report: %d %s", w.Code, w.Body.String())
+	}
+
+	// Malformed JSON is 400; content fields are rejected case-insensitively.
+	malformed := `{bad`
+	r = httptest.NewRequest("POST", "/api/conversation-reports", strings.NewReader(malformed))
+	r.Header.Set("Authorization", "Bearer "+key.Plaintext)
+	r.Header.Set("Content-Type", "application/json")
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	if w.Code != 400 || !strings.Contains(w.Body.String(), "malformed_request") {
+		t.Fatalf("malformed report: %d %s", w.Code, w.Body.String())
+	}
+	mixedCase := `{"omp_session_id":"` + session + `","Prompt":"secret"}`
+	r = httptest.NewRequest("POST", "/api/conversation-reports", strings.NewReader(mixedCase))
+	r.Header.Set("Authorization", "Bearer "+key.Plaintext)
+	r.Header.Set("Content-Type", "application/json")
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	if w.Code != 422 || !strings.Contains(w.Body.String(), "metadata only") {
+		t.Fatalf("mixed-case content field: %d %s", w.Code, w.Body.String())
+	}
+}
+
+func TestConversationReportRateLimitWindow(t *testing.T) {
+	a := &API{reports: map[string]reportWindow{}}
+	now := time.Date(2026, 12, 21, 10, 0, 0, 0, time.UTC)
+	for i := range conversationReportPerMinute {
+		if !a.allowConversationReport("key-1", now) {
+			t.Fatalf("request %d rejected before the limit", i+1)
+		}
+	}
+	if a.allowConversationReport("key-1", now) {
+		t.Fatal("request over the limit accepted")
+	}
+	if !a.allowConversationReport("key-1", now.Add(61*time.Second)) {
+		t.Fatal("request rejected after the window reset")
+	}
 }
 
 func TestConversationListAndDetail(t *testing.T) {
@@ -198,6 +314,17 @@ func TestConversationListAndDetail(t *testing.T) {
 	if w.Code != 200 || !strings.Contains(w.Body.String(), `"session_key":"`+session+`"`) {
 		t.Fatalf("detail: %d %s", w.Code, w.Body.String())
 	}
+	if !strings.Contains(w.Body.String(), `"metadata_linkage":"none"`) {
+		t.Fatalf("detail missing none linkage: %s", w.Body.String())
+	}
+
+	// A staged report for the same OMP session id surfaces the unlinked state.
+	repo.staged[session] = true
+	w = request(h, cfg, cookie, "GET", "/api/conversations/"+downstream+"/"+session, "")
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `"metadata_linkage":"unlinked"`) {
+		t.Fatalf("unlinked detail: %d %s", w.Code, w.Body.String())
+	}
+	delete(repo.staged, session)
 
 	// After a plugin report the row merges the metadata and is marked omp.
 	r := httptest.NewRequest("POST", "/api/conversation-reports", strings.NewReader(`{"omp_session_id":"`+session+`","title":"Fix login","status":"active"}`))
@@ -216,6 +343,73 @@ func TestConversationListAndDetail(t *testing.T) {
 	w = request(h, cfg, cookie, "GET", "/api/conversations/"+downstream+"/missing-session", "")
 	if w.Code != 404 {
 		t.Fatalf("unknown detail: %d %s", w.Code, w.Body.String())
+	}
+}
+
+func TestConversationListFiltersPaginationAndAffinity(t *testing.T) {
+	h, cfg, cookie, repo := newConversationHarness(t)
+	now := time.Date(2026, 12, 21, 10, 0, 0, 0, time.UTC)
+	upstream := store.Upstream{ID: uuid.NewString(), Name: "Primary"}
+	repo.upstreams[upstream.ID] = upstream
+	downstream := uuid.NewString()
+	session := "0193f0c2-7b1a-7c3e-9f00-000000000006"
+	model := "atlas-1"
+	title := "Fix login"
+	repo.conversations[conversationKeyOf(downstream, session)] = store.Conversation{
+		ID: uuid.NewString(), DownstreamKeyID: downstream, SessionKey: session,
+		Source: "omp", Models: []string{model}, Model: &model, Title: &title,
+		Status: "active", LastActivityAt: &now, CreatedAt: now, UpdatedAt: now,
+		Requests: 1, SuccessRequests: 1, Metadata: json.RawMessage(`{}`),
+	}
+	repo.affinity = map[store.AffinityKey]store.AffinitySnapshotKey{}
+	repo.affinity[store.AffinityKey{DownstreamKeyID: downstream, PromptCacheKey: session}] = store.AffinitySnapshotKey{
+		AffinityKey: store.AffinityKey{DownstreamKeyID: downstream, PromptCacheKey: session},
+		Exacts: []store.AffinityBinding{
+			{ResolvedModelID: model, RequestedModel: model, UpstreamID: "old", Source: "exact", Generation: 1},
+			{ResolvedModelID: model, RequestedModel: model, UpstreamID: upstream.ID, Source: "exact", Generation: 2},
+		},
+	}
+	// 20 more rows force a second page under the default limit.
+	for i := range 20 {
+		id := uuid.NewString()
+		at := now.Add(-time.Duration(i+1) * time.Minute)
+		repo.conversations[conversationKeyOf(downstream, id)] = store.Conversation{
+			ID: uuid.NewString(), DownstreamKeyID: downstream, SessionKey: id,
+			Source: "gateway", Status: "idle", LastActivityAt: &at, CreatedAt: at, UpdatedAt: at,
+			Metadata: json.RawMessage(`{}`),
+		}
+	}
+
+	w := request(h, cfg, cookie, "GET", "/api/conversations?source=omp&status=active&model=atlas-1&q=fix", "")
+	if w.Code != 200 {
+		t.Fatalf("filtered list: %d %s", w.Code, w.Body.String())
+	}
+	var filtered struct {
+		Conversations []struct {
+			Source   string `json:"source"`
+			Affinity []struct {
+				Source              string  `json:"source"`
+				EffectiveUpstreamID *string `json:"effective_upstream_id"`
+			} `json:"affinity"`
+		} `json:"conversations"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &filtered); err != nil {
+		t.Fatal(err)
+	}
+	if len(filtered.Conversations) != 1 || filtered.Conversations[0].Source != "omp" {
+		t.Fatalf("filtered conversations = %+v", filtered.Conversations)
+	}
+	if len(filtered.Conversations[0].Affinity) != 1 || filtered.Conversations[0].Affinity[0].Source != "exact" || filtered.Conversations[0].Affinity[0].EffectiveUpstreamID == nil || *filtered.Conversations[0].Affinity[0].EffectiveUpstreamID != upstream.ID {
+		t.Fatalf("affinity = %+v", filtered.Conversations[0].Affinity)
+	}
+
+	w = request(h, cfg, cookie, "GET", "/api/conversations?limit=20", "")
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `"has_more":true`) || !strings.Contains(w.Body.String(), `"next_cursor":"next-cursor"`) {
+		t.Fatalf("pagination: %d %s", w.Code, w.Body.String())
+	}
+	w = request(h, cfg, cookie, "GET", "/api/conversations?sort=bad", "")
+	if w.Code != 422 {
+		t.Fatalf("invalid sort: %d %s", w.Code, w.Body.String())
 	}
 }
 

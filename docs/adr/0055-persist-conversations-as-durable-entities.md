@@ -21,7 +21,7 @@ OMP 19.4.1 只在请求头发送 `X-Session-Id`（值等于 OMP 会话文件 UUI
 
 - 网关终态事件在摄入事务内增量维护会话行的请求/成功/失败计数、token 分项、费用与首末请求时间；计费口径仍只由网关决定。
 - 新增可选 OMP 插件，通过 `POST /api/conversation-reports` 以新的 `conversations:write` System API Key scope 上报会话元数据（标题、目录基名、模型、状态、谱系、上下文占用、消息/工具计数）。插件报告先按 `omp_session_id` 暂存，命中 `session_key` 时合并；插件缺失时只退化为网关派生的持久会话。
-- 会话页 `/live/sessions` 从工作集列表改为持久会话页；工作集实时视图保留为「实时/历史」中的实时范围。新增 SSE topic `live.sessions` 提供持久列表快照与增量，`live.conversations` 语义不变。
+- 会话页 `/live/sessions` 在既有工作集列表旁新增持久会话区块；工作集实时视图保留为实时范围，持久区块跨时间窗口。新增 SSE topic `live.sessions` 提供持久列表快照与增量，`live.conversations` 语义不变。
 
 会话行不保存正文、标题默认只取用户显式设置的标题、目录默认只取基名；会话保留期默认 30 天并纳入既有归档/保留语义。
 

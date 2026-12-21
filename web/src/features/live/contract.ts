@@ -167,6 +167,7 @@ export interface LiveConversation {
   client_name?: string | null;
   client_version?: string | null;
   omp?: LiveSessionOMP | null;
+  metadata_linkage?: "linked" | "unlinked" | "none";
   started_at?: string | null;
   ended_at?: string | null;
   plugin_reported_at?: string | null;

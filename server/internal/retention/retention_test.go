@@ -12,39 +12,46 @@ import (
 )
 
 type fakeStore struct {
-	task             store.ScheduledTask
-	claimOK          bool
-	claimErr         error
-	dueTasks         []store.ScheduledTask
-	dueErr           error
-	startErr         error
-	usage            []int64
-	audit            []int64
-	usageErr         error
-	auditErr         error
-	renewErr         error
-	usageCalls       int
-	rollupPruneCalls int
-	auditCalls       int
-	renewCalls       int
-	rollupRows       int64
-	rollupErr        error
-	rollupProgress   store.RollupProgress
-	progressErr      error
-	dirtyHours       []time.Time
-	dirtyFloor       []time.Time
-	dirtyErr         error
-	rollupFrom       []time.Time
-	rollupTo         []time.Time
-	rollupFailFrom   *time.Time
-	resumeCalls      []time.Time
-	clearCovered     []time.Time
-	started          []string
-	runID            string
-	runStatus        string
-	runSummary       any
-	runErr           *string
-	finishArgs       struct {
+	task                   store.ScheduledTask
+	claimOK                bool
+	claimErr               error
+	dueTasks               []store.ScheduledTask
+	dueErr                 error
+	startErr               error
+	usage                  []int64
+	audit                  []int64
+	usageErr               error
+	auditErr               error
+	conversations          []int64
+	conversationErr        error
+	conversationPruneCalls int
+	advanceCalls           int
+	advanceErr             error
+	advanceIdle            time.Duration
+	advanceEnd             time.Duration
+	renewErr               error
+	usageCalls             int
+	rollupPruneCalls       int
+	auditCalls             int
+	renewCalls             int
+	rollupRows             int64
+	rollupErr              error
+	rollupProgress         store.RollupProgress
+	progressErr            error
+	dirtyHours             []time.Time
+	dirtyFloor             []time.Time
+	dirtyErr               error
+	rollupFrom             []time.Time
+	rollupTo               []time.Time
+	rollupFailFrom         *time.Time
+	resumeCalls            []time.Time
+	clearCovered           []time.Time
+	started                []string
+	runID                  string
+	runStatus              string
+	runSummary             any
+	runErr                 *string
+	finishArgs             struct {
 		key            string
 		success        bool
 		lastError      *string
@@ -166,11 +173,18 @@ func (f *fakeStore) PruneRouteRejections(context.Context, time.Time, int) (int64
 }
 
 func (f *fakeStore) PruneConversations(context.Context, time.Time, int) (int64, error) {
-	return 0, nil
+	f.conversationPruneCalls++
+	if f.conversationErr != nil {
+		return 0, f.conversationErr
+	}
+	value := f.next(f.conversations, f.conversationPruneCalls-1)
+	return value, nil
 }
 
-func (f *fakeStore) AdvanceConversationStatuses(context.Context, time.Time, time.Duration, time.Duration) (int64, error) {
-	return 0, nil
+func (f *fakeStore) AdvanceConversationStatuses(_ context.Context, _ time.Time, idleAfter, endAfter time.Duration) (int64, error) {
+	f.advanceCalls++
+	f.advanceIdle, f.advanceEnd = idleAfter, endAfter
+	return 0, f.advanceErr
 }
 
 func (f *fakeStore) BusinessTimezone(context.Context) (string, bool, error) {
@@ -584,5 +598,61 @@ func TestRollupKeepsCursorBehindCutoff(t *testing.T) {
 	}
 	if len(fake.rollupFrom) == 0 || !fake.rollupFrom[0].Equal(resume) {
 		t.Fatalf("first rollup start = %v, want the durable cursor %s", fake.rollupFrom, resume)
+	}
+}
+
+func TestScheduledRunAdvancesStatusesWhenRollupFails(t *testing.T) {
+	task := scheduledTask()
+	fake := &fakeStore{task: task, rollupErr: errors.New("rollup failed")}
+	service := &Service{Store: fake, RetentionDays: 30}
+
+	run, err := service.runOnce(context.Background(), "scheduled", store.Audit{}, task)
+	if err == nil || !strings.Contains(err.Error(), "rollup usage before prune") {
+		t.Fatalf("run error = %v", err)
+	}
+	if fake.advanceCalls != 1 {
+		t.Fatalf("status advance calls = %d, want 1", fake.advanceCalls)
+	}
+	if run.Status != "failed" {
+		t.Fatalf("run status = %q", run.Status)
+	}
+}
+
+func TestScheduledRunJoinsStatusErrorAndStillPrunes(t *testing.T) {
+	task := scheduledTask()
+	fake := &fakeStore{
+		task: task, usage: []int64{10, 0}, advanceErr: errors.New("status failed"),
+		conversations: []int64{2, 0},
+	}
+	service := &Service{Store: fake, RetentionDays: 30, ConversationRetentionDays: 30}
+
+	run, err := service.runOnce(context.Background(), "scheduled", store.Audit{}, task)
+	if err == nil || !strings.Contains(err.Error(), "advance conversation statuses") {
+		t.Fatalf("run error = %v", err)
+	}
+	if fake.usageCalls == 0 || fake.conversationPruneCalls == 0 {
+		t.Fatalf("prune skipped after status failure: usage=%d conversations=%d", fake.usageCalls, fake.conversationPruneCalls)
+	}
+	if run.Status != "failed" {
+		t.Fatalf("run status = %q", run.Status)
+	}
+}
+
+func TestScheduledRunPassesConversationThresholds(t *testing.T) {
+	task := scheduledTask()
+	fake := &fakeStore{task: task, usage: []int64{0}, conversations: []int64{1, 0}}
+	service := &Service{
+		Store: fake, RetentionDays: 30, ConversationRetentionDays: 14,
+		ConversationIdleAfterMinutes: 7, ConversationEndAfterMinutes: 45,
+	}
+
+	if _, err := service.runOnce(context.Background(), "scheduled", store.Audit{}, task); err != nil {
+		t.Fatal(err)
+	}
+	if fake.advanceCalls != 1 || fake.advanceIdle != 7*time.Minute || fake.advanceEnd != 45*time.Minute {
+		t.Fatalf("advance calls=%d idle=%s end=%s", fake.advanceCalls, fake.advanceIdle, fake.advanceEnd)
+	}
+	if fake.conversationPruneCalls == 0 {
+		t.Fatal("conversation prune was not called")
 	}
 }

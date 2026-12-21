@@ -10,6 +10,7 @@ import { ConversationCard, UpstreamCard } from "./cards";
 import { useLive, useLiveTopic } from "./context";
 import type { LiveModelMetric, LiveUpstreamCard } from "./contract";
 import { ConversationList } from "./conversation-list";
+import { conversationSessionLimit } from "./params";
 import { CachedSnapshotNote, LiveSection, TopicGate } from "./ui";
 
 export type SortKey = "last_invocation" | "cost" | "tokens" | "created_at";
@@ -332,6 +333,7 @@ export function PersistentSessionsSection({
   const state = useLive();
   const sessions = useLiveTopic("live.sessions");
   const conversations = sessions.payload?.conversations ?? [];
+  const sessionLimit = conversationSessionLimit(limit);
   const detailSearch = sort === "last_invocation" ? "" : `?sort=${encodeURIComponent(sort)}`;
   return (
     <LiveSection
@@ -360,10 +362,10 @@ export function PersistentSessionsSection({
         ) : (
           <ConversationList
             conversations={conversations}
-            hasMore={(sessions.payload?.has_more ?? false) && limit < 100}
-            capped={(sessions.payload?.has_more ?? false) && limit >= 100}
-            limit={limit}
-            onLoadMore={() => onLimit(Math.min(100, limit + 20))}
+            hasMore={(sessions.payload?.has_more ?? false) && sessionLimit < 100}
+            capped={(sessions.payload?.has_more ?? false) && sessionLimit >= 100}
+            limit={sessionLimit}
+            onLoadMore={() => onLimit(sessionLimit < 50 ? 50 : 100)}
             detailSearch={detailSearch}
           />
         )}

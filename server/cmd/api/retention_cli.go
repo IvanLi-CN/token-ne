@@ -82,34 +82,35 @@ func retentionCommand(args []string) error {
 	if endAfter <= 0 {
 		endAfter = 30 * time.Minute
 	}
+	var statusErr error
 	if advanced, err := repo.AdvanceConversationStatuses(pruneCtx, now, idleAfter, endAfter); err != nil {
-		return fmt.Errorf("advance conversation statuses: %w", err)
+		statusErr = fmt.Errorf("advance conversation statuses: %w", err)
 	} else {
 		conversationsAdvanced = advanced
 	}
 	for range maxBatches {
 		u, err := repo.PruneUsage(pruneCtx, now, batch)
 		if err != nil {
-			return fmt.Errorf("prune usage: %w", err)
+			return errors.Join(statusErr, fmt.Errorf("prune usage: %w", err))
 		}
 		// PruneUsageRollups counts hours, not rows: the same --batch value is
 		// reused as an hour bound, so one batch drops at most that many hourly
 		// buckets per table. The printed total is rows across both tables.
 		rollupCount, err := repo.PruneUsageRollups(pruneCtx, now, batch)
 		if err != nil {
-			return fmt.Errorf("prune usage rollups: %w", err)
+			return errors.Join(statusErr, fmt.Errorf("prune usage rollups: %w", err))
 		}
 		a, err := repo.PruneAudit(pruneCtx, now, batch)
 		if err != nil {
-			return fmt.Errorf("prune audit: %w", err)
+			return errors.Join(statusErr, fmt.Errorf("prune audit: %w", err))
 		}
 		r, err := repo.PruneRouteRejections(pruneCtx, now, batch)
 		if err != nil {
-			return fmt.Errorf("prune route rejections: %w", err)
+			return errors.Join(statusErr, fmt.Errorf("prune route rejections: %w", err))
 		}
 		c, err := repo.PruneConversations(pruneCtx, now.AddDate(0, 0, -conversationDays), batch)
 		if err != nil {
-			return fmt.Errorf("prune conversations: %w", err)
+			return errors.Join(statusErr, fmt.Errorf("prune conversations: %w", err))
 		}
 		usage += u
 		rollups += rollupCount
@@ -121,7 +122,7 @@ func retentionCommand(args []string) error {
 		}
 	}
 	fmt.Printf("usage_events pruned: %d\nusage_rollups pruned: %d\naudit_events pruned: %d\nroute_rejections pruned: %d\nconversations pruned: %d\nconversations advanced: %d\n", usage, rollups, audit, rejections, conversations, conversationsAdvanced)
-	return nil
+	return statusErr
 }
 
 func parseRetentionArgs(args []string) (int, int, error) {

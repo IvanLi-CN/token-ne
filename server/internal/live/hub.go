@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/IvanLi-CN/token-ne/server/internal/cores"
+	"github.com/IvanLi-CN/token-ne/server/internal/store"
 )
 
 const sseChannelSize = 8192
@@ -428,6 +429,10 @@ func sortInstances(list []ActiveInstance) {
 func unavailableJSON(err error) *Unavailable {
 	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
 		return unavailable("timeout", "topic snapshot timed out")
+	}
+	var field *store.FieldError
+	if errors.As(err, &field) {
+		return unavailable("invalid_params", field.Reason)
 	}
 	return unavailable("unavailable", "topic snapshot is unavailable")
 }

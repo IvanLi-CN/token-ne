@@ -222,8 +222,14 @@ func upsertConversationsTx(ctx context.Context, tx pgx.Tx, events []usage.Accept
 		return nil
 	}
 	rows, keys, err := buildConversationUsageRows(events)
+	if err != nil {
+		return err
+	}
 	if len(rows) == 0 {
 		return nil
+	}
+	if err = lockConversationSessionsTx(ctx, tx, keys); err != nil {
+		return err
 	}
 	data, err := json.Marshal(rows)
 	if err != nil {
@@ -236,6 +242,28 @@ func upsertConversationsTx(ctx context.Context, tx pgx.Tx, events []usage.Accept
 	// report into rows that have never received metadata yet; later reports
 	// update through SaveConversationReport.
 	return mergeConversationReportsTx(ctx, tx, keys, true)
+}
+
+// lockConversationSessionsTx serializes report staging and ingest creation for
+// the same session key. Without it, READ COMMITTED lets both transactions miss
+// each other's uncommitted row and leave a staged report permanently unmerged.
+func lockConversationSessionsTx(ctx context.Context, tx pgx.Tx, sessionKeys []string) error {
+	if len(sessionKeys) == 0 {
+		return nil
+	}
+	keys := append([]string(nil), sessionKeys...)
+	sort.Strings(keys)
+	previous := ""
+	for _, key := range keys {
+		if key == previous {
+			continue
+		}
+		previous = key
+		if _, err := tx.Exec(ctx, `select pg_advisory_xact_lock(hashtextextended($1, 0))`, key); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // buildConversationUsageRows aggregates events by their durable conversation
@@ -438,6 +466,9 @@ func (s *Store) SaveConversationReport(ctx context.Context, r ConversationReport
 		return normalize(err)
 	}
 	defer tx.Rollback(ctx)
+	if err = lockConversationSessionsTx(ctx, tx, []string{r.OmpSessionID}); err != nil {
+		return normalize(err)
+	}
 	_, err = tx.Exec(ctx, `
 insert into conversation_reports (
  omp_session_id, client_name, client_version, title, title_source, cwd, project_label,
@@ -464,6 +495,18 @@ on conflict (omp_session_id) do update set
 		return normalize(err)
 	}
 	return normalize(tx.Commit(ctx))
+}
+
+// StagedConversationReport reports whether a plugin snapshot for this OMP
+// session id is waiting for a usage row. It lets the detail view distinguish a
+// report that has not linked yet from a conversation that never had one.
+func (s *Store) StagedConversationReport(ctx context.Context, ompSessionID string) (bool, error) {
+	var exists bool
+	err := s.Pool.QueryRow(ctx, `select exists(select 1 from conversation_reports where omp_session_id = $1::uuid)`, ompSessionID).Scan(&exists)
+	if err != nil {
+		return false, normalize(err)
+	}
+	return exists, nil
 }
 
 // Conversations lists durable conversations with filters, sort and keyset
@@ -729,6 +772,41 @@ func decodeConversationCursor(raw string) (*conversationCursor, error) {
 		return nil, invalidConversationCursor()
 	}
 	return &c, nil
+}
+
+// ValidateConversationCursor checks the opaque cursor and its sort binding
+// before a live topic turns it into a store query. Live topic params are
+// parsed once at subscribe time, so a bad cursor must fail as invalid_params
+// instead of turning the whole topic unavailable on every refresh.
+func ValidateConversationCursor(raw, sort string) error {
+	cursor, err := decodeConversationCursor(raw)
+	if err != nil {
+		return err
+	}
+	if cursor == nil {
+		return nil
+	}
+	if cursor.Sort != sort {
+		return &FieldError{Path: "cursor", Reason: "must be a cursor returned by this endpoint"}
+	}
+	switch cursor.Sort {
+	case "last_activity", "created_at":
+		if _, err := time.Parse(time.RFC3339Nano, cursor.Value); err != nil {
+			return invalidConversationCursor()
+		}
+	case "tokens":
+		if _, err := strconv.ParseInt(cursor.Value, 10, 64); err != nil {
+			return invalidConversationCursor()
+		}
+	case "cost":
+		value, err := strconv.ParseFloat(cursor.Value, 64)
+		if err != nil || math.IsNaN(value) || math.IsInf(value, 0) {
+			return invalidConversationCursor()
+		}
+	default:
+		return &FieldError{Path: "sort", Reason: "must be last_activity, cost, tokens or created_at"}
+	}
+	return nil
 }
 
 func escapeLike(s string) string {

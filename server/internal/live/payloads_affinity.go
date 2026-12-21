@@ -360,17 +360,23 @@ func affinitySwitch(newest store.LiveEvent, names map[string]string, binding *st
 // resolved model, but a conversation whose event only carried a requested
 // model still matches it.
 func exactBindingFor(state store.AffinitySnapshotKey, model string) *store.AffinityBinding {
+	var exact *store.AffinityBinding
 	for i := range state.Exacts {
-		if state.Exacts[i].ResolvedModelID == model {
-			return &state.Exacts[i]
+		b := &state.Exacts[i]
+		if b.ResolvedModelID == model && (exact == nil || b.Generation > exact.Generation) {
+			exact = b
 		}
 	}
+	if exact != nil {
+		return exact
+	}
 	for i := range state.Exacts {
-		if state.Exacts[i].RequestedModel == model {
-			return &state.Exacts[i]
+		b := &state.Exacts[i]
+		if b.RequestedModel == model && (exact == nil || b.Generation > exact.Generation) {
+			exact = b
 		}
 	}
-	return nil
+	return exact
 }
 
 // conversationModel is the conversation-level model of one attempt — a

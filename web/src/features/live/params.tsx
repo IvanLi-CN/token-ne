@@ -23,6 +23,10 @@ const conversationSorts: readonly ConversationSort[] = [
   "created_at",
 ];
 
+export function conversationSessionLimit(limit: number): 20 | 50 | 100 {
+  return limit <= 20 ? 20 : limit <= 50 ? 50 : 100;
+}
+
 /** An absent or unknown value falls back to the default (REQ-LIVE-029). */
 function readLiveParam<T extends string>(
   params: URLSearchParams,

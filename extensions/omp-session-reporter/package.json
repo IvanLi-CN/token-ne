@@ -7,6 +7,11 @@
   "omp": {
     "extensions": ["./src/index.ts"],
     "settings": {
+      "enabled": {
+        "type": "boolean",
+        "description": "Enable reporting to token-ne",
+        "default": true
+      },
       "gateway_url": {
         "type": "string",
         "description": "token-ne control-plane origin, for example https://token-ne.example.com",

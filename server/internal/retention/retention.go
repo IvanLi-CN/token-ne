@@ -163,21 +163,21 @@ func (s *Service) runOnce(ctx context.Context, trigger string, audit store.Audit
 	if rollupErr != nil {
 		firstErr = fmt.Errorf("rollup usage before prune: %w", rollupErr)
 	}
-	if firstErr == nil {
-		idleAfter := time.Duration(s.ConversationIdleAfterMinutes) * time.Minute
-		if idleAfter <= 0 {
-			idleAfter = 5 * time.Minute
-		}
-		endAfter := time.Duration(s.ConversationEndAfterMinutes) * time.Minute
-		if endAfter <= 0 {
-			endAfter = 30 * time.Minute
-		}
-		advanced, err := s.Store.AdvanceConversationStatuses(ctx, now, idleAfter, endAfter)
-		if err != nil {
-			statusErr = fmt.Errorf("advance conversation statuses: %w", err)
-		} else {
-			conversationsAdvanced = advanced
-		}
+	idleAfter := time.Duration(s.ConversationIdleAfterMinutes) * time.Minute
+	if idleAfter <= 0 {
+		idleAfter = 5 * time.Minute
+	}
+	endAfter := time.Duration(s.ConversationEndAfterMinutes) * time.Minute
+	if endAfter <= 0 {
+		endAfter = 30 * time.Minute
+	}
+	if endAfter <= idleAfter {
+		endAfter = idleAfter + 25*time.Minute
+	}
+	if advanced, err := s.Store.AdvanceConversationStatuses(ctx, now, idleAfter, endAfter); err != nil {
+		statusErr = fmt.Errorf("advance conversation statuses: %w", err)
+	} else {
+		conversationsAdvanced = advanced
 	}
 	for batches < MaxBatches && firstErr == nil {
 		if err := ctx.Err(); err != nil {

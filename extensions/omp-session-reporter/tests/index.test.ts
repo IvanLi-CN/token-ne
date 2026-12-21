@@ -194,6 +194,42 @@ describe("token-ne OMP extension handlers", () => {
     expect(sent[0]?.body.title_source).toBeUndefined();
   });
 
+  test("does not report when the enabled switch is off", async () => {
+    settingsRecord = { ...settingsRecord, enabled: false };
+    const { invoke } = setup();
+    const { ctx, intervals } = makeCtx();
+    await invoke("session_start", ctx);
+    await invoke("turn_end", ctx);
+    await invoke("session_shutdown", ctx);
+    expect(intervals).toHaveLength(0);
+    expect(sent).toHaveLength(0);
+  });
+
+  test("does not send pending reports to a newly switched gateway", async () => {
+    const gate = Promise.withResolvers<void>();
+    fetchGate = gate.promise;
+    const { invoke } = setup();
+    const { ctx } = makeCtx();
+    await invoke("session_start", ctx);
+    settingsRecord = {
+      gateway_url: "https://other-gateway.example.com",
+      system_api_key: "tn_other",
+      report_title: true,
+      report_cwd: true,
+    };
+    const nextSession = "0193f0c2-7b1a-7c3e-9f00-000000000007";
+    const nextCtx = makeCtx({
+      sessionManager: { getSessionId: () => nextSession, titleSource: "user" },
+    }).ctx;
+    await invoke("session_switch", nextCtx);
+    gate.resolve();
+    await invoke("session_shutdown", nextCtx);
+    const first = sent.filter((item) => item.body.omp_session_id === SESSION);
+    const second = sent.filter((item) => item.body.omp_session_id === nextSession);
+    expect(first.every((item) => item.url.startsWith("https://gateway.example.com"))).toBe(true);
+    expect(second.every((item) => item.url.startsWith("https://other-gateway.example.com"))).toBe(true);
+  });
+
   test("uses the switched context for heartbeats and reloads project settings", async () => {
     const { invoke } = setup();
     const { ctx, intervals } = makeCtx();

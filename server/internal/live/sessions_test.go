@@ -2,6 +2,7 @@ package live
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"testing"
@@ -62,11 +63,38 @@ func TestSessionsTopicRejectsInvalidParams(t *testing.T) {
 		`{"sort":"last_invocation"}`,
 		`{"status":["bogus"]}`,
 		`{"source":"other"}`,
+		`{"cursor":"not-a-cursor"}`,
+		`{"sort":"cost","cursor":"` + validSessionCursor() + `"}`,
+		`{"model":"x\u0000"}`,
+		`{"q":"x\u0000"}`,
 	} {
 		spec := parseSpec("live.sessions", json.RawMessage(raw))
 		if spec.paramErr == nil {
 			t.Fatalf("params %s accepted, want invalid_params", raw)
 		}
+	}
+}
+
+func validSessionCursor() string {
+	raw := `{"s":"last_activity","v":"2026-12-21T10:00:00Z","id":"0193f0c2-7b1a-7c3e-9f00-000000000006"}`
+	return base64.RawURLEncoding.EncodeToString([]byte(raw))
+}
+
+func TestSessionsTopicAcceptsCursorAndTrimsFilters(t *testing.T) {
+	cursor := validSessionCursor()
+	spec := parseSpec("live.sessions", json.RawMessage(`{"limit":20,"sort":"last_activity","model":" atlas-1 ","q":" fix ","cursor":"`+cursor+`"}`))
+	if spec.paramErr != nil {
+		t.Fatalf("valid params rejected: %+v", spec.paramErr)
+	}
+	p, ok := spec.value.(SessionsParams)
+	if !ok {
+		t.Fatalf("params type = %T", spec.value)
+	}
+	if p.Model == nil || *p.Model != "atlas-1" || p.Query == nil || *p.Query != "fix" {
+		t.Fatalf("filters not trimmed: %+v", p)
+	}
+	if p.Cursor == nil || *p.Cursor != cursor {
+		t.Fatalf("cursor = %v, want %s", p.Cursor, cursor)
 	}
 }
 
@@ -98,5 +126,65 @@ func TestSessionsTopicDegradesAffinityToUnknown(t *testing.T) {
 	}
 	if out.Conversations[0].Affinity != nil {
 		t.Fatalf("affinity = %+v, want null on affinity read failure", out.Conversations[0].Affinity)
+	}
+}
+
+func TestSessionsTopicPublishesSnapshotLiveAndUnavailable(t *testing.T) {
+	now := time.Date(2026, 12, 21, 10, 0, 0, 0, time.UTC)
+	last := now.Add(-time.Minute)
+	session := "0193f0c2-7b1a-7c3e-9f00-000000000006"
+	q := &fakeQueries{conversations: []store.Conversation{{
+		ID: "conv-1", DownstreamKeyID: "key-1", SessionKey: session,
+		Source: "gateway", Status: "active", LastActivityAt: &last,
+		CreatedAt: now, UpdatedAt: now, Metadata: json.RawMessage(`{}`),
+	}}}
+	h := NewHub(Options{Queries: q, Now: func() time.Time { return now }})
+	spec := parseSpec("live.sessions", json.RawMessage(`{"limit":20,"sort":"last_activity"}`))
+	st, uerr := h.ensureTopic(context.Background(), spec)
+	if uerr != nil {
+		t.Fatalf("initial topic: %+v", uerr)
+	}
+	if !st.built || len(st.payload) == 0 {
+		t.Fatal("initial snapshot payload was not built")
+	}
+
+	q.mu.Lock()
+	q.conversations = append(q.conversations, store.Conversation{
+		ID: "conv-2", DownstreamKeyID: "key-1", SessionKey: "0193f0c2-7b1a-7c3e-9f00-000000000007",
+		Source: "gateway", Status: "active", LastActivityAt: &last,
+		CreatedAt: now, UpdatedAt: now, Metadata: json.RawMessage(`{}`),
+	})
+	q.mu.Unlock()
+	payload, uerr := h.build(context.Background(), spec, ActivePayload{})
+	if uerr != nil {
+		t.Fatalf("incremental build: %+v", uerr)
+	}
+	h.publish(st, payload, nil, now)
+	if last := st.ring[len(st.ring)-1]; last.typ != "live" {
+		t.Fatalf("incremental frame = %+v", last)
+	}
+
+	q.mu.Lock()
+	q.err = errors.New("db down")
+	q.mu.Unlock()
+	_, uerr = h.build(context.Background(), spec, ActivePayload{})
+	if uerr == nil {
+		t.Fatal("build succeeded with store error")
+	}
+	h.publish(st, nil, uerr, now)
+	if last := st.ring[len(st.ring)-1]; last.typ != "unavailable" || last.code == "" {
+		t.Fatalf("unavailable frame = %+v", last)
+	}
+
+	q.mu.Lock()
+	q.err = nil
+	q.mu.Unlock()
+	payload, uerr = h.build(context.Background(), spec, ActivePayload{})
+	if uerr != nil {
+		t.Fatalf("recovery build: %+v", uerr)
+	}
+	h.publish(st, payload, nil, now)
+	if last := st.ring[len(st.ring)-1]; last.typ != "snapshot" {
+		t.Fatalf("recovery frame = %+v", last)
 	}
 }

@@ -27,6 +27,13 @@ type conversationRepository interface {
 	Conversation(context.Context, string, string) (store.Conversation, error)
 }
 
+// conversationReportLinkageRepository is optional so lightweight test stores
+// and older implementations still serve details; the production store exposes
+// staged reports for the explicit unlinked state.
+type conversationReportLinkageRepository interface {
+	StagedConversationReport(context.Context, string) (bool, error)
+}
+
 // conversationAffinityRepository is the optional read surface used to attach
 // the per-model effective affinity target to each conversation card. When the
 // store does not implement it, affinity stays null (unknown), never fabricated.
@@ -69,7 +76,11 @@ func registerConversations(m *http.ServeMux, a *API) {
 		registerUnavailable(m, a,
 			"GET /api/conversations",
 			"GET /api/conversations/{downstream_key_id}/{session_key}")
-		m.HandleFunc("POST /api/conversation-reports", a.protect(func(w http.ResponseWriter, r *http.Request) {
+		m.HandleFunc("POST /api/conversation-reports", a.access("conversations:write", func(w http.ResponseWriter, r *http.Request) {
+			if _, ok := systemPrincipal(r); !ok {
+				fail(w, r, 403, "forbidden", "system API key required", nil)
+				return
+			}
 			fail(w, r, 503, "storage_unavailable", "storage operation unavailable", nil)
 		}))
 		return
@@ -170,11 +181,18 @@ func decodeConversationReport(r *http.Request) (store.ConversationReport, error)
 		return out, err
 	}
 	var raw map[string]json.RawMessage
-	if err = json.Unmarshal(body, &raw); err != nil || raw == nil {
+	if err = json.Unmarshal(body, &raw); err != nil {
+		var typeErr *json.UnmarshalTypeError
+		if errors.As(err, &typeErr) {
+			return out, &store.FieldError{Path: "body", Reason: "must be a JSON object"}
+		}
+		return out, err
+	}
+	if raw == nil {
 		return out, &store.FieldError{Path: "body", Reason: "must be a JSON object"}
 	}
 	for key := range raw {
-		if conversationContentFields[key] {
+		if conversationContentFields[strings.ToLower(key)] {
 			return out, &store.FieldError{Path: key, Reason: "content fields are not accepted; reports are metadata only"}
 		}
 	}
@@ -420,12 +438,13 @@ type conversationView struct {
 	EndedAt             *time.Time                 `json:"ended_at"`
 	PluginReportedAt    *time.Time                 `json:"plugin_reported_at"`
 	Metadata            json.RawMessage            `json:"metadata"`
+	MetadataLinkage     string                     `json:"metadata_linkage,omitempty"`
 	Affinity            []conversationAffinityView `json:"affinity"`
 }
 
 func conversationViewOf(c store.Conversation) conversationView {
 	models := c.Models
-	if len(models) == 0 && c.Model != nil {
+	if len(models) == 0 && c.Model != nil && *c.Model != "" {
 		models = []string{*c.Model}
 	}
 	if models == nil {
@@ -440,7 +459,9 @@ func conversationViewOf(c store.Conversation) conversationView {
 		last = c.LastRequestAt
 	}
 	var omp *conversationOMPView
+	metadataLinkage := "none"
 	if c.Source == "omp" && c.OmpSessionID != nil {
+		metadataLinkage = "linked"
 		omp = &conversationOMPView{
 			SessionID: *c.OmpSessionID, Title: c.Title, TitleSource: c.TitleSource,
 			Cwd: c.Cwd, ProjectLabel: c.ProjectLabel, ParentSession: c.ParentSession,
@@ -462,7 +483,7 @@ func conversationViewOf(c store.Conversation) conversationView {
 		TotalTokens: c.TotalTokens, InputTokens: c.InputTokens, CachedInputTokens: c.CachedInputTokens,
 		CacheWriteTokens: c.CacheWriteTokens, OutputTokens: c.OutputTokens, ReasoningTokens: c.ReasoningTokens,
 		CostUSD: c.CostUSD, FirstAt: first, LastAt: last, StartedAt: c.StartedAt, EndedAt: c.EndedAt,
-		PluginReportedAt: c.PluginReportedAt, Metadata: c.Metadata,
+		PluginReportedAt: c.PluginReportedAt, Metadata: c.Metadata, MetadataLinkage: metadataLinkage,
 	}
 }
 
@@ -603,6 +624,13 @@ func (a *API) getConversation(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	view := conversationViewOf(c)
+	if view.MetadataLinkage == "none" && usage.CanonicalUUID(c.SessionKey, false) {
+		if repo, ok := a.repo.(conversationReportLinkageRepository); ok {
+			if staged, err := repo.StagedConversationReport(r.Context(), c.SessionKey); err == nil && staged {
+				view.MetadataLinkage = "unlinked"
+			}
+		}
+	}
 	affinities := a.conversationAffinities(r.Context(), []store.Conversation{c})
 	if affinities == nil {
 		view.Affinity = nil
