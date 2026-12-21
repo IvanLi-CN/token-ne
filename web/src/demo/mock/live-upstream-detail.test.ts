@@ -124,8 +124,8 @@ describe("demo upstream detail aggregate", () => {
       resolved_model: "demo-model-member",
       prompt_cache_key: null,
     });
-    // A model only that unbound call ever named is not one of the upstream's
-    // models, so production renders no row for it at all.
+    // A model only that unbound call named is still a landed model of this
+    // upstream, so it gets its own row like production's model page.
     const orphanModel = liveRecord(3, {
       resolved_model: "demo-model-orphan",
       prompt_cache_key: null,
@@ -137,8 +137,9 @@ describe("demo upstream detail aggregate", () => {
       capturedAt: CAPTURED_AT,
     });
     const byModel = new Map((payload.models ?? []).map((row) => [row.model, row.requests]));
-    expect([...byModel.keys()]).toEqual(["demo-model-member"]);
+    expect([...byModel.keys()]).toEqual(["demo-model-member", "demo-model-orphan"]);
     expect(byModel.get("demo-model-member")).toBe(2);
+    expect(byModel.get("demo-model-orphan")).toBe(1);
   });
 
   it("lists a member model that never landed on the upstream", () => {
@@ -210,6 +211,28 @@ describe("demo upstream detail aggregate", () => {
     // The conversation's own last call belongs to ELSEWHERE; reporting it here
     // would attribute another upstream's call to this one.
     expect(row?.last_at).toBeNull();
+  });
+
+  it("includes a selected-window landed conversation whose affinity targets another upstream", () => {
+    const record = liveRecord(1, { resolved_model: "demo-model-landed" });
+    const conversation = conversationWith(record, [
+      { model: "demo-model-landed", target: ELSEWHERE },
+    ]);
+    const payload = upstreamDetailPage({
+      params: { upstream_id: UPSTREAM, section: "conversations", limit: 20 },
+      records: [record],
+      conversations: [conversation],
+      capturedAt: CAPTURED_AT,
+    });
+    expect(payload.conversations?.map((row) => row.key)).toContain(conversation.key);
+    expect(payload.conversations?.find((row) => row.key === conversation.key)?.requests).toBe(1);
+    const models = upstreamDetailPage({
+      params: { upstream_id: UPSTREAM, section: "models", limit: 20 },
+      records: [record],
+      conversations: [conversation],
+      capturedAt: CAPTURED_AT,
+    });
+    expect(models.models?.map((row) => row.model)).toContain("demo-model-landed");
   });
 
   it("uses the selected window for row totals and window metrics", () => {

@@ -27,7 +27,7 @@ type TimeseriesPayload struct {
 }
 
 func (h *Hub) buildTimeseries(ctx context.Context, p TimeseriesParams) (any, error) {
-	now := h.now()
+	now := h.buildTime()
 	from := now.Add(-24 * time.Hour)
 	interval := p.Interval
 	if p.Window != "" {

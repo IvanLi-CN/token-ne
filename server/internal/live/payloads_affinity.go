@@ -48,40 +48,51 @@ type affinitySnapshot struct {
 	truncated bool
 }
 
-// affinityTick memoizes one snapshot per publish window. Only a successful
-// build is stored: a failed build is retried by the next topic of the same
-// window, and a nil snapshot renders as unknown, never as zero.
+// affinityTick memoizes one snapshot for one publish window starting at its
+// build time. Only a successful build is stored: a failed build is retried by
+// the next topic, and a nil snapshot renders as unknown, never as zero.
 type affinityTick struct {
-	tick time.Time
-	snap *affinitySnapshot
+	builtAt time.Time
+	snap    *affinitySnapshot
 }
 
-// affinitySnapshotFor returns this tick's snapshot, building it once from the
-// tick's working set. Every topic of a tick passes the same in-flight payload,
-// and the hub is the only caller, so it never runs per conversation card.
+// affinitySnapshotFor returns the shared snapshot for this publish window,
+// building it once from the working set. The cache lifetime starts at the build
+// time, and the hub pins one clock across an affinity refresh batch, so two
+// affinity topics cannot straddle a 2s bucket boundary and publish different
+// captured_at values for the same tick. Every topic passes the same in-flight
+// payload, and the hub is the only caller, so it never runs per conversation
+// card.
 func (h *Hub) affinitySnapshotFor(ctx context.Context, now time.Time, active ActivePayload) *affinitySnapshot {
-	window := now.Truncate(affinityWindow)
 	h.affMu.Lock()
 	defer h.affMu.Unlock()
-	if h.aff != nil && h.aff.tick.Equal(window) {
+	if h.aff != nil && !now.Before(h.aff.builtAt) && now.Sub(h.aff.builtAt) < affinityWindow {
 		return h.aff.snap
 	}
 	snap := h.buildAffinitySnapshot(ctx, now, active)
 	// Only a successful build is shared: a failure is retried by the next build
-	// of the same window instead of hiding the affinity for the whole window.
+	// instead of hiding the affinity for the whole window.
 	if snap != nil {
-		h.aff = &affinityTick{tick: window, snap: snap}
+		h.aff = &affinityTick{builtAt: now, snap: snap}
 	}
 	return snap
 }
 
 // affinityWindow is the terminal merge window the affinity topics publish on.
-// The snapshot and the captured_at its frames carry are keyed by this window
-// rather than by the 250ms hub tick: the two affinity topics are refreshed on
-// independent per-topic phases, so keying by the tick lets one build that
-// straddles a tick boundary leave them one tick apart for good, and the client
-// then hides every affinity number (REQ-LIVE-026).
+// A snapshot is shared for this long from its build time so the two affinity
+// topics, refreshed on independent per-topic phases, cannot be left a tick
+// apart by a boundary crossing and make the client hide every affinity number
+// (REQ-LIVE-026).
 const affinityWindow = 2 * time.Second
+
+func isAffinityTopic(name string) bool {
+	switch name {
+	case "live.conversations", "live.upstreams", "live.upstream-detail":
+		return true
+	default:
+		return false
+	}
+}
 
 // affinityCapturedAt is the window time stamped on every frame that carried the
 // same affinity snapshot.

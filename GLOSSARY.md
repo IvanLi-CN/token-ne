@@ -33,11 +33,11 @@ _Avoid_: Account mapping, user sync
 _Avoid_: Environment config, config file
 
 **Business timezone** (业务时区):
-部署级唯一、决定 **KPI day boundary** 与计划任务挂钟时间的 IANA 地区；与 `TZ` 提供的进程时区相区分。
+部署级唯一、决定 1d 分桶、固定热图日界与计划任务挂钟时间的 IANA 地区；与 `TZ` 提供的进程时区相区分。
 _Avoid_: User timezone, server timezone, local time
 
 **KPI day boundary** (KPI 日界):
-业务时区的本地 00:00；**Live view** 的今日与昨日窗口按该边界切分，滚动 24 小时不使用该边界。
+业务时区的本地 00:00；仅用于 1d 分桶与固定热图，滚动窗口不使用该边界。
 _Avoid_: UTC day, 浏览器午夜
 
 **Feature** (功能):
@@ -533,7 +533,7 @@ _Avoid_: Target weights, planned weights
 _Avoid_: Sample, data point, rollup row
 
 **Usage rollup** (用量汇总):
-按小时聚合的用量事实，用于在原始用量超过保留期后继续回答长期统计；不是逐请求记录，也不保存瞬时在途状态。
+按小时聚合的用量事实；完整小时始终用于长期统计，并在原始用量超过保留期后继续回答长期统计；不是逐请求记录，也不保存瞬时在途状态。
 _Avoid_: History table, rollup bucket, hourly row
 
 **Input tokens**:

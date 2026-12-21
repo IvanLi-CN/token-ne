@@ -971,15 +971,18 @@ export function UpstreamCard({
             {recent == null ? "调用记录不可用" : "暂无调用"}
           </p>
         ) : (
-          <div className="live-upstream-calls">
-            {callRows.map((row) =>
-              row.kind === "inflight" ? (
-                <UpstreamInflightRow key={row.key} record={row.record} tracker={tracker} />
-              ) : (
-                <UpstreamRecentRow key={row.key} row={row.record} />
-              ),
-            )}
-          </div>
+          <>
+            {recent == null ? <p className="live-upstream-recent-empty">调用记录不可用</p> : null}
+            <div className="live-upstream-calls">
+              {callRows.map((row) =>
+                row.kind === "inflight" ? (
+                  <UpstreamInflightRow key={row.key} record={row.record} tracker={tracker} />
+                ) : (
+                  <UpstreamRecentRow key={row.key} row={row.record} />
+                ),
+              )}
+            </div>
+          </>
         )}
       </section>
     </article>

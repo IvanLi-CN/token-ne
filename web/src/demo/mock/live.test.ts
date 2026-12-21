@@ -361,6 +361,9 @@ describe("demo live channel", () => {
     ).toBeGreaterThanOrEqual(
       conversations5.conversations.reduce((sum, row) => sum + row.requests, 0),
     );
+    for (const row of [...conversations24.conversations, ...conversations5.conversations]) {
+      expect(row.requests).toBeGreaterThan(0);
+    }
 
     const upstreams24 = collectOne({ name: "live.upstreams", params: { window: "24h" } }) as {
       upstreams: Array<{ usage: { requests: number } | null }>;

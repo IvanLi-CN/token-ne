@@ -65,9 +65,9 @@
 
 ### REQ-ROLLUP-006
 
-- 汇总 MUST 新增会话、上游与模型三个 gateway 小时维度表：`usage_conversation_rollup_hourly`、`usage_upstream_rollup_hourly` 与 `usage_model_rollup_hourly`；会话表唯一键 `(bucket_start, downstream_key_id, prompt_cache_key, upstream_id)`，`upstream_id` 可空并使用 `nulls not distinct`；上游表唯一键 `(bucket_start, upstream_id)`；模型表唯一键 `(bucket_start, upstream_id, model)`。
+- 汇总 MUST 新增会话、上游与模型三个 gateway 小时维度表：`usage_conversation_rollup_hourly`、`usage_upstream_rollup_hourly` 与 `usage_model_rollup_hourly`；会话表唯一键 `(bucket_start, downstream_key_id, prompt_cache_key, upstream_id)`，其中 `downstream_key_id` 与 `prompt_cache_key` 非空、`upstream_id` 可空并使用 `nulls not distinct`；上游表唯一键 `(bucket_start, upstream_id)`，`upstream_id` 非空；模型表唯一键 `(bucket_start, upstream_id, model)`，`upstream_id` 与 `model` 非空。
 - 三个表 MUST 保存请求/成功/失败计数、Token 与 paired 计数、成本与已知成本请求数、首末 `occurred_at`；会话表 MUST 额外保存 `models` 去重数组；三个表 MUST 各自保存 duration、TTFT、上游 TTFB 的 23 桶固定对数直方图，无样本时为空数组而非伪造零样本。
-- 三个表 MUST 只聚合 `source='gateway'`；导入历史 MUST NOT 进入这些汇总。会话表 MUST 只包含归一化 `prompt_cache_key` 非空的请求；上游/模型表 MUST 只包含 `upstream_id` 非空的尝试。
+- 三个表 MUST 只聚合 `source='gateway'`；导入历史 MUST NOT 进入这些汇总。会话表 MUST 只包含 `downstream_key_id` 非空且归一化 `prompt_cache_key` 非空的请求；上游/模型表 MUST 只包含 `upstream_id` 非空的尝试。
 - 写入 MUST 复用现有完整小时重建、迟到小时重算、清理前汇总与 `USAGE_ROLLUP_RETENTION_DAYS` 清理；重跑 MUST 按整小时替换，MUST NOT 累加两次；`api rollup` MUST 回填现有保留期内网关数据；新增维度表或汇总列的迁移 MUST 重置回填游标，使升级后的首次回填覆盖当前原始保留窗口。
 - 读取面 MUST 用完整小时汇总加当前/脏小时与边界原始行合并；`5m` MUST 读原始行；`All` MUST 读全部汇总加当前/脏小时原始行；同一事实 MUST NOT 同时从汇总与原始行计数。
 - 百分位 MUST 从合并后的直方图按最近秩计算，返回桶上界；`All` 延迟 MUST 精确到桶上界；读取面 MUST 支持会话聚合（跨 `upstream_id` 求和）与上游/模型过滤。

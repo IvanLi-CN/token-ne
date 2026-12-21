@@ -46,7 +46,7 @@
 | REQ-LIVE-030 | 部分实现 | 会话列表已用 `useWindowVirtualizer` 实现窗口化；实时记录表随页面自然撑高，并用 `DataTable` 的 `windowVirtualization` 按页面窗口挂载行（整表高度=总行高，无内部纵向滚动容器，纵向插入溢出以 `overflow-y: clip` 裁切，行数受 20/50/100 与在途 100 条上限约束）；模型性能表与上游卡片网格已窗口化（上游网格按宿主宽度计算 1/2 列，保留 `aria-setsize`/`aria-posinset`，仅挂载可见行）；路由决策、出站代理与实例列表仍全量渲染。上游详情的对话/模型/记录三张列表与 scoped 记录已窗口化。 |
 | REQ-LIVE-031 | 已实现 | Web 组合 `live.active` + `live.records`：按收到请求时间倒序合并（在途 `started_at`、终态 `occurred_at - duration_ms`）、时间列显示收到时间、阶段与实时耗时、`terminal_only=1` 仅终态、状态筛选强制仅终态、20/50/100 只限终态与在途 100 条上限、暂停冻结行集合但更新已有行、暂停期间仅终态/状态筛选隐藏在途行、未过滤身份集计数、在途抽屉的 hub `unknown` 与终态耗时、终态交接焦点回退；`records-stream.test.ts`、`panels-records.test.tsx`、`page.test.tsx` 覆盖合并/去重/排序/暂停/筛选/URL/抽屉；视觉证据见 `docs/specs/realtime-dashboard/assets/live-records-{inflight-dark,inflight-light,slow-dark}.png`。 |
 | REQ-LIVE-032 | 已实现 | `records-insertion.ts` 以 300ms 间隔逐条放行新终态行，积压超过 10 条或最旧待放行行等待 1s 时一次性补齐；在途转终态按 `request_id` 原地更新同一行（保持行 key 与位置，不播放入场动效），终态到达后不因 received time 毫秒差跳位；无匹配在途行的终态行仍以 `terminal:<event_id>` 进入。`panels-records.tsx` 用 WAAPI FLIP 播放入场与下移，页面滚动补偿、筛选/条数/仅终态切换、暂停恢复、重连快照与 `prefers-reduced-motion` 下瞬时采纳。`DataTable` 的 `stableColumns` 测量表头与可见行内容宽度，变宽立即生效、变窄延迟 1.5s 并以 180ms 过渡完成；状态/来源/TTFT/Token/费用列有宽度下限，总和超出容器时整表横向滚动且不再使用 sticky 操作列，避免压缩或覆盖内容。`engine.ts` 改为墙钟对齐的 500ms 渲染节拍，SSE 帧只更新 payload、不推进 `now`。`records-insertion.test.ts`、`records-stream.test.ts`、`engine.test.ts`、`panels-records.test.tsx` 覆盖；demo `fast`/`slow` preset 与在途生命周期见 `web/src/demo/mock/live.ts`。 |
-| REQ-LIVE-033 | 已实现 | 会话/上游卡片与详情 scoped 尾部合并全部在途行与所选窗口终态行；只按调用开始时间倒序，无在途优先/预留槽；在途不占终态上限；`unknown` 前 1s 显示等待终态并保留最后阶段。`useUnknownSince`、`mergeCallRows`、`mergeStreamRows` 与相关测试覆盖。 |
+| REQ-LIVE-033 | 已实现 | 会话/上游卡片合并全部在途行与所选窗口终态行；详情 scoped 尾部合并全部在途行与固定实时尾部（`live.records`）及游标历史；均只按调用开始时间倒序，无在途优先/预留槽；在途不占终态上限；`unknown` 前 1s 显示等待终态并保留最后阶段。`useUnknownSince`、`mergeCallRows`、`mergeStreamRows` 与相关测试覆盖。 |
 | REQ-LIVE-034 | 已实现 | 窗口选择器支持 `5m/1h/24h/48h/1w/All`；实时工作区全局默认 24h，会话详情默认 All，上游卡片/详情默认 24h；KPI/活动/会话/路由/拒绝/上游详情跟随；在途、5m 读数、工作集成员、模型/错误、固定热图（`live.heatmap`）、实时记录与当前态不变；上游详情成员中的所选窗口部分随选择器变化。 |
 | REQ-LIVE-035 | 已实现 | 新增 `usage_conversation_rollup_hourly`、`usage_upstream_rollup_hourly`、`usage_model_rollup_hourly` 与 duration/TTFT/TTFB 直方图；`LiveConversationUsage`、`LiveUpstreamUsageWindow`、`LiveUpstreamConversationPage`、`LiveUpstreamModelPage`、`LiveUpstreamConversationLatency`、`LiveUpstreamModelLatency` 与 `LiveTimeseriesRollup` 在完整小时/脏小时/5m/All 分界读取；KPI 与活动图使用 rollup-backed 查询；升级回填时切过小时的维度表与网络字节列从存活原始片段回填一次。 |
 
@@ -54,7 +54,7 @@
 
 ## Implemented Spec Changes (2026-12-21)
 
-- REQ-LIVE-033：会话/上游卡片与详情 scoped 尾部合并全部在途行与所选窗口终态行；只按调用开始时间倒序，无在途优先/预留槽；在途不占终态上限；`unknown` 前 1s 显示等待终态并保留最后阶段。
+- REQ-LIVE-033：会话/上游卡片合并全部在途行与所选窗口终态行；详情 scoped 尾部合并全部在途行与固定实时尾部（`live.records`）及游标历史；均只按调用开始时间倒序，无在途优先/预留槽；在途不占终态上限；`unknown` 前 1s 显示等待终态并保留最后阶段。
 - REQ-LIVE-034：统一窗口选择器与各界面默认值；KPI/活动/会话卡片/路由/拒绝跟随；在途、5m 实时读数、工作集成员、亲和摘要、模型/错误、热图、实时记录与当前态不变；KPI 前一等长窗口对比、`All` 无基线；活动自动分桶；上游详情矩阵 5m + 所选窗口。
 - REQ-LIVE-035：读取 usage-rollup 新增的会话/上游/模型小时汇总与直方图；完整小时 rollup、当前/脏小时与 5m raw、`All` 全部 rollup + 当前 raw；保留期跟随 `USAGE_ROLLUP_RETENTION_DAYS`；逐条终态调用仍受原始保留期限制。
 - 变更项：REQ-LIVE-006 上游详情成员随窗口；REQ-LIVE-007 KPI 窗口与 rollup；REQ-LIVE-008 活动窗口与热图固定；REQ-LIVE-010 会话卡片统计/调用记录；REQ-LIVE-011/012 固定 5m；REQ-LIVE-013 路由窗口；REQ-LIVE-017 亲和 2s 与 core 上报 0.5s；REQ-LIVE-021 rollup 例外；REQ-LIVE-025 上游卡片；REQ-LIVE-026 亲和发布窗口 2s；REQ-LIVE-027 详情窗口统计与在途尾部；REQ-LIVE-028 上游详情窗口/矩阵/缓存率；REQ-LIVE-031/032 在途转终态原地更新与等待终态。

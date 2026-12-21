@@ -429,12 +429,12 @@ func (f *fakeQueries) Conversations(_ context.Context, filter store.Conversation
 	return store.ConversationPage{Conversations: append([]store.Conversation{}, f.conversations...), NextCursor: f.conversationNextCursor}, f.err
 }
 
-func TestConversationMembershipRequiresBothAffinityKeys(t *testing.T) {
+func TestConversationMembershipAllowsMissingDownstreamKey(t *testing.T) {
 	now := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
 	prompt := "prompt-only"
 	model := "model-only"
 	f := &fakeQueries{events: []store.LiveEvent{{RequestSummary: store.RequestSummary{
-		EventID: "evt", RequestID: "req", OccurredAt: now.Add(-time.Second), Outcome: "success",
+		EventID: "evt", RequestID: "req", OccurredAt: now.Add(-2 * time.Second), Outcome: "success",
 		PromptCacheKey: &prompt, DownstreamKeyID: nil, ResolvedModel: &model,
 	}}}}
 	h := NewHub(Options{Queries: f, Now: func() time.Time { return now }})
@@ -446,21 +446,36 @@ func TestConversationMembershipRequiresBothAffinityKeys(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := len(payload.(ConversationsPayload).Conversations); got != 0 {
-		t.Fatalf("conversations without downstream_key_id = %d, want 0", got)
+	out := payload.(ConversationsPayload)
+	if got := len(out.Conversations); got != 1 {
+		t.Fatalf("conversations without downstream_key_id = %d, want 1", got)
+	}
+	c := out.Conversations[0]
+	if c.DownstreamKeyID != nil || c.PromptCacheKey == nil || *c.PromptCacheKey != prompt {
+		t.Fatalf("prompt-only conversation = %+v", c)
+	}
+	if !c.FirstAt.Equal(now.Add(-2*time.Second)) || !c.LastAt.Equal(now.Add(-time.Second)) {
+		t.Fatalf("prompt-only first/last = %s/%s, want event/active times", c.FirstAt, c.LastAt)
 	}
 }
 
 func TestConversationActiveOnlyTimestampsUseStartedAt(t *testing.T) {
 	now := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
-	started := now.Add(-2 * time.Second)
+	firstStarted := now.Add(-5 * time.Second)
+	lastStarted := now.Add(-2 * time.Second)
 	prompt, downstream, model := "active-only", "downstream-active", "model-active"
 	f := &fakeQueries{}
 	h := NewHub(Options{Queries: f, Now: func() time.Time { return now }})
-	active := ActivePayload{Records: []cores.ActiveRecord{{
-		RequestID: "req-active-only", InstanceID: "core", Phase: "requesting",
-		StartedAt: started, PromptCacheKey: &prompt, DownstreamKeyID: &downstream, ResolvedModel: &model,
-	}}}
+	active := ActivePayload{Records: []cores.ActiveRecord{
+		{
+			RequestID: "req-active-only-1", InstanceID: "core", Phase: "requesting",
+			StartedAt: lastStarted, PromptCacheKey: &prompt, DownstreamKeyID: &downstream, ResolvedModel: &model,
+		},
+		{
+			RequestID: "req-active-only-2", InstanceID: "core", Phase: "requesting",
+			StartedAt: firstStarted, PromptCacheKey: &prompt, DownstreamKeyID: &downstream, ResolvedModel: &model,
+		},
+	}}
 	payload, uerr := h.buildConversations(context.Background(), ConversationsParams{Limit: 50, Sort: "last_invocation"}, active)
 	if uerr != nil {
 		t.Fatalf("conversations unavailable: %+v", uerr)
@@ -470,8 +485,8 @@ func TestConversationActiveOnlyTimestampsUseStartedAt(t *testing.T) {
 		t.Fatalf("conversations = %d, want 1", len(out.Conversations))
 	}
 	c := out.Conversations[0]
-	if c.FirstAt.IsZero() || c.LastAt.IsZero() || !c.FirstAt.Equal(started) || !c.LastAt.Equal(started) {
-		t.Fatalf("active-only first/last = %s/%s, want %s", c.FirstAt, c.LastAt, started)
+	if c.FirstAt.IsZero() || c.LastAt.IsZero() || !c.FirstAt.Equal(firstStarted) || !c.LastAt.Equal(lastStarted) {
+		t.Fatalf("active-only first/last = %s/%s, want %s/%s", c.FirstAt, c.LastAt, firstStarted, lastStarted)
 	}
 }
 
@@ -2778,9 +2793,14 @@ func TestUpstreamDetailNormalizesConversationPromptKeys(t *testing.T) {
 	if row.Requests != 2 || row.LastAt == nil || !row.LastAt.Equal(lastAt) {
 		t.Fatalf("normalized conversation counters = %+v", row)
 	}
-	if !reflect.DeepEqual(f.detailKeys, []store.AffinityKey{{DownstreamKeyID: "d1", PromptCacheKey: "p1"}}) {
+	if !reflect.DeepEqual(f.detailKeys, []store.AffinityKey{{DownstreamKeyID: "d1", PromptCacheKey: "  p1  "}}) {
 		t.Fatalf("latency keys = %+v", f.detailKeys)
 	}
+	if len(out.Metrics) != 1 || out.Metrics[0].Scope != "conversation" || out.Metrics[0].Key != row.Key {
+		t.Fatalf("normalized conversation metrics = %+v", out.Metrics)
+	}
+	checkUpstreamDetailWindow(t, "normalized m5", out.Metrics[0].M5, 120.5)
+	checkUpstreamDetailWindow(t, "normalized window", out.Metrics[0].Window, 130.5)
 }
 
 // Both sections page independently with an opaque cursor over their stable

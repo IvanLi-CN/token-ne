@@ -185,7 +185,7 @@ const upstreamDetailFrameHeadroom = 4096
 // metrics of that page's rows batched in one query. Membership and row totals
 // follow the selected window and are anchored to the requested upstream.
 func (h *Hub) buildUpstreamDetail(ctx context.Context, p UpstreamDetailParams, active ActivePayload) (any, error) {
-	now := h.now()
+	now := h.buildTime()
 	r := resolveWindow(p.Window, now)
 	snap := h.affinitySnapshotFor(ctx, now, active)
 	if snap == nil {
@@ -229,16 +229,19 @@ func (h *Hub) buildUpstreamDetailConversations(ctx context.Context, p UpstreamDe
 	}
 	out.WindowTruncated = out.WindowTruncated || moreWindow
 	normalizedRows := make([]store.UpstreamConversationRow, 0, len(rows))
+	rawPromptByKey := make(map[string]string, len(rows))
 	for _, row := range rows {
 		if row.DownstreamKeyID == "" {
 			continue
 		}
-		prompt, ok := normalizedPromptKey(&row.PromptCacheKey)
+		rawPrompt := row.PromptCacheKey
+		prompt, ok := normalizedPromptKey(&rawPrompt)
 		if !ok {
 			continue
 		}
 		row.PromptCacheKey = prompt
 		normalizedRows = append(normalizedRows, row)
+		rawPromptByKey[conversationDisplayKey(row.DownstreamKeyID, prompt)] = rawPrompt
 	}
 	rows = normalizedRows
 	byKey := make(map[string]store.UpstreamConversationRow, len(rows))
@@ -279,6 +282,7 @@ func (h *Hub) buildUpstreamDetailConversations(ctx context.Context, p UpstreamDe
 	}
 	out.Conversations = make([]UpstreamDetailConversation, 0, len(page))
 	keys := make([]store.AffinityKey, 0, len(page))
+	keyByDisplay := make(map[string]store.AffinityKey, len(page))
 	for _, member := range page {
 		downstream, prompt := member.downstream, member.prompt
 		row, ok := byKey[member.key]
@@ -306,7 +310,13 @@ func (h *Hub) buildUpstreamDetailConversations(ctx context.Context, p UpstreamDe
 			conversation.LastAt = row.LastOccurredAt
 		}
 		out.Conversations = append(out.Conversations, conversation)
-		keys = append(keys, store.AffinityKey{DownstreamKeyID: downstream, PromptCacheKey: prompt})
+		rawPrompt := prompt
+		if raw, ok := rawPromptByKey[member.key]; ok {
+			rawPrompt = raw
+		}
+		key := store.AffinityKey{DownstreamKeyID: downstream, PromptCacheKey: rawPrompt}
+		keys = append(keys, key)
+		keyByDisplay[member.key] = key
 	}
 	if len(page) == 0 {
 		return nil
@@ -316,7 +326,7 @@ func (h *Hub) buildUpstreamDetailConversations(ctx context.Context, p UpstreamDe
 		return err
 	}
 	for _, row := range out.Conversations {
-		key := store.AffinityKey{DownstreamKeyID: *row.DownstreamKeyID, PromptCacheKey: *row.PromptCacheKey}
+		key := keyByDisplay[row.Key]
 		pair := latency[key]
 		out.Metrics = append(out.Metrics, UpstreamDetailMetric{
 			Scope: "conversation", Key: row.Key,

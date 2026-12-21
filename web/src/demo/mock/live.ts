@@ -113,14 +113,21 @@ function makeConversations(
     const key = `${record.downstream_key_id ?? "none"}|${record.prompt_cache_key}`;
     groups.set(key, [...(groups.get(key) ?? []), record]);
   }
-  return [...groups.entries()].map(([key, rows]) => {
+  const conversations: LiveConversation[] = [];
+  for (const [key, rows] of groups) {
     const first = rows[0];
     const stats = rows
       .filter((row) => inDemoWindow(row.occurred_at, now, window))
       .sort((left, right) => Date.parse(right.occurred_at) - Date.parse(left.occurred_at));
+    // A conversation whose calls all fall outside the selected window is not
+    // a working-set member; keep it out instead of rendering a phantom row
+    // with zero requests and out-of-window timestamps.
+    if (stats.length === 0) continue;
+    const newest = stats[0];
+    const oldest = stats[stats.length - 1];
     const success = stats.filter((row) => row.outcome === "success");
     const total = stats.reduce((sum, row) => sum + (row.total_tokens ?? 0), 0);
-    return {
+    conversations.push({
       key,
       downstream_key_id: first.downstream_key_id ?? null,
       prompt_cache_key: first.prompt_cache_key ?? null,
@@ -143,12 +150,13 @@ function makeConversations(
       output_tokens: Math.round(total * 0.4),
       reasoning_tokens: 0,
       cost_usd: total * 0.0000021,
-      first_at: stats.at(-1)?.occurred_at ?? first.occurred_at,
-      last_at: stats[0]?.occurred_at ?? first.occurred_at,
+      first_at: oldest.occurred_at,
+      last_at: newest.occurred_at,
       recent: stats.slice(0, 4),
       sparkline: [],
-    };
-  });
+    });
+  }
+  return conversations;
 }
 
 function makeModels(records: LiveRecord[], now: number): LiveModelMetric[] {

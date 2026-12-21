@@ -125,12 +125,10 @@ export function useConversationAffinity({
     features.data?.find((feature) => feature.key === "routing.conversation_affinity")?.enabled ??
     true;
   const key = affinityKeyOf(downstreamKeyId, promptCacheKey);
-  const queryKey = key
-    ? [
-        ...queryKeys.conversationAffinity(key.downstream_key_id, key.prompt_cache_key),
-        window ?? "all",
-      ]
+  const baseKey = key
+    ? queryKeys.conversationAffinity(key.downstream_key_id, key.prompt_cache_key)
     : null;
+  const queryKey = baseKey ? [...baseKey, window ?? "all"] : null;
   const options = useAffinityOptions(upstreams.payload);
   const detail = useQuery({
     queryKey: queryKey ?? ["live", "affinity", "missing"],
@@ -146,8 +144,8 @@ export function useConversationAffinity({
   useAffinitySelection(detail.data, options, setSelected);
 
   const cache = (next: ConversationAffinityDetail) => {
-    if (queryKey) {
-      queryClient.setQueryData<ConversationAffinityDetail>(queryKey, (current) =>
+    if (baseKey) {
+      queryClient.setQueriesData<ConversationAffinityDetail>({ queryKey: baseKey }, (current) =>
         current?.usage ? { ...next, usage: current.usage } : next,
       );
     }

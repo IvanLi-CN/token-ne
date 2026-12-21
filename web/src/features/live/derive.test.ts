@@ -37,6 +37,18 @@ describe("activityBuckets", () => {
     expect(result.points.map((point) => point.bucket)).toEqual([bucket(5), bucket(15), bucket(25)]);
   });
 
+  it("keeps the first partial bucket for a rolling window", () => {
+    const points = [{ bucket: bucket(0), requests: 3 }];
+    const result = activityBuckets(
+      points,
+      Date.parse(bucket(0)) + 30 * MINUTE,
+      Date.parse(bucket(0)) + 2 * 60 * MINUTE,
+      60 * MINUTE,
+    );
+    expect(result.points.map((point) => point.bucket)).toEqual([bucket(0), bucket(60)]);
+    expect(result.points.map((point) => point.requests)).toEqual([3, 0]);
+  });
+
   it("fills a genuine five-minute gap with zero", () => {
     const points = [0, 5, 15].map((minute, index) => ({
       bucket: bucket(minute),

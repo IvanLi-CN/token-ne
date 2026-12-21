@@ -34,6 +34,9 @@ type Hub struct {
 	previous map[string]map[string]cores.ActiveRecord
 	missing  map[string]missingRecord
 	buildMu  sync.Mutex
+	// buildNow pins the clock for one refresh batch so every affinity topic
+	// reads the same snapshot and captured_at even when their phases differ.
+	buildNow time.Time
 	skipped  atomic.Uint64
 	probeMu  sync.Mutex
 	probes   map[string]ProbeView
@@ -43,6 +46,13 @@ type Hub struct {
 	// their per-topic refresh phases interleave.
 	affMu sync.Mutex
 	aff   *affinityTick
+}
+
+func (h *Hub) buildTime() time.Time {
+	if !h.buildNow.IsZero() {
+		return h.buildNow
+	}
+	return h.now()
 }
 
 type conn struct {
@@ -319,16 +329,19 @@ func (h *Hub) ensureTopic(ctx context.Context, s spec) (*topicState, *Unavailabl
 	}
 	h.mu.Unlock()
 
+	now := h.now()
+	h.buildNow = now
 	payload, uerr := h.build(ctx, s, h.Active())
+	h.buildNow = time.Time{}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if st.built {
 		// Preserve cursor continuity for any existing subscriber: a rebuild is
 		// just another payload, not a new stream.
-		h.publish(st, payload, uerr, h.now())
+		h.publish(st, payload, uerr, now)
 	} else {
 		st.built = true
-		st.lastBuilt = h.now()
+		st.lastBuilt = now
 		if uerr != nil {
 			st.errCode, st.errMsg = uerr.Code, uerr.Message
 		} else if len(payload) > h.opts.MaxFrameBytes {
@@ -347,21 +360,41 @@ func (h *Hub) refresh(ctx context.Context) {
 	now := h.now()
 	h.mu.Lock()
 	due := make([]*topicState, 0, len(h.topics))
+	includeAffinity := false
 	for _, st := range h.topics {
 		if st.subs == 0 || !st.built {
 			continue
 		}
 		if now.Sub(st.lastBuilt) >= refreshInterval(st.spec.Name) {
 			due = append(due, st)
+			includeAffinity = includeAffinity || isAffinityTopic(st.spec.Name)
+		}
+	}
+	if includeAffinity {
+		dueKeys := make(map[string]bool, len(due))
+		for _, st := range due {
+			dueKeys[st.key] = true
+		}
+		for key, st := range h.topics {
+			if st.subs > 0 && st.built && isAffinityTopic(st.spec.Name) && !dueKeys[key] {
+				due = append(due, st)
+			}
 		}
 	}
 	h.mu.Unlock()
+	if len(due) == 0 {
+		return
+	}
+	h.buildMu.Lock()
+	defer h.buildMu.Unlock()
+	h.buildNow = now
+	defer func() { h.buildNow = time.Time{} }()
 
 	for _, st := range due {
 		payload, uerr := h.build(ctx, st.spec, h.Active())
 		h.mu.Lock()
 		if current := h.topics[st.key]; current == st {
-			h.publish(st, payload, uerr, h.now())
+			h.publish(st, payload, uerr, now)
 		}
 		h.mu.Unlock()
 	}

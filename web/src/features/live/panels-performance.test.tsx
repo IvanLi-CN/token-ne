@@ -246,6 +246,36 @@ describe("upstream card usage", () => {
     expect(screen.queryByText("最近 5 分钟没有调用")).toBeNull();
   });
 
+  it("keeps the unavailable recent marker when an active row exists", async () => {
+    await openUpstreamGrid(
+      mockLive({
+        "live.conversations": {
+          conversations: [conversation()],
+          has_more: false,
+          captured_at: TICK,
+        },
+        "live.upstreams": {
+          upstreams: [upstream({ usage, recent: null })],
+          captured_at: TICK,
+        },
+        "live.active": {
+          records: [
+            {
+              request_id: "req-inflight-unavailable",
+              instance_id: "core-1",
+              upstream_id: "up-1",
+              phase: "responding",
+              started_at: new Date(Date.parse(TICK) - 500).toISOString(),
+            },
+          ],
+        },
+      }),
+    );
+    expect(await screen.findByText("上游一号")).toBeTruthy();
+    expect(screen.getByText("调用记录不可用")).toBeTruthy();
+    expect(document.querySelector(".live-upstream-call.is-inflight")).not.toBeNull();
+  });
+
   it("keeps sub-cent costs visible instead of rounding to $0.00", async () => {
     await openUpstreamGrid(
       cardLive(

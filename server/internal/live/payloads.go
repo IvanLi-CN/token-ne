@@ -79,7 +79,7 @@ type SummaryBounds struct {
 }
 
 func (h *Hub) buildSummary(ctx context.Context, p SummaryParams, active ActivePayload) (any, error) {
-	now := h.now()
+	now := h.buildTime()
 	zone, _, err := h.opts.Zone(ctx)
 	if err != nil {
 		return nil, err
@@ -219,7 +219,7 @@ type RecordsPayload struct {
 }
 
 func (h *Hub) buildRecords(ctx context.Context, p RecordsParams) (any, error) {
-	now := h.now()
+	now := h.buildTime()
 	f := store.RequestFilter{
 		UsageRange:     store.UsageRange{From: now.Add(-5 * time.Minute), To: now, Source: p.Filters.Source},
 		Models:         []string(p.Filters.Model),
@@ -291,7 +291,7 @@ type ConversationsPayload struct {
 }
 
 func (h *Hub) buildConversations(ctx context.Context, p ConversationsParams, active ActivePayload) (any, error) {
-	now := h.now()
+	now := h.buildTime()
 	r := resolveWindow(p.Window, now)
 	from := now.Add(-5 * time.Minute)
 	events, err := h.q.LiveEvents(ctx, from, now, workingSetEventLimit+1)
@@ -317,21 +317,24 @@ func (h *Hub) buildConversations(ctx context.Context, p ConversationsParams, act
 	}
 	for _, e := range events {
 		prompt, ok := normalizedPromptKey(e.PromptCacheKey)
-		if !ok || e.DownstreamKeyID == nil {
+		if !ok {
 			continue
 		}
 		key := conversationKey(e.DownstreamKeyID, &prompt, e.RequestID)
-		get(key, e.DownstreamKeyID, &prompt)
+		a := get(key, e.DownstreamKeyID, &prompt)
+		if !e.OccurredAt.IsZero() {
+			touch(&a.firstEvent, &a.lastEvent, e.OccurredAt)
+		}
 	}
 	for _, r := range active.Records {
 		prompt, ok := normalizedPromptKey(r.PromptCacheKey)
-		if !ok || r.DownstreamKeyID == nil {
+		if !ok {
 			continue
 		}
 		key := conversationKey(r.DownstreamKeyID, &prompt, r.RequestID)
 		a := get(key, r.DownstreamKeyID, &prompt)
-		if !r.StartedAt.IsZero() && r.StartedAt.After(a.lastActive) {
-			a.lastActive = r.StartedAt
+		if !r.StartedAt.IsZero() {
+			touch(&a.firstActive, &a.lastActive, r.StartedAt)
 		}
 	}
 	keys := make([]store.AffinityKey, 0, len(members))
@@ -378,14 +381,22 @@ func (h *Hub) buildConversations(ctx context.Context, p ConversationsParams, act
 		if u.LastOccurredAt != nil {
 			lastAt = *u.LastOccurredAt
 		}
-		// An in-flight-only conversation has no terminal row in the selected
-		// window yet; keep its first/last timestamps real instead of emitting
-		// Go's zero time.
+		// A conversation with no selected-window usage (for example an
+		// in-flight-only conversation or one without a downstream key) falls
+		// back to the working-set timestamps so first_at/last_at stay real.
 		if firstAt.IsZero() {
-			firstAt = m.lastActive
+			for _, at := range []time.Time{m.firstEvent, m.firstActive, m.lastActive} {
+				if !at.IsZero() && (firstAt.IsZero() || at.Before(firstAt)) {
+					firstAt = at
+				}
+			}
 		}
 		if lastAt.IsZero() {
-			lastAt = m.lastActive
+			for _, at := range []time.Time{m.lastEvent, m.lastActive, m.firstActive} {
+				if at.After(lastAt) {
+					lastAt = at
+				}
+			}
 		}
 		sortLast := lastAt
 		if m.lastActive.After(sortLast) {
@@ -455,7 +466,10 @@ func (h *Hub) buildConversations(ctx context.Context, p ConversationsParams, act
 type conversationMember struct {
 	key                string
 	downstream, prompt *string
+	firstActive        time.Time
 	lastActive         time.Time
+	firstEvent         time.Time
+	lastEvent          time.Time
 }
 
 func normalizedPromptKey(value *string) (string, bool) {

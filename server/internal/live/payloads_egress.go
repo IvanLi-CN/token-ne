@@ -52,7 +52,7 @@ type EgressPayload struct {
 }
 
 func (h *Hub) buildEgress(ctx context.Context) (any, error) {
-	now := h.now()
+	now := h.buildTime()
 	profiles, err := h.q.EgressProxies(ctx)
 	if err != nil {
 		return nil, err
@@ -334,7 +334,7 @@ const maxUpstreamRecent = 4
 // affinity snapshot — the same instance live.conversations reads — so a
 // conversation that is only in flight still counts for its upstream.
 func (h *Hub) buildUpstreams(ctx context.Context, p UpstreamsParams, active ActivePayload) (any, error) {
-	now := h.now()
+	now := h.buildTime()
 	r := resolveWindow(p.Window, now)
 	snap := h.affinitySnapshotFor(ctx, now, active)
 	counts := snap.upstreamCounts()
@@ -651,7 +651,7 @@ func reportedState(i store.LiveInstance, reported map[string]ActiveInstance) str
 }
 
 func (h *Hub) buildSystem(ctx context.Context, active ActivePayload) (any, error) {
-	now := h.now()
+	now := h.buildTime()
 	instances, err := h.q.LiveInstances(ctx)
 	if err != nil {
 		return nil, err
