@@ -23,6 +23,12 @@ import { routeIdIsValid } from "../live/conversation-detail";
 import { conversationDetailPath } from "../live/detail-paths";
 import { ScopedRecords } from "../live/scoped-records";
 import { LiveSection, TopicGate } from "../live/ui";
+import {
+  type LiveWindow,
+  liveWindowLabel,
+  readLiveWindow,
+  WindowSelector,
+} from "../live/window-selector";
 import { displayMoney, displayMs, displayNumber, displayTime } from "../overview/usage";
 import { requestsApi } from "../requests/api";
 import { requestDetailPath } from "../requests/detail-path";
@@ -174,15 +180,42 @@ function ConversationCell({ row }: { row: UpstreamDetailConversation }) {
 
 function conversationColumns(
   index: Map<string, UpstreamDetailMetrics>,
+  window: LiveWindow,
 ): Column<UpstreamDetailConversation>[] {
+  const windowLabel = liveWindowLabel(window);
+  const metricColumns: Column<UpstreamDetailConversation>[] =
+    window === "5m"
+      ? [
+          {
+            key: "window",
+            header: "最近 5 分钟",
+            cell: (row) => (
+              <MetricCell latency={index.get(metricsKey("conversation", row.key))?.m5} />
+            ),
+          },
+        ]
+      : [
+          {
+            key: "m5",
+            header: "最近 5 分钟",
+            cell: (row) => (
+              <MetricCell latency={index.get(metricsKey("conversation", row.key))?.m5} />
+            ),
+          },
+          {
+            key: "window",
+            header: `所选窗口（${windowLabel}）`,
+            cell: (row) => (
+              <MetricCell latency={index.get(metricsKey("conversation", row.key))?.window} />
+            ),
+          },
+        ];
   return [
     { key: "conversation", header: "会话", cell: (row) => <ConversationCell row={row} /> },
     {
       key: "models",
       header: "模型",
       cell: (row) => {
-        // The list length varies per row; clamped to one line for the same
-        // fixed-row-height reason as the conversation cell, full list in the tooltip.
         const models = (row.models ?? []).join("、");
         return models ? (
           <Tooltip content={models}>
@@ -207,47 +240,86 @@ function conversationColumns(
         </>
       ),
     },
-    { key: "tokens", header: "Token", cell: (row) => displayNumber(row.total_tokens) },
+    {
+      key: "tokens",
+      header: "Token",
+      cell: (row) => (
+        <>
+          {displayNumber(row.total_tokens)}
+          <span className="muted">
+            {" "}
+            缓存率{" "}
+            {(row.input_tokens_paired ?? 0) > 0
+              ? `${(((row.cached_input_tokens_paired ?? 0) / (row.input_tokens_paired ?? 1)) * 100).toFixed(1)}%`
+              : "—"}
+          </span>
+        </>
+      ),
+    },
     { key: "cost", header: "费用", cell: (row) => displayMoney(row.cost_usd) },
     {
       key: "last",
       header: "最近调用",
       cell: (row) => (row.last_at ? displayTime(row.last_at) : "—"),
     },
-    {
-      key: "m5",
-      header: "最近 5 分钟",
-      cell: (row) => <MetricCell latency={index.get(metricsKey("conversation", row.key))?.m5} />,
-    },
-    {
-      key: "today",
-      header: "今日",
-      cell: (row) => <MetricCell latency={index.get(metricsKey("conversation", row.key))?.today} />,
-    },
+    ...metricColumns,
   ];
 }
 
-function modelColumns(index: Map<string, UpstreamDetailMetrics>): Column<UpstreamDetailModel>[] {
+function modelColumns(
+  index: Map<string, UpstreamDetailMetrics>,
+  window: LiveWindow,
+): Column<UpstreamDetailModel>[] {
+  const windowLabel = liveWindowLabel(window);
+  const metricColumns: Column<UpstreamDetailModel>[] =
+    window === "5m"
+      ? [
+          {
+            key: "window",
+            header: "最近 5 分钟",
+            cell: (row) => <MetricCell latency={index.get(metricsKey("model", row.model))?.m5} />,
+          },
+        ]
+      : [
+          {
+            key: "m5",
+            header: "最近 5 分钟",
+            cell: (row) => <MetricCell latency={index.get(metricsKey("model", row.model))?.m5} />,
+          },
+          {
+            key: "window",
+            header: `所选窗口（${windowLabel}）`,
+            cell: (row) => (
+              <MetricCell latency={index.get(metricsKey("model", row.model))?.window} />
+            ),
+          },
+        ];
   return [
     { key: "model", header: "模型", cell: (row) => <span className="live-mono">{row.model}</span> },
     { key: "requests", header: "请求", cell: (row) => displayNumber(row.requests) },
-    { key: "tokens", header: "Token", cell: (row) => displayNumber(row.total_tokens) },
+    {
+      key: "tokens",
+      header: "Token",
+      cell: (row) => (
+        <>
+          {displayNumber(row.total_tokens)}
+          <span className="muted">
+            {" "}
+            缓存率{" "}
+            {(row.input_tokens_paired ?? 0) > 0
+              ? `${(((row.cached_input_tokens_paired ?? 0) / (row.input_tokens_paired ?? 1)) * 100).toFixed(1)}%`
+              : "—"}
+          </span>
+        </>
+      ),
+    },
     { key: "cost", header: "费用", cell: (row) => displayMoney(row.cost_usd) },
     {
       key: "last",
       header: "最近调用",
       cell: (row) => (row.last_at ? displayTime(row.last_at) : "—"),
     },
-    {
-      key: "m5",
-      header: "最近 5 分钟",
-      cell: (row) => <MetricCell latency={index.get(metricsKey("model", row.model))?.m5} />,
-    },
-    {
-      key: "today",
-      header: "今日",
-      cell: (row) => <MetricCell latency={index.get(metricsKey("model", row.model))?.today} />,
-    },
+    ...metricColumns,
   ];
 }
 
@@ -344,6 +416,19 @@ export default function UpstreamDetailPage() {
   const upstreamId = params.upstream_id ?? "";
   const [listLimit, setListLimit] = useState<20 | 50 | 100>(20);
   const [recordsLimit, setRecordsLimit] = useState<20 | 50 | 100>(50);
+  const [searchParams, setSearchParams] = useSearchParams();
+  const window = readLiveWindow(searchParams, "window", "24h");
+  const setWindow = (next: LiveWindow) => {
+    setSearchParams(
+      (current) => {
+        const params = new URLSearchParams(current);
+        if (next === "24h") params.delete("window");
+        else params.set("window", next);
+        return params;
+      },
+      { replace: true },
+    );
+  };
   const upstreams = useQuery({
     queryKey: queryKeys.upstreams,
     queryFn: ({ signal }) => upstreamsApi.list(signal),
@@ -424,7 +509,7 @@ export default function UpstreamDetailPage() {
               ? " · 轨迹按请求去重；经过口径包含未终态落到该上游的尝试"
               : section === "settings"
                 ? " · 修改保存后下一轮配置快照生效；API Key 只写不读"
-                : " · 对话与模型只覆盖最近 5 分钟工作集，指标只统计实际落到该上游的调用"}
+                : ` · 对话与模型成员由所选窗口（${liveWindowLabel(window)}）决定，指标只统计实际落到该上游的调用`}
         </p>
         {section === "settings" ? (
           <UpstreamSettingsSection
@@ -439,9 +524,11 @@ export default function UpstreamDetailPage() {
           />
         ) : (
           <UpstreamDetailChannel
-            key={`${upstreamId}|${listLimit}`}
+            key={`${upstreamId}|${listLimit}|${window}`}
             upstreamId={upstreamId}
             section={section}
+            window={window}
+            onWindow={setWindow}
             limit={listLimit}
             onLimit={setListLimit}
             recordsLimit={recordsLimit}
@@ -502,6 +589,8 @@ type UpstreamLiveTab = Exclude<UpstreamDetailTab, "settings">;
 function UpstreamDetailChannel({
   upstreamId,
   section,
+  window,
+  onWindow,
   limit,
   onLimit,
   recordsLimit,
@@ -510,6 +599,8 @@ function UpstreamDetailChannel({
 }: {
   upstreamId: string;
   section: UpstreamLiveTab;
+  window: LiveWindow;
+  onWindow: (next: LiveWindow) => void;
   limit: 20 | 50 | 100;
   onLimit: (next: 20 | 50 | 100) => void;
   recordsLimit: 20 | 50 | 100;
@@ -523,12 +614,14 @@ function UpstreamDetailChannel({
   const topicSection: UpstreamDetailSection = section === "models" ? "models" : "conversations";
   const cursor = cursors[topicSection];
   const topics: LiveTopicSpec[] = [
+    { name: "live.active" },
     {
       name: "live.upstream-detail",
       params: {
         upstream_id: upstreamId,
         section: topicSection,
         limit,
+        window,
         ...(cursor ? { cursor } : {}),
       },
     },
@@ -543,6 +636,8 @@ function UpstreamDetailChannel({
         <UpstreamDetailSections
           upstreamId={upstreamId}
           section={section}
+          window={window}
+          onWindow={onWindow}
           cursors={cursors}
           listLimit={limit}
           onListLimit={onLimit}
@@ -563,6 +658,8 @@ function UpstreamDetailChannel({
 function UpstreamDetailSections({
   upstreamId,
   section,
+  window,
+  onWindow,
   cursors,
   listLimit,
   onListLimit,
@@ -572,6 +669,8 @@ function UpstreamDetailSections({
 }: {
   upstreamId: string;
   section: UpstreamLiveTab;
+  window: LiveWindow;
+  onWindow: (next: LiveWindow) => void;
   cursors: Record<UpstreamDetailSection, string | null>;
   listLimit: 20 | 50 | 100;
   onListLimit: (next: 20 | 50 | 100) => void;
@@ -638,10 +737,10 @@ function UpstreamDetailSections({
     [collection.models],
   );
   const conversationColumnList = useMemo(
-    () => conversationColumns(conversationMetrics),
-    [conversationMetrics],
+    () => conversationColumns(conversationMetrics, window),
+    [conversationMetrics, window],
   );
-  const modelColumnList = useMemo(() => modelColumns(modelMetrics), [modelMetrics]);
+  const modelColumnList = useMemo(() => modelColumns(modelMetrics, window), [modelMetrics, window]);
   const loadHistory = useCallback(
     (cursor: string | null, signal: AbortSignal, limit: number) =>
       requestsApi.list({ upstream: [upstreamId] }, cursor, signal, limit).then((result) => ({
@@ -662,6 +761,7 @@ function UpstreamDetailSections({
         limit={recordsLimit}
         onLimit={onRecordsLimit}
         matches={matchesUpstream}
+        matchesActive={(record) => record.upstream_id === upstreamId}
         loadHistory={loadHistory}
         title="记录"
         description="该上游的 scoped 历史与实时尾部；首屏 50 条，游标加载更早。"
@@ -681,11 +781,12 @@ function UpstreamDetailSections({
       title={isModels ? "模型" : "对话"}
       description={
         isModels
-          ? "模型取最近 5 分钟工作集里以该上游为有效目标的会话所涉及的模型；聚合只统计实际落到该上游的调用。"
-          : "对话一行一个会话；成员来自最近 5 分钟工作集亲和快照，聚合只统计实际落到该上游的调用。"
+          ? "模型成员由所选统计窗口决定；聚合只统计实际落到该上游的调用。"
+          : "对话一行一个会话；成员由所选统计窗口决定，聚合只统计实际落到该上游的调用。"
       }
       controls={
         <div className="flex flex-wrap items-center gap-2">
+          <WindowSelector label="上游统计窗口" value={window} onChange={onWindow} />
           <SegmentedSwitch label="每页条数" className="segmented-switch">
             {([20, 50, 100] as const).map((value) => (
               <button
@@ -699,8 +800,8 @@ function UpstreamDetailSections({
             ))}
           </SegmentedSwitch>
           <StatusBadge tone="neutral">{rows} 行</StatusBadge>
-          {detail.payload?.working_set_truncated ? (
-            <StatusBadge tone="warning">工作集不完整</StatusBadge>
+          {detail.payload?.window_truncated ? (
+            <StatusBadge tone="warning">窗口成员不完整</StatusBadge>
           ) : null}
           {detail.payload?.truncated ? (
             <StatusBadge tone="warning">已截断 {detail.payload.truncated} 行</StatusBadge>
@@ -731,7 +832,7 @@ function UpstreamDetailSections({
               rows={modelRows}
               rowKey={(row) => row.model}
               emptyTitle="该上游最近没有模型活动"
-              emptyDescription="成员来自最近 5 分钟工作集亲和快照；绑定到该上游但没有实际调用的模型会显示 0 或 —。"
+              emptyDescription="成员由所选统计窗口决定；绑定到该上游但没有实际调用的模型会显示 0 或 —。"
               virtualization={{ rowHeight: 81 }}
             />
           ) : (
@@ -742,7 +843,7 @@ function UpstreamDetailSections({
               rows={conversationRows}
               rowKey={(row) => row.key}
               emptyTitle="该上游最近没有目标会话"
-              emptyDescription="成员来自最近 5 分钟工作集亲和快照；绑定到该上游但没有实际调用的会话会显示 0 或 —。"
+              emptyDescription="成员由所选统计窗口决定；绑定到该上游但没有实际调用的会话会显示 0 或 —。"
               virtualization={{ rowHeight: 81 }}
             />
           )}

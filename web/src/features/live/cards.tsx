@@ -12,8 +12,6 @@ import {
   Gauge,
   MoreVertical,
   Network,
-  Radio,
-  Send,
   Timer,
   Zap,
 } from "lucide-react";
@@ -25,7 +23,9 @@ import { displayMoney, displayNumber } from "../overview/usage";
 import { outcomeLabel, outcomeTone } from "../requests/api";
 import { upstreamDetailPath, upstreamDetailSourceState } from "../upstreams/paths";
 import { AdaptiveValue } from "./adaptive-value";
+import { useLiveTopic } from "./context";
 import type {
+  ActiveRecord,
   LiveConversation,
   LiveRecord,
   LiveUpstreamCard,
@@ -34,6 +34,8 @@ import type {
 import { ConversationAffinitySummary } from "./conversation-affinity-summary";
 import { conversationDetailPath } from "./detail-paths";
 import { egressPoolLabel, egressPoolTone } from "./format";
+import { activeElapsedMs } from "./records-stream";
+import { inflightStatus, type UnknownTracker, useUnknownSince } from "./use-unknown-since";
 
 /* */
 /* Shared readouts: the compact time, latency and token shapes the      */
@@ -221,24 +223,124 @@ function TokenBreakdown({ conversation }: { conversation: LiveConversation }) {
   );
 }
 
-/** The three slots the card always shows, newest first. */
-const CONVERSATION_SLOTS = [
-  { kind: "current", empty: "当前没有调用" },
-  { kind: "previous", empty: "暂无上一条调用" },
-  { kind: "earlier", empty: "暂无更早调用" },
-] as const;
+type CallRow<T> =
+  | { kind: "inflight"; key: string; identity: string; record: ActiveRecord }
+  | { kind: "terminal"; key: string; identity: string; record: T };
 
-function ConversationSlot({ record, empty }: { record: LiveRecord | undefined; empty: string }) {
-  if (!record) {
+function activeStartMs(record: ActiveRecord): number {
+  if (!record.started_at) return 0;
+  const at = Date.parse(record.started_at);
+  return Number.isNaN(at) ? 0 : at;
+}
+
+function terminalStartMs(record: { occurred_at: string; duration_ms?: number | null }): number {
+  const at = Date.parse(record.occurred_at);
+  if (Number.isNaN(at)) return 0;
+  const duration = record.duration_ms;
+  return typeof duration === "number" && Number.isFinite(duration) && duration > 0
+    ? at - duration
+    : at;
+}
+
+function mergeCallRows<
+  T extends {
+    event_id: string;
+    request_id: string;
+    occurred_at: string;
+    duration_ms?: number | null;
+  },
+>(
+  active: readonly ActiveRecord[],
+  terminal: readonly T[],
+  matchActive: (record: ActiveRecord) => boolean,
+  matchTerminal: (record: T) => boolean,
+  terminalLimit: number,
+): CallRow<T>[] {
+  const terminalRows: CallRow<T>[] = [];
+  const seenTerminal = new Set<string>();
+  for (const record of terminal) {
+    if (!matchTerminal(record)) continue;
+    const identity = record.request_id || record.event_id;
+    if (seenTerminal.has(identity)) continue;
+    seenTerminal.add(identity);
+    terminalRows.push({
+      kind: "terminal",
+      key: `terminal:${record.event_id}`,
+      identity,
+      record,
+    });
+    if (terminalRows.length >= terminalLimit) break;
+  }
+  const inflightRows: CallRow<T>[] = active
+    .filter((record) => matchActive(record) && !seenTerminal.has(record.request_id))
+    .map((record) => ({
+      kind: "inflight" as const,
+      key: `inflight:${record.request_id}`,
+      identity: record.request_id,
+      record,
+    }));
+  return [...inflightRows, ...terminalRows].sort((left, right) => {
+    const leftAt =
+      left.kind === "inflight" ? activeStartMs(left.record) : terminalStartMs(left.record);
+    const rightAt =
+      right.kind === "inflight" ? activeStartMs(right.record) : terminalStartMs(right.record);
+    const byTime = rightAt - leftAt;
+    return byTime !== 0 ? byTime : left.identity.localeCompare(right.identity);
+  });
+}
+
+function ConversationSlot({ row, tracker }: { row: CallRow<LiveRecord>; tracker: UnknownTracker }) {
+  if (row.kind === "inflight") {
+    const record = row.record;
+    const status = inflightStatus(record, tracker);
+    const model = record.resolved_model ?? record.requested_model ?? "—";
+    const elapsed = record.unknown ? null : activeElapsedMs(record, tracker.now);
     return (
-      <div className="live-conv-slot is-empty">
-        <span className="live-conv-slot-empty">
-          <Clock size={14} aria-hidden="true" />
-          {empty}
-        </span>
+      <div className="live-conv-slot is-inflight">
+        <div className="live-slot-top">
+          <time className="live-slot-time live-mono" dateTime={record.started_at ?? undefined}>
+            {record.started_at ? timeOfDay(record.started_at) : "—"}
+          </time>
+          <span className="live-slot-model" title={model}>
+            {model}
+          </span>
+          <span className="live-slot-readings">
+            <span className="live-chip">{status.label}</span>
+            <span className="live-latency">
+              <Timer size={13} aria-hidden="true" />
+              <span className="sr-only">已耗时 </span>
+              {durationLabel(elapsed)}
+            </span>
+          </span>
+        </div>
+        <div className="live-slot-bottom">
+          <span className="live-slot-upstream" title={record.upstream_id ?? "待分配"}>
+            {record.upstream_id ?? "待分配"}
+          </span>
+          <span className="live-usage-summary">
+            <span className="live-mono">{record.request_id}</span>
+            <span className="live-sep" aria-hidden="true">
+              ·
+            </span>
+            <span>TTFT {ttftLabel(record.ttft_ms)}</span>
+            <span className="live-sep" aria-hidden="true">
+              ·
+            </span>
+            <span>尝试 {displayNumber(record.attempt_count)}</span>
+            <span className="live-sep" aria-hidden="true">
+              ·
+            </span>
+            <span>Token —</span>
+            <span className="live-sep" aria-hidden="true">
+              ·
+            </span>
+            <span>费用 —</span>
+          </span>
+        </div>
       </div>
     );
   }
+  const record = row.record;
   const model = record.resolved_model ?? record.requested_model ?? "—";
   const endpoint = endpointLabel(record.endpoint);
   const upstream = record.upstream_name ?? record.upstream_id ?? "未知上游";
@@ -291,7 +393,41 @@ export function ConversationCard({
   const [moreOpen, setMoreOpen] = useState(false);
   const [copyState, setCopyState] = useState<"idle" | "copied" | "failed">("idle");
   const moreRef = useRef<HTMLButtonElement>(null);
-  const recent = conversation.recent;
+  const recent = conversation.recent ?? [];
+  const hasRecent = conversation.recent !== undefined;
+  const activeTopic = useLiveTopic("live.active");
+  const activeRecords = activeTopic.payload?.records ?? [];
+  const tracker = useUnknownSince(activeRecords);
+  const matchesActive = (record: ActiveRecord) =>
+    record.downstream_key_id === (conversation.downstream_key_id ?? null) &&
+    record.prompt_cache_key === (conversation.prompt_cache_key ?? null);
+  const matchesTerminal = (record: LiveRecord) =>
+    record.downstream_key_id === (conversation.downstream_key_id ?? null) &&
+    record.prompt_cache_key === (conversation.prompt_cache_key ?? null);
+  const matchingActive = activeRecords.filter(matchesActive);
+  const inflightCount = matchingActive.filter((record) => !record.unknown).length;
+  const inflightPhases = matchingActive.reduce(
+    (counts, record) => {
+      if (record.unknown) return counts;
+      const phase = record.phase ?? "requesting";
+      counts[phase] = (counts[phase] ?? 0) + 1;
+      return counts;
+    },
+    {} as Record<string, number>,
+  );
+  const callRows = mergeCallRows(matchingActive, recent, matchesActive, matchesTerminal, 3);
+  const lastActivityMs = Math.max(
+    ...matchingActive.map((record) => activeStartMs(record)),
+    ...recent.map((record) => {
+      const at = Date.parse(record.occurred_at);
+      return Number.isNaN(at) ? 0 : at;
+    }),
+    conversation.last_at ? Date.parse(conversation.last_at) || 0 : 0,
+  );
+  const lastActivityAt =
+    Number.isFinite(lastActivityMs) && lastActivityMs > 0
+      ? new Date(lastActivityMs).toISOString()
+      : null;
   const detailPath = conversationDetailPath(conversation);
   const detailHref = detailPath ? `${detailPath}${detailSearch}` : null;
   const promptCacheKey = conversation.prompt_cache_key ?? null;
@@ -360,8 +496,18 @@ export function ConversationCard({
           </div>
         </div>
         <div className="relative z-10 live-conv-head-right">
-          <time className="live-conv-stamp live-mono" dateTime={conversation.last_at}>
-            {conversation.last_at ? dateTimeShort(conversation.last_at) : "—"}
+          {inflightCount > 0 ? (
+            <Tooltip
+              content={`排队中 ${inflightPhases.queued ?? 0} · 请求上游 ${inflightPhases.requesting ?? 0} · 响应中 ${inflightPhases.responding ?? 0}`}
+            >
+              <span className="live-metric-inline is-secondary">
+                <strong className="live-mono">{inflightCount}</strong>
+                <span className="live-metric-unit">在途</span>
+              </span>
+            </Tooltip>
+          ) : null}
+          <time className="live-conv-stamp live-mono" dateTime={lastActivityAt ?? undefined}>
+            {lastActivityAt ? dateTimeShort(lastActivityAt) : "—"}
           </time>
           <span
             className={`live-status-icon is-${failed ? "warning" : "success"}`}
@@ -430,9 +576,11 @@ export function ConversationCard({
           <dt>请求</dt>
           <dd>
             <span className="live-summary-value live-mono">{conversation.requests}</span>
-            {conversation.failure_requests > 0 ? (
-              <span className="live-summary-fail">失败 {conversation.failure_requests}</span>
-            ) : null}
+            <span
+              className={conversation.failure_requests > 0 ? "live-summary-fail" : "muted text-xs"}
+            >
+              成功 {conversation.success_requests} · 失败 {conversation.failure_requests}
+            </span>
           </dd>
         </div>
         <div className="live-summary-cell">
@@ -443,6 +591,13 @@ export function ConversationCard({
                 <AdaptiveValue value={conversation.total_tokens} tooltip={false} />
               </span>
             </Tooltip>
+            <span className="muted text-xs">
+              缓存率{" "}
+              {hitRateLabel(
+                conversation.input_tokens_paired,
+                conversation.cached_input_tokens_paired,
+              ) ?? "—"}
+            </span>
           </dd>
         </div>
         <div className="live-summary-cell">
@@ -451,16 +606,26 @@ export function ConversationCard({
             <span className="live-summary-value live-mono">
               {displayMoney(conversation.cost_usd, 4)}
             </span>
+            {(conversation.cost_known_requests ?? 0) > 0 ? (
+              <span className="muted text-xs">已知成本 {conversation.cost_known_requests} 条</span>
+            ) : null}
           </dd>
         </div>
       </dl>
-      {recent === undefined ? null : (
-        <section className="live-conv-slots" aria-label="最近调用槽">
-          {CONVERSATION_SLOTS.map((slot, index) => (
-            <ConversationSlot key={slot.kind} record={recent[index]} empty={slot.empty} />
-          ))}
+      {hasRecent || callRows.length > 0 ? (
+        <section className="live-conv-slots" aria-label="调用记录">
+          {callRows.length === 0 ? (
+            <div className="live-conv-slot is-empty">
+              <span className="live-conv-slot-empty">
+                <Clock size={14} aria-hidden="true" />
+                当前没有调用
+              </span>
+            </div>
+          ) : (
+            callRows.map((row) => <ConversationSlot key={row.key} row={row} tracker={tracker} />)
+          )}
         </section>
-      )}
+      ) : null}
     </article>
   );
 }
@@ -480,13 +645,6 @@ export function statusText(status: string, inferred: boolean): string {
 /* */
 /* Upstream live card                                                  */
 /* */
-
-const INFLIGHT_PHASES = [
-  { key: "queued", label: "排队中", tone: "warning", icon: Clock },
-  { key: "requesting", label: "请求中", tone: "primary", icon: Send },
-  { key: "responding", label: "响应中", tone: "secondary", icon: Radio },
-  { key: "unknown", label: "未知", tone: "neutral", icon: CircleAlert },
-] as const;
 
 function UpstreamRecentRow({ row }: { row: LiveUpstreamRecentInvocation }) {
   const model = row.resolved_model ?? row.requested_model ?? row.upstream_model ?? "—";
@@ -536,6 +694,63 @@ function UpstreamRecentRow({ row }: { row: LiveUpstreamRecentInvocation }) {
   );
 }
 
+function UpstreamInflightRow({
+  record,
+  tracker,
+}: {
+  record: ActiveRecord;
+  tracker: UnknownTracker;
+}) {
+  const status = inflightStatus(record, tracker);
+  const model = record.resolved_model ?? record.requested_model ?? "—";
+  const elapsed = record.unknown ? null : activeElapsedMs(record, tracker.now);
+  return (
+    <div className="live-upstream-call is-inflight">
+      <div className="live-upstream-call-top">
+        <span className="live-upstream-call-id live-mono" title={record.request_id}>
+          {record.request_id}
+        </span>
+        <span className="live-chip">{status.label}</span>
+        <span className="live-latency">
+          <Timer size={13} aria-hidden="true" />
+          <span className="sr-only">已耗时 </span>
+          {durationLabel(elapsed)}
+        </span>
+      </div>
+      <div className="live-upstream-call-bottom">
+        <span className="live-upstream-call-meta">
+          <time dateTime={record.started_at ?? undefined}>
+            {record.started_at ? dateTimeShort(record.started_at) : "—"}
+          </time>
+          <span className="live-sep" aria-hidden="true">
+            ·
+          </span>
+          <span className="live-mono">{model}</span>
+          <span className="live-sep" aria-hidden="true">
+            ·
+          </span>
+          <span className="live-mono">{record.downstream_key_id ?? "—"}</span>
+        </span>
+        <span className="live-usage-summary">
+          <span>TTFT {ttftLabel(record.ttft_ms)}</span>
+          <span className="live-sep" aria-hidden="true">
+            ·
+          </span>
+          <span>尝试 {displayNumber(record.attempt_count)}</span>
+          <span className="live-sep" aria-hidden="true">
+            ·
+          </span>
+          <span>Token —</span>
+          <span className="live-sep" aria-hidden="true">
+            ·
+          </span>
+          <span>费用 —</span>
+        </span>
+      </div>
+    </div>
+  );
+}
+
 export function UpstreamCard({
   upstream,
   inflightOverflow = 0,
@@ -551,9 +766,23 @@ export function UpstreamCard({
   const usage = upstream.usage ?? null;
   const inflight = upstream.inflight ?? null;
   const recent = upstream.recent ?? null;
+  const activeTopic = useLiveTopic("live.active");
+  const activeRecords = activeTopic.payload?.records ?? [];
+  const tracker = useUnknownSince(activeRecords);
+  const matchingActive = activeRecords.filter((record) => record.upstream_id === upstream.id);
+  const callRows = mergeCallRows(
+    matchingActive,
+    recent ?? [],
+    (record) => record.upstream_id === upstream.id,
+    () => true,
+    4,
+  );
   const tokenRate = usage == null ? null : Math.round(usage.m5_total_tokens / 5);
   const spendRate = usage?.m5_cost_usd == null ? null : usage.m5_cost_usd / 5;
-  const hit = usage == null ? null : hitRateLabel(usage.input_tokens, usage.cached_input_tokens);
+  const hit =
+    usage == null
+      ? null
+      : hitRateLabel(usage.input_tokens_paired, usage.cached_input_tokens_paired);
   const failureCostShare =
     usage?.failure_cost_usd != null && usage.cost_usd != null && usage.cost_usd > 0
       ? usage.failure_cost_usd / usage.cost_usd
@@ -659,7 +888,7 @@ export function UpstreamCard({
                 </span>
               </>
             ) : (
-              "今日用量未知"
+              "所选窗口用量未知"
             )}
           </span>
         </div>
@@ -723,51 +952,21 @@ export function UpstreamCard({
       </div>
       <section className="live-upstream-recent">
         <div className="live-upstream-recent-head">
-          <span className="live-upstream-recent-title">
-            {recent == null ? "最近调用" : `最近 ${recent.length} 条调用`}
-          </span>
-          <div className="live-upstream-recent-phases">
-            {inflight ? (
-              INFLIGHT_PHASES.map((phase) => {
-                const count = inflight[phase.key];
-                if (phase.key === "unknown" && count === 0) return null;
-                const Icon = phase.icon;
-                return (
-                  <span key={phase.key} className={`live-phase-seg is-${phase.tone}`}>
-                    <Icon size={14} aria-hidden="true" />
-                    <span className="live-phase-label">{phase.label}</span>
-                    <span className="live-phase-value live-mono">{displayNumber(count)}</span>
-                  </span>
-                );
-              })
-            ) : (
-              <span className="live-phase-seg is-neutral">在途未知</span>
-            )}
-            {usage ? (
-              <>
-                <span className="live-phase-seg is-error">
-                  <CircleX size={14} aria-hidden="true" />
-                  <span className="live-phase-label">失败</span>
-                  <span className="live-phase-value live-mono">{displayNumber(usage.failure)}</span>
-                </span>
-                <span className="live-phase-seg is-success">
-                  <CircleCheck size={14} aria-hidden="true" />
-                  <span className="live-phase-label">成功</span>
-                  <span className="live-phase-value live-mono">{displayNumber(usage.success)}</span>
-                </span>
-              </>
-            ) : null}
-          </div>
+          <span className="live-upstream-recent-title">调用记录</span>
         </div>
-        {recent == null ? (
-          <p className="live-upstream-recent-empty">最近调用不可用</p>
-        ) : recent.length === 0 ? (
-          <p className="live-upstream-recent-empty">最近 5 分钟没有调用</p>
+        {callRows.length === 0 ? (
+          <p className="live-upstream-recent-empty">
+            {recent == null ? "调用记录不可用" : "暂无调用"}
+          </p>
         ) : (
           <div className="live-upstream-calls">
-            {recent.map((row) => (
-              <UpstreamRecentRow key={row.event_id} row={row} />
-            ))}
+            {callRows.map((row) =>
+              row.kind === "inflight" ? (
+                <UpstreamInflightRow key={row.key} record={row.record} tracker={tracker} />
+              ) : (
+                <UpstreamRecentRow key={row.key} row={row.record} />
+              ),
+            )}
           </div>
         )}
       </section>

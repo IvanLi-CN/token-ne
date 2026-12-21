@@ -184,6 +184,8 @@ type LiveSeriesPoint struct {
 func (s *Store) LiveTimeseries(ctx context.Context, r UsageRange, interval string) ([]LiveSeriesPoint, error) {
 	var stride string
 	switch interval {
+	case "1m":
+		stride = "1 minute"
 	case "5m":
 		stride = "5 minutes"
 	case "1h":
@@ -215,6 +217,60 @@ func (s *Store) LiveTimeseries(ctx context.Context, r UsageRange, interval strin
 		return nil, err
 	}
 	if interval == "1d" {
+		return fillLiveDayBuckets(points, r)
+	}
+	return points, nil
+}
+
+// LiveTimeseriesRollup merges raw and hourly rollup facts for the activity
+// chart's window-selected buckets. Minute and five-minute buckets have no
+// rollup representation and stay on raw rows; 1h/6h/1d read the shared facts
+// union so long windows and all reach beyond raw retention.
+func (s *Store) LiveTimeseriesRollup(ctx context.Context, r UsageRange, interval string) ([]LiveSeriesPoint, error) {
+	if interval == "1m" || interval == "5m" {
+		return s.LiveTimeseries(ctx, r, interval)
+	}
+	if interval != "1h" && interval != "6h" && interval != "1d" {
+		return nil, errors.New("unsupported interval")
+	}
+	facts, args := s.usageFactsSQL(r)
+	var query string
+	if interval == "1d" {
+		zone := r.Timezone
+		if zone == "" {
+			zone = "UTC"
+		}
+		query = `select date_trunc('day', occurred_at at time zone $5) at time zone $5 as bucket, ` + usageTotalsPaired + `,
+ coalesce(sum(request_bytes),0), coalesce(sum(response_bytes),0)
+ from ` + facts + ` group by bucket order by bucket`
+		args = append(args, zone)
+	} else {
+		stride := "1 hour"
+		if interval == "6h" {
+			stride = "6 hours"
+		}
+		query = `select date_bin($5::text::interval, occurred_at, '1970-01-01 00:00:00+00'::timestamptz) as bucket, ` + usageTotalsPaired + `,
+ coalesce(sum(request_bytes),0), coalesce(sum(response_bytes),0)
+ from ` + facts + ` group by bucket order by bucket`
+		args = append(args, stride)
+	}
+	rows, err := s.Pool.Query(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	points, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (LiveSeriesPoint, error) {
+		var p LiveSeriesPoint
+		err := row.Scan(append(append([]any{&p.Bucket}, p.fields()...), &p.UploadBytes, &p.DownloadBytes)...)
+		if err == nil {
+			p.normalize()
+		}
+		p.Bucket = p.Bucket.UTC()
+		return p, err
+	})
+	if err != nil {
+		return nil, err
+	}
+	if interval == "1d" && r.From.After(time.Unix(0, 0).UTC()) {
 		return fillLiveDayBuckets(points, r)
 	}
 	return points, nil

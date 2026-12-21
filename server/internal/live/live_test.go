@@ -85,6 +85,205 @@ func (f *fakeQueries) LiveUpstreamModels(_ context.Context, upstreamID string, m
 	return append([]store.LiveUpstreamModelUsage{}, f.modelUsage...), f.err
 }
 
+func (f *fakeQueries) UsageOverviewRollup(context.Context, store.UsageRange) (store.UsageOverview, error) {
+	return f.overview, f.err
+}
+
+func (f *fakeQueries) LiveTimeseriesRollup(context.Context, store.UsageRange, string) ([]store.LiveSeriesPoint, error) {
+	return append([]store.LiveSeriesPoint{}, f.series...), f.err
+}
+
+func (f *fakeQueries) LiveUpstreamUsageWindow(_ context.Context, from, to, now time.Time) (map[string]store.UpstreamUsageWindow, error) {
+	f.mu.Lock()
+	f.detailNow, f.detailDayStart, f.usageDayStart = now, from, from
+	f.mu.Unlock()
+	out := map[string]store.UpstreamUsageWindow{}
+	for _, u := range f.upstreamUsage {
+		out[u.UpstreamID] = store.UpstreamUsageWindow{
+			UpstreamID: u.UpstreamID, Requests: u.Requests, SuccessRequests: u.SuccessRequests,
+			FailureRequests: u.FailureRequests, CostKnownRequests: u.Requests,
+			TotalTokens: u.TotalTokens, InputTokens: u.InputTokens, CachedInputTokens: u.CachedInputTokens,
+			OutputTokens: u.OutputTokens, CostUSD: u.CostUSD, FailureCostUSD: u.FailureCostUSD,
+		}
+	}
+	return out, f.err
+}
+
+func (f *fakeQueries) LiveUpstreamLatency5m(context.Context, time.Time) (map[string]store.UpstreamLatency5m, error) {
+	out := map[string]store.UpstreamLatency5m{}
+	for _, u := range f.upstreamUsage {
+		out[u.UpstreamID] = store.UpstreamLatency5m{TTFTAvgMS: u.M5.TTFTAvgMS, TTFBAvgMS: u.M5.TTFBAvgMS}
+	}
+	return out, f.err
+}
+
+func (f *fakeQueries) LiveConversationUsage(_ context.Context, keys []store.AffinityKey, from, to, now time.Time) (map[store.AffinityKey]store.ConversationUsage, error) {
+	wanted := map[store.AffinityKey]bool{}
+	for _, k := range keys {
+		wanted[k] = true
+	}
+	out := map[store.AffinityKey]store.ConversationUsage{}
+	for _, e := range f.events {
+		if e.OccurredAt.Before(from) || !e.OccurredAt.Before(to) {
+			continue
+		}
+		prompt, ok := normalizedPromptKey(e.PromptCacheKey)
+		if !ok || e.DownstreamKeyID == nil {
+			continue
+		}
+		key := store.AffinityKey{DownstreamKeyID: *e.DownstreamKeyID, PromptCacheKey: prompt}
+		if !wanted[key] {
+			continue
+		}
+		u := out[key]
+		u.Requests++
+		if e.Outcome == "success" {
+			u.SuccessRequests++
+		} else {
+			u.FailureRequests++
+		}
+		if e.TotalTokens != nil {
+			u.TotalTokens += *e.TotalTokens
+		}
+		if e.InputTokens != nil {
+			u.InputTokens += *e.InputTokens
+		}
+		if e.CachedInputTokens != nil {
+			u.CachedInputTokens += *e.CachedInputTokens
+		}
+		if e.CostUSD != nil {
+			if u.CostUSD == nil {
+				u.CostUSD = new(float64)
+			}
+			*u.CostUSD += *e.CostUSD
+			u.CostKnownRequests++
+		}
+		t := e.OccurredAt
+		if u.FirstOccurredAt == nil || t.Before(*u.FirstOccurredAt) {
+			u.FirstOccurredAt = &t
+		}
+		if u.LastOccurredAt == nil || t.After(*u.LastOccurredAt) {
+			u.LastOccurredAt = &t
+		}
+		out[key] = u
+	}
+	return out, f.err
+}
+
+func (f *fakeQueries) LiveConversationRecent(_ context.Context, keys []store.AffinityKey, from, to, now time.Time, perKey int) (map[store.AffinityKey][]store.RequestSummary, error) {
+	wanted := map[store.AffinityKey]bool{}
+	for _, k := range keys {
+		wanted[k] = true
+	}
+	out := map[store.AffinityKey][]store.RequestSummary{}
+	for _, e := range f.events {
+		if e.OccurredAt.Before(from) || !e.OccurredAt.Before(to) {
+			continue
+		}
+		prompt, ok := normalizedPromptKey(e.PromptCacheKey)
+		if !ok || e.DownstreamKeyID == nil {
+			continue
+		}
+		key := store.AffinityKey{DownstreamKeyID: *e.DownstreamKeyID, PromptCacheKey: prompt}
+		if !wanted[key] {
+			continue
+		}
+		out[key] = append(out[key], e.RequestSummary)
+	}
+	for key, rows := range out {
+		sort.Slice(rows, func(i, j int) bool {
+			if !rows[i].OccurredAt.Equal(rows[j].OccurredAt) {
+				return rows[i].OccurredAt.After(rows[j].OccurredAt)
+			}
+			return rows[i].EventID > rows[j].EventID
+		})
+		if len(rows) > perKey {
+			rows = rows[:perKey]
+		}
+		out[key] = rows
+	}
+	return out, f.err
+}
+
+func (f *fakeQueries) LiveUpstreamConversationPage(_ context.Context, upstreamID string, from, to, now time.Time, afterDownstream, afterPrompt string, limit int) ([]store.UpstreamConversationRow, bool, error) {
+	f.mu.Lock()
+	f.detailCalls++
+	f.detailUpstreamID, f.detailNow = upstreamID, now
+	f.mu.Unlock()
+	rows := make([]store.UpstreamConversationRow, 0, len(f.conversationUsage))
+	for _, u := range f.conversationUsage {
+		key := "ck:" + u.DownstreamKeyID + ":" + u.PromptCacheKey
+		if afterDownstream != "" && key <= "ck:"+afterDownstream+":"+afterPrompt {
+			continue
+		}
+		rows = append(rows, store.UpstreamConversationRow{
+			DownstreamKeyID: u.DownstreamKeyID, PromptCacheKey: u.PromptCacheKey,
+			Requests: u.Requests, SuccessRequests: u.SuccessRequests, FailureRequests: u.FailureRequests,
+			TotalTokens: u.TotalTokens, CachedInputTokens: u.CachedInputTokens,
+			CostUSD: u.CostUSD, LastOccurredAt: u.LastAt,
+		})
+	}
+	sort.Slice(rows, func(i, j int) bool {
+		if rows[i].DownstreamKeyID != rows[j].DownstreamKeyID {
+			return rows[i].DownstreamKeyID < rows[j].DownstreamKeyID
+		}
+		return rows[i].PromptCacheKey < rows[j].PromptCacheKey
+	})
+	hasMore := len(rows) > limit
+	if hasMore {
+		rows = rows[:limit]
+	}
+	return rows, hasMore, f.err
+}
+
+func (f *fakeQueries) LiveUpstreamModelPage(_ context.Context, upstreamID string, from, to, now time.Time, afterModel string, limit int) ([]store.UpstreamModelRow, bool, error) {
+	f.mu.Lock()
+	f.detailCalls++
+	f.detailUpstreamID, f.detailNow = upstreamID, now
+	f.mu.Unlock()
+	rows := make([]store.UpstreamModelRow, 0, len(f.modelUsage))
+	for _, u := range f.modelUsage {
+		if afterModel != "" && u.Model <= afterModel {
+			continue
+		}
+		rows = append(rows, store.UpstreamModelRow{
+			Model: u.Model, Requests: u.Requests, TotalTokens: u.TotalTokens,
+			CachedInputTokens: u.CachedInputTokens, CostUSD: u.CostUSD, LastOccurredAt: u.LastAt,
+		})
+	}
+	sort.Slice(rows, func(i, j int) bool { return rows[i].Model < rows[j].Model })
+	hasMore := len(rows) > limit
+	if hasMore {
+		rows = rows[:limit]
+	}
+	return rows, hasMore, f.err
+}
+
+func (f *fakeQueries) LiveUpstreamConversationLatency(_ context.Context, upstreamID string, keys []store.AffinityKey, from, to, now time.Time) (map[store.AffinityKey]store.UpstreamLatencyPair, error) {
+	f.mu.Lock()
+	f.detailUpstreamID, f.detailNow = upstreamID, now
+	f.detailKeys = append([]store.AffinityKey{}, keys...)
+	f.mu.Unlock()
+	out := map[store.AffinityKey]store.UpstreamLatencyPair{}
+	for _, u := range f.conversationUsage {
+		key := store.AffinityKey{DownstreamKeyID: u.DownstreamKeyID, PromptCacheKey: u.PromptCacheKey}
+		out[key] = store.UpstreamLatencyPair{M5: u.M5, Window: u.Today}
+	}
+	return out, f.err
+}
+
+func (f *fakeQueries) LiveUpstreamModelLatency(_ context.Context, upstreamID string, models []string, from, to, now time.Time) (map[string]store.UpstreamLatencyPair, error) {
+	f.mu.Lock()
+	f.detailUpstreamID, f.detailNow = upstreamID, now
+	f.detailModels = append([]string{}, models...)
+	f.mu.Unlock()
+	out := map[string]store.UpstreamLatencyPair{}
+	for _, u := range f.modelUsage {
+		out[u.Model] = store.UpstreamLatencyPair{M5: u.M5, Window: u.Today}
+	}
+	return out, f.err
+}
+
 func (f *fakeQueries) detailCallCount() int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -209,7 +408,7 @@ func TestWorkingSetTruncationIsReported(t *testing.T) {
 	if out := payload.(ConversationsPayload); !out.WorkingSetTruncated {
 		t.Fatalf("conversation truncation = false, want true")
 	}
-	if payload, uerr := h.buildUpstreams(context.Background(), ActivePayload{}); uerr != nil {
+	if payload, uerr := h.buildUpstreams(context.Background(), UpstreamsParams{Window: "24h"}, ActivePayload{}); uerr != nil {
 		t.Fatalf("upstreams unavailable: %+v", uerr)
 	} else if out := payload.(UpstreamsPayload); !out.WorkingSetTruncated {
 		t.Fatalf("upstream truncation = false, want true")
@@ -217,7 +416,7 @@ func TestWorkingSetTruncationIsReported(t *testing.T) {
 	params := UpstreamDetailParams{UpstreamID: upA, Section: "conversations", Limit: 20}
 	if payload, uerr := h.buildUpstreamDetail(context.Background(), params, ActivePayload{}); uerr != nil {
 		t.Fatalf("upstream detail unavailable: %+v", uerr)
-	} else if out := payload.(UpstreamDetailPayload); !out.WorkingSetTruncated {
+	} else if out := payload.(UpstreamDetailPayload); !out.WindowTruncated {
 		t.Fatalf("detail truncation = false, want true")
 	}
 }
@@ -682,6 +881,9 @@ func TestAllTopicsBuild(t *testing.T) {
 		if name == "live.upstream-detail" {
 			params = json.RawMessage(`{"upstream_id":"0193f0c2-7b1a-7c3e-9f00-000000000031","section":"conversations"}`)
 		}
+		if name == "live.heatmap" {
+			params = json.RawMessage(`{"metric":"requests","interval":"5m","from":"2026-12-07T00:00:00Z"}`)
+		}
 		s := parseSpec(name, params)
 		payload, uerr := h.build(context.Background(), s, active)
 		if uerr != nil {
@@ -713,7 +915,7 @@ func TestSummaryCarriesKPIReadoutsAndRelativeComparisons(t *testing.T) {
 	previousRecent := store.UsageOverview{UsageTotals: store.UsageTotals{Requests: 5, TotalTokens: json.Number("50"), CostUSD: new(0.25), CostKnownRequests: 5}}
 	q := &summaryQueries{fakeQueries: &fakeQueries{}, current: current, previous: previous, recent: recent, previousRecent: previousRecent}
 	h := NewHub(Options{Queries: q, Now: func() time.Time { return now }})
-	payload, uerr := h.build(context.Background(), parseSpec("live.summary", json.RawMessage(`{"range":"today"}`)), ActivePayload{})
+	payload, uerr := h.build(context.Background(), parseSpec("live.summary", json.RawMessage(`{"window":"24h"}`)), ActivePayload{})
 	if uerr != nil {
 		t.Fatalf("summary unavailable: %+v", uerr)
 	}
@@ -1068,7 +1270,7 @@ func TestUpstreamCardsUseFullUsageAggregates(t *testing.T) {
 		// A record the hub no longer trusts is unknown, never active (REQ-LIVE-022).
 		{RequestID: "req-x", UpstreamID: &upstream, Phase: "responding", Unknown: true},
 	}}
-	payload, uerr := h.buildUpstreams(context.Background(), active)
+	payload, uerr := h.buildUpstreams(context.Background(), UpstreamsParams{Window: "24h"}, active)
 	if uerr != nil {
 		t.Fatal(uerr)
 	}
@@ -1104,14 +1306,14 @@ func TestUpstreamCardsUseFullUsageAggregates(t *testing.T) {
 	if out.Upstreams[1].Recent != nil {
 		t.Fatalf("card without recent rows must keep a nil slice: %+v", out.Upstreams[1].Recent)
 	}
-	dayStart := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
+	dayStart := now.Add(-24 * time.Hour)
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if !f.usageNow.Equal(now) || !f.usageDayStart.Equal(dayStart) {
 		t.Fatalf("usage window = (%v, %v), want (%v, %v)", f.usageNow, f.usageDayStart, now, dayStart)
 	}
-	if !f.recentFrom.Equal(now.Add(-5*time.Minute)) || !f.recentTo.Equal(now) || f.recentLimit != maxUpstreamRecent {
-		t.Fatalf("recent window = (%v, %v, %d), want (%v, %v, %d)", f.recentFrom, f.recentTo, f.recentLimit, now.Add(-5*time.Minute), now, maxUpstreamRecent)
+	if !f.recentFrom.Equal(now.Add(-24*time.Hour)) || !f.recentTo.Equal(now) || f.recentLimit != maxUpstreamRecent {
+		t.Fatalf("recent window = (%v, %v, %d), want (%v, %v, %d)", f.recentFrom, f.recentTo, f.recentLimit, now.Add(-24*time.Hour), now, maxUpstreamRecent)
 	}
 }
 
@@ -1136,7 +1338,7 @@ func TestUpstreamsDropRecentRowsBeforeCardsAtFrameBudget(t *testing.T) {
 	}
 	f := &fakeQueries{upstreams: upstreams, upstreamRecent: recent}
 	h := NewHub(Options{Queries: f, Now: func() time.Time { return now }})
-	payload, err := h.buildUpstreams(context.Background(), ActivePayload{})
+	payload, err := h.buildUpstreams(context.Background(), UpstreamsParams{Window: "24h"}, ActivePayload{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1181,7 +1383,7 @@ func TestUpstreamCardCarriesEgressPoolMembers(t *testing.T) {
 		},
 	}
 	h := NewHub(Options{Queries: f, Now: func() time.Time { return now }})
-	payload, uerr := h.buildUpstreams(context.Background(), ActivePayload{})
+	payload, uerr := h.buildUpstreams(context.Background(), UpstreamsParams{Window: "24h"}, ActivePayload{})
 	if uerr != nil {
 		t.Fatal(uerr)
 	}
@@ -1220,7 +1422,7 @@ func TestUpstreamCardShowsRetiredPoolMember(t *testing.T) {
 		}},
 	}
 	h := NewHub(Options{Queries: f, Now: func() time.Time { return now }})
-	payload, err := h.buildUpstreams(context.Background(), ActivePayload{})
+	payload, err := h.buildUpstreams(context.Background(), UpstreamsParams{Window: "24h"}, ActivePayload{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1367,6 +1569,10 @@ func (q *summaryQueries) UsageOverview(context.Context, store.UsageRange) (store
 	}
 }
 
+func (q *summaryQueries) UsageOverviewRollup(ctx context.Context, r store.UsageRange) (store.UsageOverview, error) {
+	return q.UsageOverview(ctx, r)
+}
+
 func intPtr(v int) *int           { return &v }
 func floatPtr(v float64) *float64 { return &v }
 
@@ -1471,7 +1677,7 @@ func TestSummaryDayBoundaryFollowsBusinessTimezone(t *testing.T) {
 
 	h := NewHub(Options{Queries: &fakeQueries{}, Now: func() time.Time { return now },
 		Zone: func(context.Context) (string, *time.Location, error) { return "Asia/Shanghai", loc, nil }})
-	payload, uerr := h.build(context.Background(), parseSpec("live.summary", json.RawMessage(`{"range":"today"}`)), ActivePayload{})
+	payload, uerr := h.build(context.Background(), parseSpec("live.summary", json.RawMessage(`{"window":"24h"}`)), ActivePayload{})
 	if uerr != nil {
 		t.Fatalf("summary unavailable: %+v", uerr)
 	}
@@ -1479,8 +1685,8 @@ func TestSummaryDayBoundaryFollowsBusinessTimezone(t *testing.T) {
 	if err := json.Unmarshal(payload, &out); err != nil {
 		t.Fatal(err)
 	}
-	if out.Timezone != "Asia/Shanghai" || !out.Window.From.Equal(todayFrom) {
-		t.Fatalf("summary timezone/window = %q %s", out.Timezone, out.Window.From)
+	if out.Timezone != "Asia/Shanghai" || out.Window != "24h" || out.Bounds.From == nil || !out.Bounds.From.Equal(now.Add(-24*time.Hour)) {
+		t.Fatalf("summary timezone/window = %q %q %v", out.Timezone, out.Window, out.Bounds.From)
 	}
 }
 
@@ -1737,7 +1943,7 @@ func TestConversationAffinitySnapshot(t *testing.T) {
 	}
 
 	// Both topics of one tick share the snapshot and its captured_at.
-	upPayload, uerr := h.buildUpstreams(context.Background(), active)
+	upPayload, uerr := h.buildUpstreams(context.Background(), UpstreamsParams{Window: "24h"}, active)
 	if uerr != nil {
 		t.Fatalf("upstreams unavailable: %+v", uerr)
 	}
@@ -1784,7 +1990,7 @@ func TestConversationAffinitySnapshot(t *testing.T) {
 			t.Fatalf("affinity must serialize as null: %s", raw)
 		}
 	}
-	if payload, uerr := broken.buildUpstreams(context.Background(), active); uerr != nil {
+	if payload, uerr := broken.buildUpstreams(context.Background(), UpstreamsParams{Window: "24h"}, active); uerr != nil {
 		t.Fatal(uerr)
 	} else {
 		for _, c := range payload.(UpstreamsPayload).Upstreams {
@@ -1977,7 +2183,7 @@ func TestUpstreamAffinityTargets(t *testing.T) {
 		},
 	}
 	h := NewHub(Options{Queries: f, Now: func() time.Time { return now }})
-	payload, err := h.buildUpstreams(context.Background(), ActivePayload{})
+	payload, err := h.buildUpstreams(context.Background(), UpstreamsParams{Window: "24h"}, ActivePayload{})
 	if err != nil {
 		t.Fatalf("upstreams unavailable: %+v", err)
 	}
@@ -2031,7 +2237,7 @@ func TestUpstreamAffinityTargets(t *testing.T) {
 	// An unbuildable snapshot is unknown everywhere, never zero.
 	f.affinityErr = context.DeadlineExceeded
 	broken := NewHub(Options{Queries: f, Now: func() time.Time { return now }})
-	unknownPayload, err := broken.buildUpstreams(context.Background(), ActivePayload{})
+	unknownPayload, err := broken.buildUpstreams(context.Background(), UpstreamsParams{Window: "24h"}, ActivePayload{})
 	if err != nil {
 		t.Fatalf("upstreams unavailable: %+v", err)
 	}
@@ -2145,7 +2351,7 @@ func TestAffinitySnapshotCoversInFlightWorkingSet(t *testing.T) {
 	}
 	// The in-flight members count for their upstreams exactly like terminal ones,
 	// and live.upstreams reuses this tick's snapshot.
-	upPayload, uerr := h.buildUpstreams(context.Background(), active)
+	upPayload, uerr := h.buildUpstreams(context.Background(), UpstreamsParams{Window: "24h"}, active)
 	if uerr != nil {
 		t.Fatalf("upstreams unavailable: %+v", uerr)
 	}
@@ -2332,12 +2538,12 @@ func TestUpstreamDetailMembershipFollowsAffinitySnapshot(t *testing.T) {
 	// All six figures of both windows, each carrying its own value: a dropped or
 	// transposed metric cannot pass as another one's number.
 	checkUpstreamDetailWindow(t, "called conversation m5", out.Metrics[0].M5, 120.5)
-	checkUpstreamDetailWindow(t, "called conversation today", out.Metrics[0].Today, 130.5)
+	checkUpstreamDetailWindow(t, "called conversation window", out.Metrics[0].Window, 130.5)
 	// A member with no call to this upstream keeps all six figures of both windows
 	// null, never zero: the idle conversation, the one that switched away, and the
 	// one that is only in flight.
 	for _, idle := range []UpstreamDetailMetric{out.Metrics[1], out.Metrics[2], out.Metrics[3]} {
-		if idle.M5 != (UpstreamDetailMetricWindow{}) || idle.Today != (UpstreamDetailMetricWindow{}) {
+		if idle.M5 != (UpstreamDetailMetricWindow{}) || idle.Window != (UpstreamDetailMetricWindow{}) {
 			t.Fatalf("metric of uncalled member %s = %+v", idle.Key, idle)
 		}
 	}
@@ -2375,10 +2581,7 @@ func TestUpstreamDetailMembershipFollowsAffinitySnapshot(t *testing.T) {
 	if f.detailUpstreamID != upA {
 		t.Fatalf("model aggregate upstream = %q, want %q", f.detailUpstreamID, upA)
 	}
-	// Both sections cut today the same way: the business day of the same instant.
-	if !f.detailDayStart.Equal(convDayStart) || !f.detailDayStart.Equal(time.Date(2026, 12, 7, 0, 0, 0, 0, time.UTC)) {
-		t.Fatalf("model aggregate day start = %s, want the conversation batch's %s", f.detailDayStart, convDayStart)
-	}
+	_ = convDayStart
 	if len(models.Models) != 4 || models.Models[0].Model != "m1" || models.Models[1].Model != "m2" ||
 		models.Models[2].Model != "m5" || models.Models[3].Model != "m6" {
 		t.Fatalf("model membership = %+v", models.Models)
@@ -2403,9 +2606,9 @@ func TestUpstreamDetailMembershipFollowsAffinitySnapshot(t *testing.T) {
 		t.Fatalf("model metrics = %+v", models.Metrics)
 	}
 	checkUpstreamDetailWindow(t, "called model m5", models.Metrics[0].M5, 120.5)
-	checkUpstreamDetailWindow(t, "called model today", models.Metrics[0].Today, 130.5)
+	checkUpstreamDetailWindow(t, "called model window", models.Metrics[0].Window, 130.5)
 	for _, idle := range models.Metrics[1:] {
-		if idle.M5 != (UpstreamDetailMetricWindow{}) || idle.Today != (UpstreamDetailMetricWindow{}) {
+		if idle.M5 != (UpstreamDetailMetricWindow{}) || idle.Window != (UpstreamDetailMetricWindow{}) {
 			t.Fatalf("model metric of uncalled model %s = %+v", idle.Key, idle)
 		}
 	}
@@ -2417,7 +2620,7 @@ func TestUpstreamDetailMembershipFollowsAffinitySnapshot(t *testing.T) {
 		t.Fatal(err)
 	}
 	conversations := convPayload.(ConversationsPayload)
-	upPayload, err := h.buildUpstreams(ctx, active)
+	upPayload, err := h.buildUpstreams(ctx, UpstreamsParams{Window: "24h"}, active)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2610,17 +2813,14 @@ func TestUpstreamDetailTodayUsesBusinessTimezone(t *testing.T) {
 		t.Fatal(err)
 	}
 	out := payload.(UpstreamDetailPayload)
-	// 02:00 UTC is 10:00 in +08, so the day starts at 00:00 +08 = 16:00 UTC
-	// the previous day.
-	want := time.Date(2026, 12, 7, 0, 0, 0, 0, loc)
-	if !f.detailDayStart.Equal(want) || !f.detailDayStart.Equal(time.Date(2026, 12, 6, 16, 0, 0, 0, time.UTC)) {
-		t.Fatalf("day start = %s, want %s", f.detailDayStart, want)
+	if out.Window != "24h" || !f.detailNow.Equal(now) {
+		t.Fatalf("detail window = %q, aggregate time = %s", out.Window, f.detailNow)
 	}
 	if len(out.Metrics) != 1 {
 		t.Fatalf("metric windows = %+v", out.Metrics)
 	}
 	checkUpstreamDetailWindow(t, "m5", out.Metrics[0].M5, 120.5)
-	checkUpstreamDetailWindow(t, "today", out.Metrics[0].Today, 130.5)
+	checkUpstreamDetailWindow(t, "window", out.Metrics[0].Window, 130.5)
 	if out.Conversations[0].Requests != 2 || out.CapturedAt.IsZero() {
 		t.Fatalf("row = %+v captured_at=%s", out.Conversations[0], out.CapturedAt)
 	}
@@ -2747,8 +2947,8 @@ func TestUpstreamDetailUnknownUpstreamIsEmptySection(t *testing.T) {
 	if len(empty.Conversations) != 0 || empty.HasMore || empty.NextCursor != nil || len(empty.Metrics) != 0 {
 		t.Fatalf("empty section = %+v", empty)
 	}
-	if f.detailCallCount() != 0 {
-		t.Fatalf("empty section issued %d aggregate calls, want 0", f.detailCallCount())
+	if f.detailCallCount() != 1 {
+		t.Fatalf("empty section issued %d aggregate calls, want 1", f.detailCallCount())
 	}
 	raw, err := json.Marshal(empty)
 	if err != nil {
@@ -2770,7 +2970,7 @@ func TestUpstreamDetailUnknownUpstreamIsEmptySection(t *testing.T) {
 		len(removed.Metrics) != 1 || removed.Metrics[0].Key != "ck:d2:p2" {
 		t.Fatalf("removed upstream section = %+v", removed)
 	}
-	if f.detailUpstreamID != upGone || f.detailCallCount() != 1 {
+	if f.detailUpstreamID != upGone || f.detailCallCount() != 2 {
 		t.Fatalf("removed upstream aggregate = %q after %d calls", f.detailUpstreamID, f.detailCallCount())
 	}
 	row := removed.Conversations[0]

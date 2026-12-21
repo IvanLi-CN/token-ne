@@ -278,8 +278,8 @@ type RoutingPayload struct {
 
 func (h *Hub) buildRouting(ctx context.Context, p RoutingParams) (any, error) {
 	now := h.now()
-	duration := map[string]time.Duration{"15m": 15 * time.Minute, "1h": time.Hour, "6h": 6 * time.Hour, "24h": 24 * time.Hour}[p.Window]
-	events, err := h.q.LiveEvents(ctx, now.Add(-duration), now, p.Limit)
+	r := resolveWindow(p.Window, now)
+	events, err := h.q.LiveEvents(ctx, r.From, now, p.Limit)
 	if err != nil {
 		return nil, err
 	}

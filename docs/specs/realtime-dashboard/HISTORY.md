@@ -4,6 +4,7 @@
 
 ## Lifecycle / Compatibility
 
+- 2026-12-21：规范扩展：统一实时统计窗口（`5m/1h/24h/48h/1w/All`；实时工作区全局默认 `24h`，会话详情默认 `All`，上游卡片/详情默认 `24h`）、会话/上游/模型 gateway 小时汇总与 duration/TTFT/TTFB 直方图、卡片调用记录合并全部在途且只按调用开始时间倒序（无在途优先、在途不占终态上限）、实时记录终态原地更新与等待终态/状态未知、亲和快照发布窗口 2s 与 core 空闲上报 0.5s。模型/错误/热图/记录/当前态保持 5m 或实时。取舍见 [ADR 0056](../../adr/0056-session-upstream-model-usage-rollups.md) 与 [ADR 0057](../../adr/0057-live-statistics-window-selector.md)。
 - 2026-12-09：实时记录从“只展示终态”扩展为“默认展示在途请求 + 最近 5 分钟终态记录”；新增 `terminal_only=1` 仅终态开关、按收到请求时间倒序合并与按 `request_id` 去重、在途抽屉、暂停冻结行集合但更新已有行；暂停期间切换仅终态/状态筛选会隐藏在途行且不把筛选不可见误标为状态未知，在途抽屉使用 hub `unknown` 与终态耗时，筛选隐藏后重新出现不计新增；由 Web 组合 `live.active` 与 `live.records`，wire 契约不变。取舍见 [ADR 0047](../../adr/0047-live-records-merge-active-client-side.md)。
 - 2026-12-01：新增主题，`Lifecycle=active`。
 - 2026-12-08：终态 topic 合并窗口从 5s 收紧到 2s，实时概览的 KPI、记录与工作集可见延迟随之下降；在途 KPI 与实例在途计数纳入活跃快照溢出，未知记录不再计入实例在途。

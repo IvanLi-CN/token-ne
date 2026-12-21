@@ -445,7 +445,9 @@ select occurred_at, source, requested_model, resolved_model, upstream_id, downst
  cached_input_tokens, cache_write_tokens, audio_input_tokens,
  output_tokens, text_output_tokens, reasoning_tokens, audio_output_tokens,
  image_input_tokens, cached_image_input_tokens, image_output_tokens,
- duration_ms, ttft_ms
+ duration_ms, ttft_ms,
+ coalesce(request_bytes_downstream, request_bytes) as request_bytes,
+ coalesce(response_bytes_downstream, response_bytes) as response_bytes
 from usage_events
 where occurred_at >= $1 and occurred_at < $2
  and occurred_at >= $3
@@ -459,7 +461,7 @@ select bucket_start, source, requested_model, resolved_model, upstream_id, downs
  cached_input_tokens, cache_write_tokens, audio_input_tokens,
  output_tokens, text_output_tokens, reasoning_tokens, audio_output_tokens,
  image_input_tokens, cached_image_input_tokens, image_output_tokens,
- null::int, null::int
+ null::int, null::int, request_bytes, response_bytes
 from usage_rollup_hourly
 where bucket_start >= date_trunc('hour', $1::timestamptz at time zone 'UTC') at time zone 'UTC' and bucket_start < $2 and bucket_start < $3
  and ($4::text is null or $4 = source)
@@ -1334,13 +1336,25 @@ with doomed as (
   select bucket_start from usage_rollup_hourly where source = 'gateway' and bucket_start < $1
   union
   select bucket_start from usage_rollup_latency_hourly where source = 'gateway' and bucket_start < $1
+  union
+  select bucket_start from usage_conversation_rollup_hourly where bucket_start < $1
+  union
+  select bucket_start from usage_upstream_rollup_hourly where bucket_start < $1
+  union
+  select bucket_start from usage_model_rollup_hourly where bucket_start < $1
  ) u order by bucket_start limit $2
 ), totals as (
  delete from usage_rollup_hourly where source = 'gateway' and bucket_start in (select bucket_start from doomed) returning 1
 ), hists as (
  delete from usage_rollup_latency_hourly where source = 'gateway' and bucket_start in (select bucket_start from doomed) returning 1
+), conversations as (
+ delete from usage_conversation_rollup_hourly where bucket_start in (select bucket_start from doomed) returning 1
+), upstreams as (
+ delete from usage_upstream_rollup_hourly where bucket_start in (select bucket_start from doomed) returning 1
+), models as (
+ delete from usage_model_rollup_hourly where bucket_start in (select bucket_start from doomed) returning 1
 )
-select (select count(*) from totals) + (select count(*) from hists)`, cutoff, limit).Scan(&total)
+select (select count(*) from totals) + (select count(*) from hists) + (select count(*) from conversations) + (select count(*) from upstreams) + (select count(*) from models)`, cutoff, limit).Scan(&total)
 	if err != nil {
 		return 0, err
 	}

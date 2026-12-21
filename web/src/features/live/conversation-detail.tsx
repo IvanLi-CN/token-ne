@@ -8,6 +8,7 @@ import {
   apiRequest,
   type ConversationAffinityDetail,
   type ConversationAffinityKey,
+  type ConversationAffinityUsage,
   conversationAffinityApi,
 } from "../../lib/api";
 import { useFeature } from "../features/feature-switch";
@@ -41,6 +42,7 @@ import { decodePromptCacheKeySegment } from "./detail-paths";
 import { ScopedRecords } from "./scoped-records";
 import { LiveSection } from "./ui";
 import { UpstreamChip } from "./upstream-label";
+import { type LiveWindow, readLiveWindow, WindowSelector } from "./window-selector";
 
 const MAX_PROMPT_CACHE_KEY = 256;
 /** Both queries must use the same window so an unseen history row is truly unrecorded. */
@@ -140,6 +142,7 @@ function conversationTopics(
   tailLimit: 20 | 50 | 100,
 ): LiveTopicSpec[] {
   return [
+    { name: "live.active" },
     {
       name: "live.records",
       params: { limit: tailLimit, filters: { downstream_key: key.downstream_key_id } },
@@ -233,10 +236,18 @@ function WorkingSetSection({
   conversation,
   conversations,
   capped,
+  usage,
+  window,
+  onWindow,
+  usageLoading,
 }: {
   conversation: LiveConversation | null;
   conversations: LiveTopicView<LiveConversationsPayload>;
   capped: boolean;
+  usage: ConversationAffinityUsage | undefined;
+  window: LiveWindow;
+  onWindow: (next: LiveWindow) => void;
+  usageLoading: boolean;
 }) {
   const capturedAt = conversations.payload?.captured_at ?? null;
   const badge = conversation ? (
@@ -253,6 +264,7 @@ function WorkingSetSection({
       description="工作集只覆盖在途请求与最近 5 分钟完成事件；离开窗口后本页只保留历史调用。"
       controls={
         <div className="flex flex-wrap items-center gap-2">
+          <WindowSelector label="会话统计窗口" value={window} onChange={onWindow} />
           {badge}
           {conversations.unavailable ? (
             <span className="muted text-xs">{conversations.unavailable.message}</span>
@@ -260,47 +272,60 @@ function WorkingSetSection({
         </div>
       }
     >
-      {conversation ? (
+      {usage ? (
         <dl className="live-conversation-facts">
           <div>
             <dt>请求</dt>
             <dd>
-              {displayNumber(conversation.requests)}{" "}
+              {displayNumber(usage.requests)}{" "}
               <span className="muted">
-                / 成功 {displayNumber(conversation.success_requests)} · 失败{" "}
-                {displayNumber(conversation.failure_requests)}
+                / 成功 {displayNumber(usage.success_requests)} · 失败{" "}
+                {displayNumber(usage.failure_requests)}
               </span>
             </dd>
           </div>
           <div>
             <dt>Token</dt>
-            <dd>{displayNumber(conversation.total_tokens)}</dd>
+            <dd>
+              {displayNumber(usage.total_tokens)}{" "}
+              <span className="muted">
+                缓存率{" "}
+                {usage.input_tokens_paired > 0
+                  ? `${((usage.cached_input_tokens_paired / usage.input_tokens_paired) * 100).toFixed(1)}%`
+                  : "—"}
+              </span>
+            </dd>
           </div>
           <div>
             <dt>费用</dt>
-            <dd>{displayMoney(conversation.cost_usd)}</dd>
+            <dd>{displayMoney(usage.cost_usd)}</dd>
           </div>
           <div>
             <dt>模型</dt>
-            <dd className="live-mono">{(conversation.models ?? []).join("、") || "—"}</dd>
+            <dd className="live-mono">{(usage.models ?? []).join("、") || "—"}</dd>
           </div>
           <div>
             <dt>首末调用</dt>
             <dd className="text-xs">
-              {conversation.first_at ? displayTime(conversation.first_at) : "—"} ～{" "}
-              {conversation.last_at ? displayTime(conversation.last_at) : "—"}
+              {usage.first_at ? displayTime(usage.first_at) : "—"} ～{" "}
+              {usage.last_at ? displayTime(usage.last_at) : "—"}
             </dd>
           </div>
         </dl>
+      ) : usageLoading ? (
+        <Spinner label="正在读取所选窗口统计" />
       ) : (
-        <p className="muted">
-          {conversations.payload
-            ? capped
-              ? "工作集快照未能完整覆盖该会话（超出列表上限或读取被截断），无法确认它是否仍在工作集中；下方的调用记录仍是历史事实。"
-              : "该会话已离开工作集，不再展示实时卡片统计；下方的调用记录仍是历史事实。"
-            : "工作集快照尚未到达，无法判断该会话是否仍在工作集中。"}
-        </p>
+        <p className="muted">所选窗口统计暂不可用。</p>
       )}
+      <p className="muted text-xs">
+        {conversation
+          ? "该会话仍在工作集中。"
+          : conversations.payload
+            ? capped
+              ? "工作集快照未能完整覆盖该会话（超出列表上限或读取被截断），无法确认它是否仍在工作集中。"
+              : "该会话已离开工作集；所选窗口统计仍可读取。"
+            : "工作集快照尚未到达，无法判断该会话是否仍在工作集中。"}
+      </p>
       {capturedAt ? (
         <p className="muted text-xs">工作集快照时间 {displayTime(capturedAt)}</p>
       ) : null}
@@ -660,9 +685,32 @@ function ConversationDetail({
   tailLimit: 20 | 50 | 100;
   onTailLimit: (next: 20 | 50 | 100) => void;
 }) {
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const section = sectionFromParam(searchParams.get("section"));
+  const window = readLiveWindow(searchParams, "window", "all");
+  const setWindow = (next: LiveWindow) => {
+    setSearchParams(
+      (current) => {
+        const params = new URLSearchParams(current);
+        if (next === "all") params.delete("window");
+        else params.set("window", next);
+        return params;
+      },
+      { replace: true },
+    );
+  };
   const conversations = useLiveTopic("live.conversations");
+  const usageQuery = useQuery({
+    queryKey: [
+      "live",
+      "conversation-usage",
+      affinityKey.downstream_key_id,
+      affinityKey.prompt_cache_key,
+      window,
+    ],
+    queryFn: ({ signal }) => conversationAffinityApi.get(affinityKey, window, signal),
+    staleTime: 5_000,
+  });
   // `open` is always true here: on a deep link the panel *is* the page, so the
   // bind / clear / reset operations never depend on drawer state.
   const affinity = useConversationAffinity({
@@ -691,6 +739,12 @@ function ConversationDetail({
   );
   const matches = useCallback(
     (record: LiveRecord) =>
+      record.downstream_key_id === affinityKey.downstream_key_id &&
+      record.prompt_cache_key === affinityKey.prompt_cache_key,
+    [affinityKey],
+  );
+  const matchesActive = useCallback(
+    (record: { downstream_key_id?: string | null; prompt_cache_key?: string | null }) =>
       record.downstream_key_id === affinityKey.downstream_key_id &&
       record.prompt_cache_key === affinityKey.prompt_cache_key,
     [affinityKey],
@@ -725,7 +779,15 @@ function ConversationDetail({
           );
         })}
       </nav>
-      <WorkingSetSection conversation={live} conversations={conversations} capped={capped} />
+      <WorkingSetSection
+        conversation={live}
+        conversations={conversations}
+        capped={capped}
+        usage={usageQuery.data?.usage}
+        window={window}
+        onWindow={setWindow}
+        usageLoading={usageQuery.isLoading}
+      />
       <ConversationOmpSection affinityKey={affinityKey} />
       {section === "affinity" ? (
         <LiveSection
@@ -747,6 +809,7 @@ function ConversationDetail({
           limit={tailLimit}
           onLimit={onTailLimit}
           matches={matches}
+          matchesActive={matchesActive}
           loadHistory={loadHistory}
           title="调用记录"
           description="按该会话的 (下游 Key, prompt 缓存 Key) 直接过滤；首屏 50 条，游标加载更早。"

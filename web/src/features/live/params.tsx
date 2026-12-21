@@ -1,21 +1,23 @@
 import { createContext, type ReactNode, useCallback, useContext, useMemo, useState } from "react";
 import { useSearchParams } from "react-router";
-import { type RecordFilterState, readRecordFilters, writeRecordFilters } from "../records/filters";
-import { type ActivityMetric, type HeatmapMetric, HOUR } from "./derive";
-import type { KpiRange } from "./panels-overview";
+import {
+  emptyRecordFilters,
+  type RecordFilterState,
+  readRecordFilters,
+  writeRecordFilters,
+} from "../records/filters";
+import type { ActivityMetric, HeatmapMetric } from "./derive";
 import type { ErrorScope } from "./panels-signals";
+import { type LiveWindow, readLiveWindow } from "./window-selector";
 
 export type TimelineWindow = "5m" | "15m" | "1h";
 export type ConversationSort = "last_invocation" | "cost" | "tokens" | "created_at";
-export type RoutingWindow = "15m" | "1h" | "6h" | "24h";
 export type LiveView = "overview" | "conversations" | "records" | "insights" | "operations";
 
 const timelineWindows: readonly TimelineWindow[] = ["5m", "15m", "1h"];
-const kpiRanges: readonly KpiRange[] = ["today", "yesterday", "24h"];
 const activityMetrics: readonly ActivityMetric[] = ["requests", "tokens", "cost", "network"];
 const heatmapMetrics: readonly HeatmapMetric[] = ["requests", "tokens", "cost"];
 const errorScopes: readonly ErrorScope[] = ["service", "client", "abort", "all"];
-const routingWindows: readonly RoutingWindow[] = ["15m", "1h", "6h", "24h"];
 const conversationSorts: readonly ConversationSort[] = [
   "last_invocation",
   "cost",
@@ -39,8 +41,12 @@ function readLiveParam<T extends string>(
 }
 
 export interface LiveParams {
-  kpiRange: KpiRange;
-  setKpiRange: (next: KpiRange) => void;
+  /** Workspace-wide Live statistics window (default 24h). */
+  window: LiveWindow;
+  setWindow: (next: LiveWindow) => void;
+  /** Upstream live cards have their own selector (default 24h). */
+  upstreamWindow: LiveWindow;
+  setUpstreamWindow: (next: LiveWindow) => void;
   activityMetric: ActivityMetric;
   setActivityMetric: (next: ActivityMetric) => void;
   heatmapMetric: HeatmapMetric;
@@ -61,12 +67,39 @@ export interface LiveParams {
   setPersistentLimit: (next: number) => void;
   errorScope: ErrorScope;
   setErrorScope: (next: ErrorScope) => void;
-  routingWindow: RoutingWindow;
-  setRoutingWindow: (next: RoutingWindow) => void;
-  seriesFrom: number;
+  /** Fixed 7-day origin for the independent heatmap series. */
+  heatmapFrom: number;
 }
 
 const LiveParamsContext = createContext<LiveParams | null>(null);
+
+const fallbackLiveParams: LiveParams = {
+  window: "24h",
+  setWindow: () => {},
+  upstreamWindow: "24h",
+  setUpstreamWindow: () => {},
+  activityMetric: "requests",
+  setActivityMetric: () => {},
+  heatmapMetric: "requests",
+  setHeatmapMetric: () => {},
+  timelineWindow: "15m",
+  setTimelineWindow: () => {},
+  recordsLimit: 50,
+  setRecordsLimit: () => {},
+  filters: emptyRecordFilters,
+  setFilters: () => {},
+  conversationSort: "last_invocation",
+  setConversationSort: () => {},
+  conversationLimit: 20,
+  setConversationLimit: () => {},
+  persistentSort: "last_invocation",
+  setPersistentSort: () => {},
+  persistentLimit: 20,
+  setPersistentLimit: () => {},
+  errorScope: "service",
+  setErrorScope: () => {},
+  heatmapFrom: 0,
+};
 
 /**
  * The live workspace owns the URL-backed controls for every live-backed page.
@@ -78,9 +111,7 @@ export function LiveParamsProvider({ children }: { children: ReactNode }) {
   const [recordsLimit, setRecordsLimit] = useState<20 | 50 | 100>(50);
   const [conversationLimit, setConversationLimit] = useState(20);
   const [persistentLimit, setPersistentLimit] = useState(20);
-  // The server defaults `to` to now, so a long-lived page keeps receiving new
-  // buckets instead of freezing on the mount time.
-  const [seriesFrom] = useState(() => Date.now() - 7 * 24 * HOUR);
+  const [heatmapFrom] = useState(() => Date.now() - 7 * 24 * 60 * 60 * 1000);
 
   const updateParams = useCallback(
     (changes: Record<string, string | null>) => {
@@ -105,11 +136,11 @@ export function LiveParamsProvider({ children }: { children: ReactNode }) {
   );
 
   const value = useMemo<LiveParams>(() => {
-    const kpiRange = readLiveParam(searchParams, "kpi_range", kpiRanges, "today");
+    const window = readLiveWindow(searchParams, "window", "24h");
+    const upstreamWindow = readLiveWindow(searchParams, "upstream_window", "24h");
     const activityMetric = readLiveParam(searchParams, "activity", activityMetrics, "requests");
     const heatmapMetric = readLiveParam(searchParams, "heatmap", heatmapMetrics, "requests");
     const errorScope = readLiveParam(searchParams, "error_scope", errorScopes, "service");
-    const routingWindow = readLiveParam(searchParams, "routing_window", routingWindows, "1h");
     const conversationSort = readLiveParam(
       searchParams,
       "sort",
@@ -125,8 +156,10 @@ export function LiveParamsProvider({ children }: { children: ReactNode }) {
     const timelineWindow = readLiveParam(searchParams, "timeline_window", timelineWindows, "15m");
     const filters = readRecordFilters(searchParams);
     return {
-      kpiRange,
-      setKpiRange: (next) => setParam("kpi_range", next, "today"),
+      window,
+      setWindow: (next) => setParam("window", next, "24h"),
+      upstreamWindow,
+      setUpstreamWindow: (next) => setParam("upstream_window", next, "24h"),
       activityMetric,
       setActivityMetric: (next) => setParam("activity", next, "requests"),
       heatmapMetric,
@@ -148,9 +181,7 @@ export function LiveParamsProvider({ children }: { children: ReactNode }) {
       setPersistentLimit,
       errorScope,
       setErrorScope: (next) => setParam("error_scope", next, "service"),
-      routingWindow,
-      setRoutingWindow: (next) => setParam("routing_window", next, "1h"),
-      seriesFrom,
+      heatmapFrom,
     };
   }, [
     searchParams,
@@ -159,14 +190,12 @@ export function LiveParamsProvider({ children }: { children: ReactNode }) {
     recordsLimit,
     conversationLimit,
     persistentLimit,
-    seriesFrom,
+    heatmapFrom,
   ]);
 
   return <LiveParamsContext.Provider value={value}>{children}</LiveParamsContext.Provider>;
 }
 
 export function useLiveParams(): LiveParams {
-  const value = useContext(LiveParamsContext);
-  if (!value) throw new Error("LiveParamsProvider is missing above the live workspace");
-  return value;
+  return useContext(LiveParamsContext) ?? fallbackLiveParams;
 }

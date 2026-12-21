@@ -1,6 +1,8 @@
 import { Navigate, useLocation, useSearchParams } from "react-router";
 import { PageTitle } from "../../components/primitives";
 import { UpstreamLiveSection } from "../../features/live/panels-performance";
+import { useLiveParams } from "../../features/live/params";
+import { WindowSelector } from "../../features/live/window-selector";
 import UpstreamsList from "../../features/upstreams/page";
 import { TierBoard } from "../../features/upstreams/tier-board";
 import { LiveModeSwitch } from "../live/controls";
@@ -12,6 +14,7 @@ import { LiveModeSwitch } from "../live/controls";
  */
 export default function UpstreamPage() {
   const [params, setParams] = useSearchParams();
+  const liveParams = useLiveParams();
   const location = useLocation();
   const presentationParam = params.get("presentation");
   if (!presentationParam) {
@@ -45,16 +48,25 @@ export default function UpstreamPage() {
     <>
       <PageTitle title="上游" />
       <div className="live-page">
-        <LiveModeSwitch
-          label="上游展示形式"
-          value={presentation}
-          options={[
-            { value: "live", label: "实时" },
-            { value: "list", label: "列表" },
-            { value: "model", label: "模型" },
-          ]}
-          onChange={setPresentation}
-        />
+        <div className="live-view-toolbar">
+          <LiveModeSwitch
+            label="上游展示形式"
+            value={presentation}
+            options={[
+              { value: "live", label: "实时" },
+              { value: "list", label: "列表" },
+              { value: "model", label: "模型" },
+            ]}
+            onChange={setPresentation}
+          />
+          {presentation === "live" ? (
+            <WindowSelector
+              label="上游统计窗口"
+              value={liveParams.upstreamWindow}
+              onChange={liveParams.setUpstreamWindow}
+            />
+          ) : null}
+        </div>
         {presentation === "live" ? (
           <UpstreamLiveSection />
         ) : presentation === "model" ? (

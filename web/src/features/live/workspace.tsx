@@ -11,7 +11,7 @@ import {
 
 function topicsFor(params: LiveParams): LiveTopicSpec[] {
   return [
-    { name: "live.summary", params: { range: params.kpiRange } },
+    { name: "live.summary", params: { window: params.window } },
     { name: "live.active" },
     {
       name: "live.records",
@@ -19,7 +19,11 @@ function topicsFor(params: LiveParams): LiveTopicSpec[] {
     },
     {
       name: "live.conversations",
-      params: { limit: params.conversationLimit, sort: params.conversationSort },
+      params: {
+        limit: params.conversationLimit,
+        sort: params.conversationSort,
+        window: params.window,
+      },
     },
     {
       name: "live.sessions",
@@ -30,16 +34,20 @@ function topicsFor(params: LiveParams): LiveTopicSpec[] {
     },
     { name: "live.models" },
     { name: "live.errors", params: { scope: params.errorScope } },
-    { name: "live.routing", params: { window: params.routingWindow, limit: 100 } },
+    { name: "live.routing", params: { window: params.window, limit: 100 } },
     { name: "live.egress" },
     { name: "live.system" },
-    { name: "live.upstreams" },
+    { name: "live.upstreams", params: { window: params.upstreamWindow } },
     {
       name: "live.timeseries",
+      params: { metric: "requests", window: params.window },
+    },
+    {
+      name: "live.heatmap",
       params: {
         metric: "requests",
         interval: "5m",
-        from: new Date(params.seriesFrom).toISOString(),
+        from: new Date(params.heatmapFrom).toISOString(),
       },
     },
   ];

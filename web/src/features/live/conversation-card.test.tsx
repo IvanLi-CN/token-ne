@@ -205,12 +205,12 @@ describe("ConversationCard affinity", () => {
 describe("ConversationCard call slots", () => {
   afterEach(cleanup);
 
-  it("renders the current, previous and earlier calls in order with the rest as placeholders", () => {
+  it("renders the merged call rows in order without fixed empty slots", () => {
     const current = record(1);
     const previous = record(2, { outcome: "upstream_error" });
     const { container } = mount(conversation([], { recent: [current, previous] }));
     const slots = [...container.querySelectorAll(".live-conv-slot")];
-    expect(slots).toHaveLength(3);
+    expect(slots).toHaveLength(2);
     // The server sends the newest call first; the card must not reorder it.
     expect(slots[0].querySelector("time")?.getAttribute("dateTime")).toBe(current.occurred_at);
     expect(slots[1].querySelector("time")?.getAttribute("dateTime")).toBe(previous.occurred_at);
@@ -221,7 +221,6 @@ describe("ConversationCard call slots", () => {
     expect(slots[0].textContent).toContain("耗时 0.9s");
     expect(slots[0].textContent).toContain("成功");
     expect(slots[1].textContent).toContain("上游错误");
-    expect(slots[2].textContent).toContain("暂无更早调用");
   });
 
   it("states an unknown rate rather than inventing one when a side is missing", () => {

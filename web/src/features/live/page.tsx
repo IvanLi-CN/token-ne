@@ -18,6 +18,7 @@ import {
   RoutingSection,
 } from "./panels-signals";
 import { type LiveView as LiveViewName, useLiveParams } from "./params";
+import { WindowSelector } from "./window-selector";
 
 /**
  * One live-backed view inside the shared LiveWorkspace. The workspace owns the
@@ -31,13 +32,20 @@ export function LiveView({ view }: { view: LiveViewName }) {
   return (
     <div className="live-view-panel">
       {view !== "operations" ? (
-        <LiveStatusStrip onOpenOperations={() => navigate("/live/operations")} />
-      ) : null}
+        <div className="live-status-row">
+          <LiveStatusStrip onOpenOperations={() => navigate("/live/operations")} />
+          <WindowSelector label="实时统计窗口" value={params.window} onChange={params.setWindow} />
+        </div>
+      ) : (
+        <div className="live-workspace-toolbar">
+          <WindowSelector label="实时统计窗口" value={params.window} onChange={params.setWindow} />
+        </div>
+      )}
       {view === "overview" ? (
         <>
-          <KpiSection range={params.kpiRange} onRange={params.setKpiRange} />
+          <KpiSection window={params.window} />
           <ActivitySection
-            range={params.kpiRange}
+            window={params.window}
             metric={params.activityMetric}
             onMetric={params.setActivityMetric}
             timelineWindow={params.timelineWindow}
@@ -88,8 +96,8 @@ export function LiveView({ view }: { view: LiveViewName }) {
       {view === "operations" ? (
         <>
           <FreshnessSection />
-          <RoutingSection window={params.routingWindow} onWindow={params.setRoutingWindow} />
-          <RejectionsSection window={params.routingWindow} enabled={routeTraceEnabled} />
+          <RoutingSection window={params.window} />
+          <RejectionsSection window={params.window} enabled={routeTraceEnabled} />
           <EgressSection />
           <CoresSection />
         </>

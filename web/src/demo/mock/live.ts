@@ -532,31 +532,36 @@ function zoneDayStart(zone: string, at: number): number {
 }
 
 function makeSummary(
-  range: string,
+  window: string,
   now: number,
   empty: boolean,
   activeCount: number,
   keyedActiveCount: number,
   timezone: string,
 ): LiveSummaryPayload {
-  const scale = range === "yesterday" ? 0.86 : range === "24h" ? 1.12 : 1;
+  const scale = window === "5m" ? 0.12 : window === "1h" ? 0.4 : window === "24h" ? 1.12 : 1;
   const requests = empty ? 0 : Math.round(1_840 * scale);
-  // Floor the day in the operator's business zone. The offset at the boundary
-  // can differ from the one at `now` on a DST day, so settle it on the floor.
-  const day = zoneDayStart(timezone, now);
-  const window =
-    range === "yesterday"
-      ? { from: iso(zoneDayStart(timezone, day - 1)), to: iso(day) }
-      : range === "24h"
-        ? { from: iso(now - DAY), to: iso(now) }
-        : { from: iso(day), to: iso(now) };
+  const span =
+    window === "5m"
+      ? 5 * MINUTE
+      : window === "1h"
+        ? HOUR
+        : window === "24h"
+          ? DAY
+          : window === "48h"
+            ? 2 * DAY
+            : window === "1w"
+              ? 7 * DAY
+              : 0;
+  const bounds =
+    window === "all" ? { from: null, to: iso(now) } : { from: iso(now - span), to: iso(now) };
   const success = empty ? 0 : Math.round(requests * 0.956);
   const failure = requests - success;
   const tokens = empty ? 0 : Math.round(requests * 1_240);
   return {
-    range,
-    timezone,
     window,
+    timezone,
+    bounds,
     totals: {
       requests,
       success_requests: success,
@@ -667,7 +672,7 @@ function payloadFor(topic: LiveTopicSpec, fixture: LiveFixture, now: number): un
   switch (topic.name as LiveTopicName) {
     case "live.summary":
       return makeSummary(
-        typeof params?.range === "string" ? params.range : "today",
+        typeof params?.window === "string" ? params.window : "24h",
         now,
         fixture.records.length === 0,
         fixture.active.records.length,
@@ -708,9 +713,19 @@ function payloadFor(topic: LiveTopicSpec, fixture: LiveFixture, now: number): un
       ];
     }
     case "live.routing": {
-      const window = typeof params?.window === "string" ? params.window : "1h";
+      const window = typeof params?.window === "string" ? params.window : "24h";
       const width =
-        window === "15m" ? 15 * MINUTE : window === "6h" ? 6 * HOUR : window === "24h" ? DAY : HOUR;
+        window === "5m"
+          ? 5 * MINUTE
+          : window === "1h"
+            ? HOUR
+            : window === "24h"
+              ? DAY
+              : window === "48h"
+                ? 2 * DAY
+                : window === "1w"
+                  ? 7 * DAY
+                  : 30 * DAY;
       const limit = typeof params?.limit === "number" ? Math.min(100, params.limit) : 100;
       const decisions = fixture.routing.filter(
         (decision) => now - Date.parse(decision.at) <= width,
@@ -733,6 +748,7 @@ function payloadFor(topic: LiveTopicSpec, fixture: LiveFixture, now: number): un
         dayStart: zoneDayStart(fixture.timezone, now),
       });
     case "live.timeseries":
+    case "live.heatmap":
       return {
         metric: "requests",
         points: fixture.timeseries,
@@ -898,17 +914,17 @@ export function createDemoLiveTransport(runtime: DemoRuntime): OpenLiveStream {
       const aggregateTick = () => {
         const at = Date.now();
         const empty = preset === "empty";
-        const summaryRange =
+        const summaryWindow =
           ((
             options.topics.find((topic) => topic.name === "live.summary")?.params as
               | Record<string, unknown>
               | undefined
-          )?.range as string | undefined) ?? "today";
+          )?.window as string | undefined) ?? "24h";
         frame(
           "live.summary",
           "live",
           makeSummary(
-            summaryRange,
+            summaryWindow,
             at,
             empty,
             empty ? 0 : fixture.active.records.length,
@@ -987,10 +1003,13 @@ export function createDemoLiveTransport(runtime: DemoRuntime): OpenLiveStream {
       const seriesTick = () => {
         const at = Date.now();
         const series = makeTimeseries(at, preset === "empty");
-        frame("live.timeseries", "live", {
-          metric: "requests",
-          points: series,
-        } satisfies LiveTimeseriesPayload);
+        for (const name of ["live.timeseries", "live.heatmap"] as const) {
+          if (!options.topics.some((topic) => topic.name === name)) continue;
+          frame(name, "live", {
+            metric: "requests",
+            points: series,
+          } satisfies LiveTimeseriesPayload);
+        }
         schedule(seriesTick, 15_000);
       };
       schedule(seriesTick, 15_000);

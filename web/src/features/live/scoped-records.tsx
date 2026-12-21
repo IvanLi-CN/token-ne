@@ -7,13 +7,25 @@ import {
   useRef,
   useState,
 } from "react";
-import { DataTable } from "../../components/data-table";
+import { type Column, DataTable } from "../../components/data-table";
 import { Alert, Button, StatusBadge } from "../../components/primitives";
 import { SegmentedSwitch } from "../../components/segmented";
+import { displayMs, displayNumber, displayTime } from "../overview/usage";
 import { useLive, useLiveTopic } from "./context";
-import type { LiveRecord } from "./contract";
+import type { ActiveRecord, LiveRecord } from "./contract";
+import { InflightRecordDrawer } from "./inflight-drawer";
 import { LiveRecordDrawer, liveRecordColumns } from "./panels-records";
+import {
+  activeElapsedMs,
+  activeRow,
+  activeStartedAtMs,
+  recordReceivedAtIso,
+  recordReceivedAtMs,
+  type StreamRow,
+  terminalRow,
+} from "./records-stream";
 import { CachedSnapshotNote, LiveSection } from "./ui";
+import { inflightStatus, type UnknownTracker, useUnknownSince } from "./use-unknown-since";
 
 /** Hard cap of the local live tail, matching the largest `live.records` window. */
 export const LIVE_TAIL_CAP = 100;
@@ -34,11 +46,8 @@ type HistoryLoader = (
   limit: number,
 ) => Promise<HistoryPage>;
 
-/** The server's `occurred_at DESC, event_id DESC` order, applied to the merge. */
+/** The server's `occurred_at DESC, event_id DESC` order, applied to history. */
 function compareRecords(left: LiveRecord, right: LiveRecord): number {
-  // RFC3339Nano omits a zero fraction, so `…:00Z` compares greater than
-  // `…:00.5Z` lexicographically; the instant decides first and the raw string
-  // only breaks a tie the parse cannot (two spellings of one instant).
   const leftAt = Date.parse(left.occurred_at);
   const rightAt = Date.parse(right.occurred_at);
   if (Number.isFinite(leftAt) && Number.isFinite(rightAt) && leftAt !== rightAt)
@@ -47,19 +56,87 @@ function compareRecords(left: LiveRecord, right: LiveRecord): number {
   return byTime !== 0 ? byTime : right.event_id.localeCompare(left.event_id);
 }
 
+function rowStart(row: StreamRow): number {
+  return row.kind === "inflight" ? activeStartedAtMs(row.record) : recordReceivedAtMs(row.record);
+}
+
+function scopedInflightCell(
+  key: string,
+  record: ActiveRecord,
+  tracker: UnknownTracker,
+  onOpen: (row: StreamRow, element: HTMLButtonElement) => void,
+): ReactNode {
+  switch (key) {
+    case "time":
+      return record.started_at ? (
+        <time dateTime={record.started_at} className="tabular-nums" title="收到时间">
+          {displayTime(record.started_at)}
+        </time>
+      ) : (
+        "—"
+      );
+    case "model":
+      return record.requested_model ?? "—";
+    case "resolved":
+      return record.resolved_model ?? "—";
+    case "upstream":
+      return record.upstream_id ?? "—";
+    case "status":
+      return (
+        <StatusBadge tone={record.unknown ? "warning" : "neutral"}>
+          {inflightStatus(record, tracker).label}
+        </StatusBadge>
+      );
+    case "key":
+      return record.downstream_key_id ?? "—";
+    case "source":
+      return "gateway";
+    case "attempts":
+      return displayNumber(record.attempt_count);
+    case "ttft":
+      return displayMs(record.ttft_ms);
+    case "duration":
+      return record.unknown ? "—" : displayMs(activeElapsedMs(record, tracker.now));
+    case "tokens":
+    case "cost":
+      return "—";
+    case "detail":
+      return (
+        <Button
+          variant="secondary"
+          aria-label={`查看在途请求 ${record.request_id}`}
+          onClick={(event) =>
+            onOpen(
+              {
+                kind: "inflight",
+                key: `inflight:${record.request_id}`,
+                identity: record.request_id,
+                record,
+              },
+              event.currentTarget,
+            )
+          }
+        >
+          查看
+        </Button>
+      );
+    default:
+      return "—";
+  }
+}
+
 /**
- * Scoped call records: the first history page plus a locally matched live tail
- * (REQ-LIVE-027, REQ-LIVE-028). History pages come straight from the address
- * the caller was opened with — the conversation key or the upstream filter —
- * and the tail is reconciled with them by `event_id` so an event that is both
- * stored and in flight appears once; one `request_id` may carry several events
- * and none of them is dropped over the shared id (REQ-LIVE-027).
+ * Scoped call records: the first history page, a locally matched live terminal
+ * tail and the matching in-flight rows (REQ-LIVE-027, REQ-LIVE-028,
+ * REQ-LIVE-033). In-flight rows never consume the terminal cap and the merged
+ * order is call start time descending.
  */
 export function ScopedRecords({
   id,
   limit,
   onLimit,
   matches,
+  matchesActive,
   loadHistory,
   title,
   description,
@@ -70,6 +147,7 @@ export function ScopedRecords({
   limit: 20 | 50 | 100;
   onLimit: (next: 20 | 50 | 100) => void;
   matches: (record: LiveRecord) => boolean;
+  matchesActive?: (record: ActiveRecord) => boolean;
   loadHistory: HistoryLoader;
   title: string;
   description: ReactNode;
@@ -78,7 +156,13 @@ export function ScopedRecords({
 }) {
   const state = useLive();
   const tail = useLiveTopic("live.records");
-  const [selected, setSelected] = useState<LiveRecord | null>(null);
+  const activeTopic = useLiveTopic("live.active");
+  const activeRecords = useMemo(
+    () => activeTopic.payload?.records ?? [],
+    [activeTopic.payload?.records],
+  );
+  const tracker = useUnknownSince(activeRecords);
+  const [selected, setSelected] = useState<StreamRow | null>(null);
   const trigger = useRef<HTMLButtonElement | null>(null);
   const [pages, setPages] = useState<HistoryPage[]>([]);
   const [loading, setLoading] = useState(true);
@@ -118,8 +202,6 @@ export function ScopedRecords({
 
   const nextCursor = pages.length > 0 ? pages[pages.length - 1].next_cursor : null;
   const rawTail = tail.payload?.records ?? [];
-  // A full window means older terminal events were dropped: the tail is a
-  // sample, not the whole scope, and must say so.
   const tailTruncated = rawTail.length >= LIVE_TAIL_CAP;
   const tailRows = useMemo(() => {
     const seen = new Set<string>();
@@ -133,10 +215,9 @@ export function ScopedRecords({
     return rows;
   }, [rawTail, matches]);
   const historyRows = useMemo(() => pages.flatMap((page) => page.records), [pages]);
-  const rows = useMemo(() => {
+  const terminalRows = useMemo(() => {
     const seen = new Set<string>();
     const merged: LiveRecord[] = [];
-    // The tail wins a duplicate: it is the same event with fresher fields.
     for (const record of [...tailRows, ...historyRows]) {
       if (seen.has(record.event_id)) continue;
       seen.add(record.event_id);
@@ -144,30 +225,76 @@ export function ScopedRecords({
     }
     return merged.sort(compareRecords);
   }, [tailRows, historyRows]);
+  const rows = useMemo<StreamRow[]>(() => {
+    const terminalIdentities = new Set(
+      terminalRows.map((record) => record.request_id || record.event_id),
+    );
+    const inflight = activeRecords
+      .filter((record) => (matchesActive ? matchesActive(record) : false))
+      .filter((record) => !terminalIdentities.has(record.request_id))
+      .map(activeRow);
+    const terminal = terminalRows.map(terminalRow);
+    return [...inflight, ...terminal].sort((left, right) => {
+      const byTime = rowStart(right) - rowStart(left);
+      return byTime !== 0 ? byTime : left.identity.localeCompare(right.identity);
+    });
+  }, [activeRecords, matchesActive, terminalRows]);
+
+  const inflightShown = rows.filter((row) => row.kind === "inflight").length;
 
   const scrollHostRef = useRef<HTMLDivElement | null>(null);
   const headRef = useRef<string | null>(null);
   useLayoutEffect(() => {
-    const head = rows[0]?.event_id ?? null;
+    const head = rows[0]?.key ?? null;
     const previous = headRef.current;
     headRef.current = head;
     if (previous === null || previous === head) return;
     const host = scrollHostRef.current?.querySelector<HTMLElement>(".table-virtual-scroll");
     if (!host || host.scrollTop <= 0) return;
-    // Compensate the insert so a live record never yanks a reading user back
-    // to the top of the list (REQ-LIVE-030).
-    const index = rows.findIndex((row) => row.event_id === previous);
+    const index = rows.findIndex((row) => row.key === previous);
     if (index > 0) host.scrollTop += index * RECORD_ROW_HEIGHT;
   }, [rows]);
 
-  const columns = useMemo(
+  const terminalColumns = useMemo(
     () =>
-      liveRecordColumns((row, element) => {
-        trigger.current = element;
-        setSelected(row);
+      liveRecordColumns((record, element) => {
+        if (element) trigger.current = element;
+        setSelected(terminalRow(record));
       }),
     [],
   );
+  const columns = useMemo<Column<StreamRow>[]>(
+    () =>
+      terminalColumns.map((column) => ({
+        ...column,
+        cell: (row) => {
+          if (row.kind === "inflight") {
+            return scopedInflightCell(column.key, row.record, tracker, (next, element) => {
+              trigger.current = element;
+              setSelected(next);
+            });
+          }
+          if (column.key === "time") {
+            const received = recordReceivedAtIso(row.record);
+            return (
+              <time dateTime={received} className="tabular-nums" title="收到时间">
+                {displayTime(received)}
+              </time>
+            );
+          }
+          return column.cell(row.record);
+        },
+      })),
+    [terminalColumns, tracker],
+  );
+
+  const restoreFocus = () => {
+    const target = trigger.current;
+    if (target?.isConnected) target.focus();
+  };
+  const openTerminalForRequest = (record: LiveRecord) => {
+    setSelected(terminalRow(record));
+  };
 
   return (
     <>
@@ -190,7 +317,7 @@ export function ScopedRecords({
               ))}
             </SegmentedSwitch>
             <StatusBadge tone="neutral">
-              历史 {historyRows.length} · 尾部 {tailRows.length}
+              历史 {historyRows.length} · 尾部 {tailRows.length} · 在途 {inflightShown}
             </StatusBadge>
             <CachedSnapshotNote view={tail} state={state} />
           </div>
@@ -205,11 +332,6 @@ export function ScopedRecords({
               </Button>
             </Alert>
           ) : null}
-          {tailTruncated ? (
-            <p className="live-cached-note" role="status">
-              实时尾部只保留最近 {LIVE_TAIL_CAP} 条终态事件，可能不完整；更早的调用以历史记录为准。
-            </p>
-          ) : null}
           {error ? (
             <Alert title="历史记录读取失败">
               <p>{error}</p>
@@ -218,13 +340,18 @@ export function ScopedRecords({
               </Button>
             </Alert>
           ) : null}
+          {tailTruncated ? (
+            <p className="live-cached-note" role="status">
+              实时尾部只保留最近 {LIVE_TAIL_CAP} 条终态事件，可能不完整；更早的调用以历史记录为准。
+            </p>
+          ) : null}
           <div ref={scrollHostRef}>
             <DataTable
               caption={title}
               captionHidden
               columns={columns}
               rows={rows}
-              rowKey={(row) => row.event_id}
+              rowKey={(row) => row.key}
               loading={loading && !loadedOnce}
               emptyTitle={emptyTitle}
               emptyDescription={emptyDescription}
@@ -252,16 +379,24 @@ export function ScopedRecords({
             </span>
           </div>
           <p className="muted text-xs">
-            排序 occurred_at DESC, event_id DESC；历史按本页地址过滤，实时尾部按本地 key
+            排序按调用开始时间倒序；在途行不占终态上限。历史按本页地址过滤，实时尾部按本地 key
             匹配后与历史按 event_id 去重：同一 request_id 下的多个事件都会保留。
           </p>
         </div>
       </LiveSection>
-      {selected ? (
+      {selected?.kind === "terminal" ? (
         <LiveRecordDrawer
-          record={selected}
+          record={selected.record}
           onClose={() => setSelected(null)}
-          onRestoreFocus={() => trigger.current?.focus()}
+          onRestoreFocus={restoreFocus}
+        />
+      ) : selected?.kind === "inflight" ? (
+        <InflightRecordDrawer
+          requestId={selected.record.request_id}
+          fallback={selected.record}
+          onClose={() => setSelected(null)}
+          onRestoreFocus={restoreFocus}
+          onOpenTerminal={(record) => openTerminalForRequest(record)}
         />
       ) : null}
     </>

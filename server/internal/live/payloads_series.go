@@ -19,14 +19,20 @@ type TimeseriesPoint struct {
 }
 
 type TimeseriesPayload struct {
-	Metric string            `json:"metric"`
-	Points []TimeseriesPoint `json:"points"`
+	Metric   string            `json:"metric"`
+	Window   string            `json:"window,omitempty"`
+	Interval string            `json:"interval"`
+	Points   []TimeseriesPoint `json:"points"`
 }
 
 func (h *Hub) buildTimeseries(ctx context.Context, p TimeseriesParams) (any, error) {
 	now := h.now()
 	from := now.Add(-24 * time.Hour)
-	if p.Interval == "1d" {
+	interval := p.Interval
+	if p.Window != "" {
+		r := resolveWindow(p.Window, now)
+		from, interval = r.From, r.Interval
+	} else if interval == "1d" {
 		from = now.Add(-7 * 24 * time.Hour)
 	}
 	to := now
@@ -36,22 +42,22 @@ func (h *Hub) buildTimeseries(ctx context.Context, p TimeseriesParams) (any, err
 	if p.To != nil {
 		to = p.To.UTC()
 	}
-	if !from.Before(to) || to.Sub(from) > 31*24*time.Hour {
+	if !from.Before(to) || (p.Window != windowAll && to.Sub(from) > 31*24*time.Hour) {
 		return nil, errInvalidTimeseries
 	}
 	span := store.UsageRange{From: from, To: to}
-	if p.Interval == "1d" {
+	if interval == "1d" {
 		zone, _, zoneErr := h.opts.Zone(ctx)
 		if zoneErr != nil {
 			return nil, zoneErr
 		}
 		span.Timezone = zone
 	}
-	points, err := h.q.LiveTimeseries(ctx, span, p.Interval)
+	points, err := h.q.LiveTimeseriesRollup(ctx, span, interval)
 	if err != nil {
 		return nil, err
 	}
-	out := TimeseriesPayload{Metric: p.Metric, Points: make([]TimeseriesPoint, 0, len(points))}
+	out := TimeseriesPayload{Metric: p.Metric, Window: p.Window, Interval: interval, Points: make([]TimeseriesPoint, 0, len(points))}
 	for _, v := range points {
 		out.Points = append(out.Points, TimeseriesPoint{
 			Bucket: v.Bucket, Requests: v.Requests, TotalTokens: tokensOf(v.TotalTokens),

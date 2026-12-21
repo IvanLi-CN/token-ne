@@ -9,6 +9,7 @@ import { useLive, useLiveTopic } from "./context";
 import type { ActiveRecord, LiveRecord } from "./contract";
 import { displayBytes, phaseMeta } from "./format";
 import { activeElapsedMs } from "./records-stream";
+import { inflightStatus, useUnknownSince } from "./use-unknown-since";
 
 function Fact({ label, children }: { label: string; children: ReactNode }) {
   const empty = children == null || children === "";
@@ -44,6 +45,7 @@ export function InflightRecordDrawer({
   const state = useLive();
   const active = useLiveTopic("live.active");
   const records = useLiveTopic("live.records");
+  const tracker = useUnknownSince(active.payload?.records ?? []);
   const activeRecord = active.payload?.records.find((record) => record.request_id === requestId);
   const terminal =
     records.payload?.records.find((record) => record.request_id === requestId) ?? null;
@@ -62,7 +64,7 @@ export function InflightRecordDrawer({
       {outcomeLabels[terminal.outcome] ?? "未知状态"}
     </StatusBadge>
   ) : unknown ? (
-    <StatusBadge tone="warning">状态未知</StatusBadge>
+    <StatusBadge tone="warning">{inflightStatus(current, tracker).label}</StatusBadge>
   ) : (
     <StatusBadge tone="neutral">{phase}</StatusBadge>
   );

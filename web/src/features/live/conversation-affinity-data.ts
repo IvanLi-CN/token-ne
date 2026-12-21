@@ -129,7 +129,7 @@ export function useConversationAffinity({
     queryKey: queryKey ?? ["live", "affinity", "missing"],
     queryFn: ({ signal }) => {
       if (!key) throw new Error("affinity key is unavailable");
-      return conversationAffinityApi.get(key, signal);
+      return conversationAffinityApi.get(key, undefined, signal);
     },
     enabled: open && key !== null,
     retry: false,

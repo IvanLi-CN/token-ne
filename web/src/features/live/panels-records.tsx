@@ -24,7 +24,7 @@ import { upstreamsApi } from "../upstreams/api";
 import { type LiveTopicView, useLive, useLiveTopic } from "./context";
 import type { ActiveRecord, LiveRecord } from "./contract";
 import { recordsTrend, type TrendPoint } from "./derive";
-import { displayBytes, phaseMeta } from "./format";
+import { displayBytes } from "./format";
 import { InflightRecordDrawer } from "./inflight-drawer";
 import { useInsertionMotion, useRecordInsertion } from "./records-insertion";
 import {
@@ -40,6 +40,7 @@ import {
 } from "./records-stream";
 import { CachedSnapshotNote, LiveSection, TopicGate, TopicSkeleton, TopicUnavailable } from "./ui";
 import { UpstreamLabel } from "./upstream-label";
+import { inflightStatus, type UnknownTracker, useUnknownSince } from "./use-unknown-since";
 
 type TrendMetric = "requests" | "tokens" | "cost";
 /** Measured single-line row height of the records table (REQ-LIVE-030). */
@@ -115,6 +116,7 @@ export function liveRecordColumns(
 
 interface InflightCellContext {
   now: number;
+  tracker: UnknownTracker;
   keyNames: Map<string, string>;
   upstreamNames: Map<string, string>;
   onOpen: (row: ActiveRecord, element: HTMLButtonElement) => void;
@@ -144,10 +146,10 @@ function inflightCell(key: string, row: ActiveRecord, context: InflightCellConte
     case "upstream_model":
       return row.upstream_model ?? "—";
     case "status":
-      return row.unknown ? (
-        <StatusBadge tone="warning">状态未知</StatusBadge>
-      ) : (
-        <StatusBadge tone="neutral">{phaseMeta[row.phase ?? ""]?.label ?? "未知"}</StatusBadge>
+      return (
+        <StatusBadge tone={row.unknown ? "warning" : "neutral"}>
+          {inflightStatus(row, context.tracker).label}
+        </StatusBadge>
       );
     case "key":
       return context.keyNames.get(row.downstream_key_id ?? "") ?? row.downstream_key_id ?? "—";
@@ -374,6 +376,7 @@ export function RecordsSection({
     () => activeTopic.payload?.records ?? [],
     [activeTopic.payload?.records],
   );
+  const tracker = useUnknownSince(activeRecords);
   const overflow = activeTopic.payload?.overflow ?? 0;
   const activeIds = useMemo(
     () => new Set(activeRecords.map((record) => record.request_id)),
@@ -487,7 +490,8 @@ export function RecordsSection({
     setSelected(activeRow(row));
   };
   const inflightContext: InflightCellContext = {
-    now: state.now,
+    now: tracker.now,
+    tracker,
     keyNames,
     upstreamNames,
     onOpen: openInflight,

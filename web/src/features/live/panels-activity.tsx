@@ -19,8 +19,8 @@ import {
   maxValue,
 } from "./derive";
 import { displayBytes, metricLabel, phaseMeta } from "./format";
-import { type KpiRange, kpiRanges, windowFor } from "./panels-kpi";
 import { LiveSection, TopicGate } from "./ui";
+import { type LiveWindow, liveWindowLabel } from "./window-selector";
 
 const metricHues: Record<ActivityMetric, string> = {
   requests: "var(--series-1, var(--primary))",
@@ -39,6 +39,23 @@ const heatmapMetrics: Array<{ value: "requests" | "tokens" | "cost"; label: stri
   { value: "tokens", label: "Token" },
   { value: "cost", label: "费用" },
 ];
+
+function windowDuration(window: LiveWindow): number {
+  switch (window) {
+    case "5m":
+      return 5 * MINUTE;
+    case "1h":
+      return HOUR;
+    case "24h":
+      return 24 * HOUR;
+    case "48h":
+      return 48 * HOUR;
+    case "1w":
+      return 7 * 24 * HOUR;
+    default:
+      return 0;
+  }
+}
 
 function ActivityChart({
   points,
@@ -288,13 +305,13 @@ function Timeline({
 }
 
 export function ActivitySection({
-  range,
+  window,
   metric,
   onMetric,
   timelineWindow,
   onTimelineWindow,
 }: {
-  range: KpiRange;
+  window: LiveWindow;
   metric: ActivityMetric;
   onMetric: (next: ActivityMetric) => void;
   timelineWindow: "5m" | "15m" | "1h";
@@ -305,18 +322,24 @@ export function ActivitySection({
   const active = useLiveTopic("live.active");
   const summary = useLiveTopic("live.summary");
   const points = series.payload?.points ?? [];
-  // The series topic slides with the server clock. Prefer the KPI window the
-  // server actually aggregated so client and server agree on day boundaries.
-  const fallback = windowFor(range, state.now);
-  const from = summary.payload?.window ? Date.parse(summary.payload.window.from) : fallback.from;
-  const to = summary.payload?.window ? Date.parse(summary.payload.window.to) : fallback.to;
+  // Prefer the bounds the server actually aggregated so client and server
+  // agree on the window, especially for `all`.
+  const bounds = summary.payload?.bounds;
+  const from = bounds?.from
+    ? Date.parse(bounds.from)
+    : window === "all"
+      ? points.length > 0
+        ? Date.parse(points[0].bucket)
+        : state.now
+      : state.now - windowDuration(window);
+  const to = bounds?.to ? Date.parse(bounds.to) : state.now;
   const windowMs =
     timelineWindow === "5m" ? 5 * MINUTE : timelineWindow === "15m" ? 15 * MINUTE : HOUR;
   return (
     <LiveSection
       id="live-activity"
       title="活动图与在途时间线"
-      description={`活动图与 KPI 范围（${kpiRanges.find((entry) => entry.value === range)?.label}）同步；时间线缩放只影响在途视图。`}
+      description={`活动图跟随实时统计窗口（${liveWindowLabel(window)}）自动分桶；时间线缩放只影响在途视图。`}
       controls={
         <div className="flex flex-wrap items-center gap-2">
           <SegmentedSwitch label="活动图指标" className="segmented-switch">
@@ -384,7 +407,7 @@ export function HeatmapSection({
   onMetric: (next: HeatmapMetric) => void;
 }) {
   const state = useLive();
-  const series = useLiveTopic("live.timeseries");
+  const series = useLiveTopic("live.heatmap");
   const points = series.payload?.points ?? [];
   const now = state.now;
   const dayCells = bucketSeries(points, now - 24 * HOUR, now, 10 * MINUTE, metric);

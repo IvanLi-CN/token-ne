@@ -618,7 +618,7 @@ describe("conversation detail page", () => {
       expect(target).not.toContain(promptCacheKey);
       const url = new URL(target ?? "http://token-ne.invalid", "http://token-ne.invalid");
       for (const [name, value] of url.searchParams) {
-        expect(["cursor", "limit"]).toContain(name);
+        expect(["cursor", "limit", "window"]).toContain(name);
         expect(value).not.toContain(promptCacheKey);
       }
     }

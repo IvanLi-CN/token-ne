@@ -21,14 +21,14 @@ func TestAffinitySnapshotRebuildsEachWindow(t *testing.T) {
 		t.Fatal(err)
 	}
 	clock = now.Add(250 * time.Millisecond) // a new hub tick, still one window
-	if _, err := h.buildUpstreams(ctx, ActivePayload{}); err != nil {
+	if _, err := h.buildUpstreams(ctx, UpstreamsParams{Window: "24h"}, ActivePayload{}); err != nil {
 		t.Fatal(err)
 	}
 	if got := f.affinityCallCount(); got != 1 {
 		t.Fatalf("snapshot builds inside one window = %d, want 1", got)
 	}
 	clock = now.Add(5 * time.Second) // the next publish window
-	if _, err := h.buildUpstreams(ctx, ActivePayload{}); err != nil {
+	if _, err := h.buildUpstreams(ctx, UpstreamsParams{Window: "24h"}, ActivePayload{}); err != nil {
 		t.Fatal(err)
 	}
 	if got := f.affinityCallCount(); got != 2 {

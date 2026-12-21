@@ -5,7 +5,7 @@
 ## Context and Scope
 
 - Context: 网关原始 `usage_events` 只保留 `USAGE_RETENTION_DAYS`（默认 30 天）。清理后，总览、分析页与模型/上游/下游 Key 的长期统计会一起消失；历史导入行虽然永久保留，但不能替代网关自身的长期聚合。
-- In scope: 网关用量的小时汇总表、完整小时聚合、迟到事件重算、保留期清理前的聚合保护、历史回填命令、只读汇总查询。
+- In scope: 网关用量的小时汇总表、完整小时聚合、迟到事件重算、保留期清理前的聚合保护、历史回填命令、只读汇总查询；会话、上游与模型维度的 gateway 小时汇总与 duration/TTFT/TTFB 直方图。
 - Out of scope: 导入源侧 rollup 的表结构（只复用同样的小时语义）；逐请求明细；响应正文；告警；按用户分账。
 
 ## Terms and Interfaces
@@ -14,7 +14,11 @@
 - **网关小时**：由服务内写入者（保留期任务、`api rollup`、`api retention prune`）从 `usage_events` 重建的小时，`source='gateway'`。
 - **导入小时**：由离线构建从去重后的非网关原始行生成的小时，一次性写入，不在请求路径内重建。
 - **来源统一分界**：读取面只有一个分界（`RollupCutoff`）；分界之前的所有来源读汇总，分界及之后读原始行，同一来源的同一小时只从一侧计数。
-- Interfaces: `usage_rollup_hourly`、`api rollup`、`GET /api/usage/rollups`、`retention.prune`。
+- **Conversation rollup**：`usage_conversation_rollup_hourly` 中的一行，表示一个 UTC 小时、`(downstream_key_id, prompt_cache_key, upstream_id)` 维度上的网关用量；`upstream_id` 可空，覆盖无上游尝试的失败请求。
+- **Upstream rollup**：`usage_upstream_rollup_hourly` 中的一行，表示一个 UTC 小时、`upstream_id` 维度上的网关用量。
+- **Model rollup**：`usage_model_rollup_hourly` 中的一行，表示一个 UTC 小时、`(upstream_id, model)` 维度上的网关用量；`model` 为 `coalesce(resolved_model, requested_model)`。
+- **Latency histogram**：固定 23 桶的对数直方图，分别记录 duration、TTFT 与上游 TTFB；百分位按桶上界返回。
+- Interfaces: `usage_rollup_hourly`、`usage_rollup_latency_hourly`、`usage_conversation_rollup_hourly`、`usage_upstream_rollup_hourly`、`usage_model_rollup_hourly`、`api rollup`、`GET /api/usage/rollups`、`retention.prune`。
 
 ## Requirements
 
@@ -59,13 +63,56 @@
 - 平均尝试次数 MUST 在汇总区间仍然可用：汇总行保存该桶自身的 attempts，读取面按 `sum(attempts)/sum(requests)` 合并原始与汇总两侧，MUST NOT 因缺少原始行而退化为空值。
 - 统计页的区间摘要与模型排名 MUST 使用汇总模式；总览页在 1h/1d 区间 MUST 让摘要、趋势与模型/上游分布共用同一数据来源，5m 区间三者一致读原始事件，MUST NOT 出现摘要读汇总而趋势读原始的自相矛盾。
 
+### REQ-ROLLUP-006
+
+- 汇总 MUST 新增会话、上游与模型三个 gateway 小时维度表：`usage_conversation_rollup_hourly`、`usage_upstream_rollup_hourly` 与 `usage_model_rollup_hourly`；会话表唯一键 `(bucket_start, downstream_key_id, prompt_cache_key, upstream_id)`，`upstream_id` 可空并使用 `nulls not distinct`；上游表唯一键 `(bucket_start, upstream_id)`；模型表唯一键 `(bucket_start, upstream_id, model)`。
+- 三个表 MUST 保存请求/成功/失败计数、Token 与 paired 计数、成本与已知成本请求数、首末 `occurred_at`；会话表 MUST 额外保存 `models` 去重数组；三个表 MUST 各自保存 duration、TTFT、上游 TTFB 的 23 桶固定对数直方图，无样本时为空数组而非伪造零样本。
+- 三个表 MUST 只聚合 `source='gateway'`；导入历史 MUST NOT 进入这些汇总。会话表 MUST 只包含归一化 `prompt_cache_key` 非空的请求；上游/模型表 MUST 只包含 `upstream_id` 非空的尝试。
+- 写入 MUST 复用现有完整小时重建、迟到小时重算、清理前汇总与 `USAGE_ROLLUP_RETENTION_DAYS` 清理；重跑 MUST 按整小时替换，MUST NOT 累加两次；`api rollup` MUST 回填现有保留期内网关数据。
+- 读取面 MUST 用完整小时汇总加当前/脏小时与边界原始行合并；`5m` MUST 读原始行；`All` MUST 读全部汇总加当前/脏小时原始行；同一事实 MUST NOT 同时从汇总与原始行计数。
+- 百分位 MUST 从合并后的直方图按最近秩计算，返回桶上界；`All` 延迟 MUST 精确到桶上界；读取面 MUST 支持会话聚合（跨 `upstream_id` 求和）与上游/模型过滤。
+- 三个表 MUST 只保存聚合用量，MUST NOT 保存在途或瞬时状态；实时视图对它们的读取受 realtime-dashboard 主题的实时持久化例外约束。
+- Inputs: `usage_events`（gateway）、现有 rollup 调度/保留期任务、`api rollup`。
+- Outputs: 跨原始保留期的会话/上游/模型统计与延迟直方图。
+
 ## Verification
 
-- 真实 PostgreSQL 上验证：网关两行同一小时同一思考等级合并、不同思考等级分行、网关重算不触碰导入小时、重跑幂等。
-- 真实 PostgreSQL 上验证：去重后构建的导入小时与原始行逐来源逐小时合计相等、缺桶计数为零。
-- 真实 PostgreSQL 上验证：延迟直方图与近期原始样本合并、P95 按桶上界返回、1h/1d 序列与来源过滤、迟到小时标记与汇总保留清理。
-- `server/internal/retention` 验证失败游标不会被跳过，且汇总失败时清理调用次数为零。
+### VER-ROLLUP-001
+
+- Method: 真实 PostgreSQL 上构造同一小时同一思考等级的两行网关事件与不同思考等级的两行事件，重跑汇总并核对请求数、成功/失败、Token 维度、费用与 `cost_known_requests`。
+- covers: `REQ-ROLLUP-001`
+- Pass condition: 同维度行合并、不同思考等级分行；未知费用不折算为零且由 `cost_known_requests` 暴露。
+
+### VER-ROLLUP-002
+
+- Method: 构造空模型/上游/下游 Key/思考等级事件，并写入大小写混合与超过 64 字符的思考等级。
+- covers: `REQ-ROLLUP-002`
+- Pass condition: 空维度保持为空、不写空串或 `unknown`；思考等级原样保存、长度上限与大小写符合契约。
+
+### VER-ROLLUP-003
+
+- Method: 对同一网关小时重跑汇总、向已汇总小时写入迟到事件、写入导入小时并触发网关重算；构造被保留期清理切过的小时。
+- covers: `REQ-ROLLUP-003`
+- Pass condition: 重跑幂等不双计、迟到小时被标记并整小时替换、导入小时不被改写、被清理切过的小时跳过且清除标记。
+
+### VER-ROLLUP-004
+
+- Method: 模拟汇总失败、断点重启与保留期清理；设置 `USAGE_ROLLUP_RETENTION_DAYS` 并执行清理。
+- covers: `REQ-ROLLUP-004`
+- Pass condition: 失败游标不被跳过、汇总失败时清理调用次数为零、回填覆盖当前保留窗口、汇总保留清理只删 `source='gateway'` 小时。
+
+### VER-ROLLUP-005
+
+- Method: 真实 PostgreSQL 上验证去重后构建的导入小时与原始行逐来源逐小时合计相等、缺桶计数为零；验证延迟直方图与近期原始样本合并、P95 按桶上界返回、1h/1d 序列与来源过滤、`include_rollup` 分界、`GET /api/usage/rollups`、5m 守卫与平均尝试次数。
+- covers: `REQ-ROLLUP-005`
+- Pass condition: 导入小时与原始行对账、缺桶为零、百分位按桶上界、序列/来源/分界正确、5m 早于保留期返回 400、平均尝试次数在汇总区间可用。
+
+### VER-ROLLUP-006
+
+- Method: 真实 PostgreSQL 上验证三张新表的小时重建与原始行逐维度合计相等、迟到小时重算幂等、被清理切过的小时跳过、汇总保留清理只删 gateway、回填覆盖当前保留窗口；构造可空 `upstream_id` 的会话行、模型 `coalesce(resolved_model, requested_model)` 行与跨保留期数据。
+- covers: `REQ-ROLLUP-006`
+- Pass condition: 三表与原始行对账、会话表可空 `upstream_id` 唯一、模型表维度正确、三个直方图按桶上界计算百分位、`5m` 读原始与 `All` 读汇总的分界不重复计数、导入历史不进入 gateway 汇总。
 
 ## Related ADRs
 
-None
+- [ADR 0056](../../adr/0056-session-upstream-model-usage-rollups.md)

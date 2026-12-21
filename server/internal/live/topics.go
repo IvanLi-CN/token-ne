@@ -30,12 +30,13 @@ var topicNames = map[string]bool{
 	"live.system":          true,
 	"live.upstreams":       true,
 	"live.timeseries":      true,
+	"live.heatmap":         true,
 	"live.upstream-detail": true,
 	"live.sessions":        true,
 }
 
 type SummaryParams struct {
-	Range string `json:"range"`
+	Window string `json:"window"`
 }
 
 // stringList accepts both the legacy scalar form and a JSON array so an old
@@ -149,8 +150,9 @@ type RecordsParams struct {
 }
 
 type ConversationsParams struct {
-	Limit int    `json:"limit"`
-	Sort  string `json:"sort"`
+	Limit  int    `json:"limit"`
+	Sort   string `json:"sort"`
+	Window string `json:"window"`
 }
 
 // SessionsParams is the persistent conversation list subscription. It mirrors
@@ -182,6 +184,7 @@ type TimeseriesParams struct {
 	Interval string     `json:"interval"`
 	From     *time.Time `json:"from,omitempty"`
 	To       *time.Time `json:"to,omitempty"`
+	Window   string     `json:"window,omitempty"`
 }
 
 // UpstreamDetailParams addresses one section page of an upstream detail page.
@@ -192,6 +195,11 @@ type UpstreamDetailParams struct {
 	Section    string  `json:"section"`
 	Limit      int     `json:"limit"`
 	Cursor     *string `json:"cursor,omitempty"`
+	Window     string  `json:"window"`
+}
+
+type UpstreamsParams struct {
+	Window string `json:"window"`
 }
 type emptyParams struct{}
 
@@ -225,14 +233,12 @@ func parseParams(name string, raw json.RawMessage) (any, []byte, *Unavailable) {
 	v := any(nil)
 	switch name {
 	case "live.summary":
-		p := SummaryParams{Range: "today"}
+		p := SummaryParams{Window: window24h}
 		if err := decodeParams(raw, &p); err != nil {
 			return invalid("invalid live.summary params")
 		}
-		switch p.Range {
-		case "today", "yesterday", "24h":
-		default:
-			return invalid("range must be today, yesterday or 24h")
+		if !validWindow(p.Window) {
+			return invalid("window must be 5m, 1h, 24h, 48h, 1w or all")
 		}
 		v = p
 	case "live.records":
@@ -242,7 +248,7 @@ func parseParams(name string, raw json.RawMessage) (any, []byte, *Unavailable) {
 		}
 		v = p
 	case "live.conversations":
-		p := ConversationsParams{Limit: 20, Sort: "last_invocation"}
+		p := ConversationsParams{Limit: 20, Sort: "last_invocation", Window: window24h}
 		if err := decodeParams(raw, &p); err != nil {
 			return invalid("invalid live.conversations params")
 		}
@@ -253,6 +259,9 @@ func parseParams(name string, raw json.RawMessage) (any, []byte, *Unavailable) {
 		case "last_invocation", "cost", "tokens", "created_at":
 		default:
 			return invalid("sort must be last_invocation, cost, tokens or created_at")
+		}
+		if !validWindow(p.Window) {
+			return invalid("window must be 5m, 1h, 24h, 48h, 1w or all")
 		}
 		v = p
 	case "live.sessions":
@@ -273,14 +282,12 @@ func parseParams(name string, raw json.RawMessage) (any, []byte, *Unavailable) {
 		}
 		v = p
 	case "live.routing":
-		p := RoutingParams{Window: "15m", Limit: 100}
+		p := RoutingParams{Window: window24h, Limit: 100}
 		if err := decodeParams(raw, &p); err != nil {
 			return invalid("invalid live.routing params")
 		}
-		switch p.Window {
-		case "15m", "1h", "6h", "24h":
-		default:
-			return invalid("window must be 15m, 1h, 6h or 24h")
+		if !validWindow(p.Window) {
+			return invalid("window must be 5m, 1h, 24h, 48h, 1w or all")
 		}
 		if p.Limit < 1 || p.Limit > 100 {
 			return invalid("limit must be between 1 and 100")
@@ -296,20 +303,58 @@ func parseParams(name string, raw json.RawMessage) (any, []byte, *Unavailable) {
 		default:
 			return invalid("metric must be requests, tokens, cost or network")
 		}
-		switch p.Interval {
-		case "5m", "1h", "1d":
+		if p.Window != "" {
+			if !validWindow(p.Window) {
+				return invalid("window must be 5m, 1h, 24h, 48h, 1w or all")
+			}
+			if p.From != nil || p.To != nil {
+				return invalid("window and from/to are mutually exclusive")
+			}
+			p.Interval = ""
+		} else {
+			switch p.Interval {
+			case "5m", "1h", "1d":
+			default:
+				return invalid("interval must be 5m, 1h or 1d")
+			}
+			if p.From != nil && p.To != nil && !p.From.Before(*p.To) {
+				return invalid("from must precede to")
+			}
+			if p.From != nil && p.To != nil && p.To.Sub(*p.From) > 31*24*time.Hour {
+				return invalid("timeseries window must not exceed 31 days")
+			}
+		}
+		v = p
+	case "live.heatmap":
+		p := TimeseriesParams{Metric: "requests", Interval: "5m"}
+		if err := decodeParams(raw, &p); err != nil {
+			return invalid("invalid live.heatmap params")
+		}
+		switch p.Metric {
+		case "requests", "tokens", "cost", "network":
 		default:
-			return invalid("interval must be 5m, 1h or 1d")
+			return invalid("metric must be requests, tokens, cost or network")
 		}
-		if p.From != nil && p.To != nil && !p.From.Before(*p.To) {
-			return invalid("from must precede to")
+		if p.Window != "" {
+			return invalid("live.heatmap does not accept window")
 		}
-		if p.From != nil && p.To != nil && p.To.Sub(*p.From) > 31*24*time.Hour {
-			return invalid("timeseries window must not exceed 31 days")
+		switch p.Interval {
+		case "5m", "1h":
+		default:
+			return invalid("interval must be 5m or 1h")
+		}
+		if p.From == nil {
+			return invalid("from is required")
+		}
+		if p.To != nil && !p.From.Before(*p.To) {
+			return invalid("from and to must form a positive range")
+		}
+		if p.To != nil && p.To.Sub(*p.From) > 31*24*time.Hour {
+			return invalid("heatmap window must not exceed 31 days")
 		}
 		v = p
 	case "live.upstream-detail":
-		p := UpstreamDetailParams{Limit: 50}
+		p := UpstreamDetailParams{Limit: 50, Window: window24h}
 		if err := decodeParams(raw, &p); err != nil {
 			return invalid("invalid live.upstream-detail params")
 		}
@@ -324,6 +369,9 @@ func parseParams(name string, raw json.RawMessage) (any, []byte, *Unavailable) {
 		if p.Limit != 20 && p.Limit != 50 && p.Limit != 100 {
 			return invalid("limit must be 20, 50 or 100")
 		}
+		if !validWindow(p.Window) {
+			return invalid("window must be 5m, 1h, 24h, 48h, 1w or all")
+		}
 		if p.Cursor != nil && *p.Cursor == "" {
 			p.Cursor = nil
 		} else if p.Cursor != nil {
@@ -332,6 +380,15 @@ func parseParams(name string, raw json.RawMessage) (any, []byte, *Unavailable) {
 				return nil, nil, uerr
 			}
 			p.Cursor = &key
+		}
+		v = p
+	case "live.upstreams":
+		p := UpstreamsParams{Window: window24h}
+		if err := decodeParams(raw, &p); err != nil {
+			return invalid("invalid live.upstreams params")
+		}
+		if !validWindow(p.Window) {
+			return invalid("window must be 5m, 1h, 24h, 48h, 1w or all")
 		}
 		v = p
 	default:
@@ -638,6 +695,8 @@ func (h *Hub) build(ctx context.Context, s spec, active ActivePayload) (json.Raw
 		v, err = h.buildTimeseries(ctx, p)
 	case UpstreamDetailParams:
 		v, err = h.buildUpstreamDetail(ctx, p, active)
+	case UpstreamsParams:
+		v, err = h.buildUpstreams(ctx, p, active)
 	case emptyParams:
 		switch s.Name {
 		case "live.active":
@@ -648,8 +707,6 @@ func (h *Hub) build(ctx context.Context, s spec, active ActivePayload) (json.Raw
 			v, err = h.buildEgress(ctx)
 		case "live.system":
 			v, err = h.buildSystem(ctx, active)
-		case "live.upstreams":
-			v, err = h.buildUpstreams(ctx, active)
 		default:
 			return nil, unavailable("unknown_topic", "unknown live topic")
 		}

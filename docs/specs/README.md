@@ -38,7 +38,7 @@
 |feature-switches|active|已实现类型化控件、实验性生命周期与生图门禁迁移；真实 PostgreSQL 迁移验证与实验性分区截图待补|`feature-switches/SPEC.md`|-|功能配置中心、功能生命周期、类型化控件、生图门禁与开发阶段开关删除|
 |usage-analytics|active|已实现迁移、成本去减法、历史导入与分析页（现 `/stats`；目标 `/live/analytics` 历史范围待 navigation-ia）；真实数据库回填待验证|`usage-analytics/SPEC.md`|-|token 维度独立存储、成本去减法、参考项目历史迁移与分析页历史范围|
 |proxy-subscription|active|已实现控制面、三种格式导入、订阅刷新、全局计划任务与 UI；真实 XP/Xray/Compose 端到端验证待部署环境|`proxy-subscription/SPEC.md`|-|XP 三种格式导入、订阅计划刷新、延迟端口分配、XHTTP/XMUX 与系统 → 代理|
-|realtime-dashboard|active|实时通道/面板、亲和快照、每模型 chip、会话/上游详情页与 scoped 记录已实现；响应头级 referrer 与原始 key 日志脱敏待补；在途亲和字段、`affinity_previous_upstream_id`、路由决策/出站代理/实例列表窗口化亦待补|`realtime-dashboard/SPEC.md`|-|单 SSE 通道、core 活跃快照、工作集、完整实时面板、时效与降级边界|
+|realtime-dashboard|active|既有实时通道/面板、亲和快照、会话/上游详情页与 scoped 记录已实现；2026-12-21 规范扩展（窗口选择器、会话/上游/模型 rollup、卡片调用记录、实时记录原地更新）待实现；响应头级 referrer 与原始 key 日志脱敏、在途亲和字段、`affinity_previous_upstream_id`、路由决策/出站代理/实例列表窗口化亦待补|`realtime-dashboard/SPEC.md`|-|单 SSE 通道、core 活跃快照、工作集、完整实时面板、时效与降级边界；统一统计窗口与调用记录|
 |image-generation|active|核心、控制面与 Web 已实现；`00022` 迁移与 e2e 已通过 CI，`00031` 迁移待验证；`images.generate` 门禁已实现，真实上游生图待实机验证；生图未计费重试与上游级尝试预算已实现（`00045`）|`image-generation/SPEC.md`|-|OpenAI Images API 与 Responses image tool、图像 token 维度与价格列、生图功能门禁、上游级生图尝试预算|
 |hub-companion|active|已实现控制面、Web 与 userscript；真实 HUB Spike 待验证|`hub-companion/SPEC.md`|-|可选 userscript 浏览器伴生客户端：HUB 市场检索、Key 生命周期、上游快捷创建；System API Key 与上游 source|
 |http-compression|active|core、控制面与 Web 已实现；DB 集成测试待 CI|`http-compression/SPEC.md`|-|按上游请求压缩、上游响应解码、上下游字节与算法观测|
@@ -57,7 +57,7 @@
 |route-trace|active|主链路已实现；全量验证与真实 PostgreSQL 迁移验证待补|`route-trace/SPEC.md`|-|逐尝试事实、决策快照、转发前拒绝与请求/会话/上游轨迹；终态记账不变|
 |navigation-ia|active|Web 已实现；本地测试与构建通过，视觉证据待补|`navigation-ia/SPEC.md`|-|一级导航收敛为 7 项、实时视图提升、总览/记录/分析合并、上游实时/列表/模型展示形式、系统 → 访问密钥|
 |upstream-tier-board|active|已实现；CI 通过，视觉证据已确认|`upstream-tier-board/SPEC.md`|-|档位下移到绑定（上游 × 系统模型），上游档位为缺省；上游界面新增“模型”档位看板与窄写入接口|
-|usage-rollup|active|后端小时汇总、延迟直方图、断点续跑、迟到小时重算、可配置汇总保留、汇总读面与思考等级统计区已实现；长区间保留期外自动切汇总已验证，PostgreSQL 19 全量通过|`usage-rollup/SPEC.md`|-|网关小时汇总、思考等级维度、幂等重算、清理前保护与长期查询|
+|usage-rollup|active|既有小时汇总、延迟直方图、断点续跑、迟到小时重算、可配置汇总保留、汇总读面与思考等级统计区已实现；2026-12-21 新增会话/上游/模型小时汇总与直方图（REQ-ROLLUP-006）待实现；长区间保留期外自动切汇总已验证，PostgreSQL 19 全量通过|`usage-rollup/SPEC.md`|-|网关小时汇总、思考等级维度、幂等重算、清理前保护与长期查询；会话/上游/模型维度|
 |egress-proxy-pool|active|已实现迁移、控制面、快照门禁、core 选路与冷却、Web 表单与 demo；真实 XP/Xray/Compose 端到端验证待部署环境|`egress-proxy-pool/SPEC.md`|-|上游绑定出站代理池、`sticky`/`lru`/`load_balance` 成员选择、代理侧失败计数与冷却|
 |record-filters|active|已实现；Web 共享筛选栏与 URL 状态、服务端请求/话题参数扩展，本地检查通过|`record-filters/SPEC.md`|-|实时/历史共享筛选条件、结果分类与 HTTP 状态拆分、即时生效与在途过滤|
 |conversation-persistence|active|已实现核心链路（迁移、摄入计数、报告/列表/详情 API、`live.sessions`、Web、OMP 插件）；真实 PostgreSQL 与实机 OMP 会话验证待完成|`conversation-persistence/SPEC.md`|-|会话持久化实体、网关增量计数、可选 OMP 插件元数据上报、`live.sessions` 持久列表与详情；取代 realtime-dashboard/navigation-ia 的「只在工作集」条款|

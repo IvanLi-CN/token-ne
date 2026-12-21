@@ -196,7 +196,7 @@ export function upstreamDetailPage({
             scope: "model" as const,
             key: row.model,
             m5: inWindow(landed),
-            today: today(landed),
+            window: today(landed),
           };
         })
       : pageConversations.map((row) => {
@@ -207,7 +207,7 @@ export function upstreamDetailPage({
             scope: "conversation" as const,
             key: row.key,
             m5: inWindow(landed),
-            today: today(landed),
+            window: today(landed),
           };
         });
 

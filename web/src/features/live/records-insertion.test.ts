@@ -77,7 +77,7 @@ describe("record insertion damping", () => {
     expect(flushed.state.displayed).toHaveLength(8);
   });
 
-  it("keeps an in-flight row in place until its terminal replacement is released", () => {
+  it("updates an in-flight row to terminal in place without entrance damping", () => {
     const before = inflight("x", AT);
     const after = terminal("x", AT + 500);
     const state: InsertionState = {
@@ -88,14 +88,11 @@ describe("record insertion damping", () => {
       initialized: true,
     };
 
-    const waiting = planInsertion(state, [after], AT + 100);
-    expect(waiting.released).toBe(false);
-    expect(waiting.state.displayed[0]?.key).toBe(before.key);
-    expect(waiting.state.pending[0]?.key).toBe(after.key);
-
-    const released = planInsertion(waiting.state, [after], AT + INSERT_GAP_MS);
-    expect(released.released).toBe(true);
-    expect(released.state.displayed[0]?.key).toBe(after.key);
+    const updated = planInsertion(state, [after], AT + 100);
+    expect(updated.released).toBe(false);
+    expect(updated.state.displayed[0]?.key).toBe(before.key);
+    expect(updated.state.displayed[0]?.kind).toBe("terminal");
+    expect(updated.state.pending).toHaveLength(0);
   });
 
   it("drops a displayed row that vanished from the merged stream", () => {

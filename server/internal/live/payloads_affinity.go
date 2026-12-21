@@ -81,7 +81,7 @@ func (h *Hub) affinitySnapshotFor(ctx context.Context, now time.Time, active Act
 // independent per-topic phases, so keying by the tick lets one build that
 // straddles a tick boundary leave them one tick apart for good, and the client
 // then hides every affinity number (REQ-LIVE-026).
-const affinityWindow = 5 * time.Second
+const affinityWindow = 2 * time.Second
 
 // affinityCapturedAt is the window time stamped on every frame that carried the
 // same affinity snapshot.

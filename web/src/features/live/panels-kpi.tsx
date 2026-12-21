@@ -1,44 +1,12 @@
 import type { ReactNode } from "react";
-import { SegmentedSwitch } from "../../components/segmented";
 import { Tooltip } from "../../components/tooltip";
 import { zoneLabel } from "../../lib/timezone";
 import { displayMoney, displayNumber } from "../overview/usage";
 import { AdaptiveValue } from "./adaptive-value";
 import { useLive, useLiveTopic } from "./context";
-import { HOUR } from "./derive";
 import { comparisonLabel, comparisonTone, displayPercent } from "./format";
 import { CachedSnapshotNote, LiveSection, TopicGate } from "./ui";
-
-export type KpiRange = "today" | "yesterday" | "24h";
-
-export const kpiRanges: Array<{ value: KpiRange; label: string }> = [
-  { value: "today", label: "今日" },
-  { value: "yesterday", label: "昨日" },
-  { value: "24h", label: "滚动 24 小时" },
-];
-
-function RangeButtons({
-  value,
-  onChange,
-}: {
-  value: KpiRange;
-  onChange: (next: KpiRange) => void;
-}) {
-  return (
-    <SegmentedSwitch label="KPI 范围" className="segmented-switch">
-      {kpiRanges.map((range) => (
-        <button
-          key={range.value}
-          type="button"
-          aria-pressed={value === range.value}
-          onClick={() => onChange(range.value)}
-        >
-          <span className="segmented-label">{range.label}</span>
-        </button>
-      ))}
-    </SegmentedSwitch>
-  );
-}
+import { type LiveWindow, liveWindowLabel } from "./window-selector";
 
 function Comparison({ value }: { value: number | null | undefined }) {
   return (
@@ -94,13 +62,7 @@ function TokenComposition({ totals }: { totals: Record<string, number | null | u
   );
 }
 
-export function KpiSection({
-  range,
-  onRange,
-}: {
-  range: KpiRange;
-  onRange: (next: KpiRange) => void;
-}) {
+export function KpiSection({ window }: { window: LiveWindow }) {
   const state = useLive();
   const summary = useLiveTopic("live.summary");
   const payload = summary.payload;
@@ -109,15 +71,14 @@ export function KpiSection({
   return (
     <LiveSection
       id="live-kpi"
-      title="今日 KPI"
+      title={`${liveWindowLabel(window)} KPI`}
       description={
-        payload?.timezone
-          ? `KPI 日界按 ${zoneLabel(payload.timezone)} 切分；与昨日同时段、前一等长窗口或近 7 日均值比较；没有基线时显示“基线未知”，不伪造 0%。`
-          : "与昨日同时段、前一等长窗口或近 7 日均值比较；没有基线时显示“基线未知”，不伪造 0%。"
+        window === "all"
+          ? "全部历史统计；没有可比的前一等长窗口时显示“基线未知”，不伪造 0%。TPM、$/分、在途与并行会话保持实时/1m。"
+          : `与前一等长窗口比较；没有基线时显示“基线未知”，不伪造 0%。TPM、$/分、在途与并行会话保持实时/1m。${payload?.timezone ? `时区：${zoneLabel(payload.timezone)}。` : ""}`
       }
       controls={
         <div className="flex flex-wrap items-center gap-2">
-          <RangeButtons value={range} onChange={onRange} />
           <CachedSnapshotNote view={summary} state={state} />
         </div>
       }
@@ -265,13 +226,4 @@ export function KpiSection({
       </TopicGate>
     </LiveSection>
   );
-}
-
-export function windowFor(range: KpiRange, now: number): { from: number; to: number } {
-  if (range === "24h") return { from: now - 24 * HOUR, to: now };
-  const midnight = new Date(now);
-  midnight.setHours(0, 0, 0, 0);
-  if (range === "yesterday")
-    return { from: midnight.getTime() - 24 * HOUR, to: midnight.getTime() };
-  return { from: midnight.getTime(), to: now };
 }

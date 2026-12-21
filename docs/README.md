@@ -87,3 +87,5 @@
 - [ADR 0048：上游厂商预设是控制面数据，不是 per-provider 代码](./adr/0048-upstream-provider-presets-are-data.md)
 - [ADR 0049：上游出站策略是运行时系统设置](./adr/0049-runtime-upstream-egress-policy.md)
 - [ADR 0055：会话改为持久化实体，OMP 元数据由可选插件补入](./adr/0055-persist-conversations-as-durable-entities.md)
+- [ADR 0056：会话、上游与模型用量采用小时汇总与直方图](./adr/0056-session-upstream-model-usage-rollups.md)
+- [ADR 0057：实时界面采用统一的统计窗口选择器](./adr/0057-live-statistics-window-selector.md)

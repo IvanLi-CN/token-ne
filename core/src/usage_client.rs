@@ -127,7 +127,7 @@ impl UsageClient {
                 Ok(false) => {}
                 Err(e) => tracing::warn!(%e,"usage send deferred"),
             }
-            tokio::select! { _=tokio::time::sleep(std::time::Duration::from_secs(2))=>{}, _=shutdown.changed()=>{if *shutdown.borrow(){break;}} }
+            tokio::select! { _=tokio::time::sleep(std::time::Duration::from_millis(500))=>{}, _=shutdown.changed()=>{if *shutdown.borrow(){break;}} }
         }
         let _ = self.send_pending().await;
         let _ = self.spool.finalize_ack();

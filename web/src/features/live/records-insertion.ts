@@ -62,18 +62,33 @@ export function adoptAllRows(rows: readonly StreamRow[], at: number): InsertionS
  */
 function reconcile(state: InsertionState, rows: readonly StreamRow[], at: number): InsertionState {
   const byKey = new Map(rows.map((row) => [row.key, row]));
-  const identities = new Set(rows.map((row) => row.identity));
+  const byIdentity = new Map<string, StreamRow>();
+  for (const row of rows) {
+    if (!byIdentity.has(row.identity)) byIdentity.set(row.identity, row);
+  }
   const displayed: StreamRow[] = [];
+  const displayedIdentities = new Set<string>();
   for (const row of state.displayed) {
     const same = byKey.get(row.key);
     if (same) {
       displayed.push(same);
+      displayedIdentities.add(same.identity);
       continue;
     }
-    if (identities.has(row.identity)) displayed.push(row);
+    // In-flight -> terminal is an in-place update: keep the displayed row's
+    // key, position and DOM, and only swap its content to the terminal row.
+    const replacement = byIdentity.get(row.identity);
+    if (replacement) {
+      displayed.push({ ...replacement, key: row.key });
+      displayedIdentities.add(row.identity);
+      continue;
+    }
+    if (byIdentity.has(row.identity)) displayed.push(row);
   }
   const displayedKeys = new Set(displayed.map((row) => row.key));
-  const pending = rows.filter((row) => !displayedKeys.has(row.key));
+  const pending = rows.filter(
+    (row) => !displayedKeys.has(row.key) && !displayedIdentities.has(row.identity),
+  );
   return {
     ...state,
     displayed,

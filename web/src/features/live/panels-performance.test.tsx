@@ -171,8 +171,11 @@ describe("upstream card usage", () => {
     total_tokens: 180_000_000,
     input_tokens: 179_000_000,
     cached_input_tokens: 146_000_000,
+    cached_input_tokens_paired: 146_000_000,
+    input_tokens_paired: 179_000_000,
     output_tokens: 1_000_000,
     cost_usd: 75,
+    cost_known_requests: 1_620,
     failure_cost_usd: 2.4,
     m5_requests: 12,
     m5_total_tokens: 30_000,
@@ -236,10 +239,9 @@ describe("upstream card usage", () => {
 
   it("reads unknown without inventing zeros when the payload carries no usage", async () => {
     await openUpstreamGrid(mockLive(workingSet(TICK, TICK)));
-    expect(await screen.findByText("今日用量未知")).toBeTruthy();
-    expect(screen.getByText("最近调用")).toBeTruthy();
-    expect(screen.queryByText("最近条调用")).toBeNull();
-    expect(screen.getByText("最近调用不可用")).toBeTruthy();
+    expect(await screen.findByText("所选窗口用量未知")).toBeTruthy();
+    expect(screen.getByText("调用记录")).toBeTruthy();
+    expect(screen.getByText("调用记录不可用")).toBeTruthy();
     expect(screen.queryByText("最近 5 分钟没有调用")).toBeNull();
   });
 
