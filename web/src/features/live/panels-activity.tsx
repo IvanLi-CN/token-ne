@@ -86,7 +86,13 @@ function ActivityChart({
   to: number;
   window: LiveWindow;
 }) {
-  const { points: filled } = activityBuckets(points, from, to, activityStride(window));
+  const { points: filled } = activityBuckets(
+    points,
+    from,
+    to,
+    activityStride(window),
+    window === "all",
+  );
   if (filled.length === 0) return null;
   const cumulativeUpload = filled.reduce((sum, point) => sum + (point.upload_bytes ?? 0), 0);
   const cumulativeDownload = filled.reduce((sum, point) => sum + (point.download_bytes ?? 0), 0);

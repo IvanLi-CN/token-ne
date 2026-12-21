@@ -275,13 +275,12 @@ function CandidateList({ decision }: { decision: RoutingDecision }) {
   );
 }
 
-const routingWindows = {
+const routingWindows: Record<Exclude<LiveWindow, "all">, number> = {
   "5m": 5 * 60_000,
   "1h": 60 * 60_000,
   "24h": 24 * 60 * 60_000,
   "48h": 48 * 60 * 60_000,
   "1w": 7 * 24 * 60 * 60_000,
-  all: 30 * 24 * 60 * 60_000,
 };
 
 function RoutingLanes({
@@ -296,8 +295,14 @@ function RoutingLanes({
   now: number;
 }) {
   if (lanes.length === 0) return null;
-  const duration = routingWindows[window];
-  const start = now - duration;
+  const times = [
+    ...decisions.map((row) => Date.parse(row.at)),
+    ...lanes.map((lane) => Date.parse(lane.first_at)),
+    now,
+  ].filter((value) => Number.isFinite(value));
+  const earliest = Math.min(...times);
+  const duration = window === "all" ? Math.max(1, now - earliest) : routingWindows[window];
+  const start = window === "all" ? earliest : now - duration;
   return (
     <div className="live-timeline mb-4">
       <h3 className="text-sm font-semibold">模型 / 上游泳道</h3>

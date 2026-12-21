@@ -40,8 +40,16 @@ import { isUpstreamDetailTab, type UpstreamDetailTab, upstreamDetailPath } from 
 import { UpstreamEditor } from "./upstream-editor";
 
 const sections: Array<{ id: UpstreamDetailTab; label: string; summary: string }> = [
-  { id: "conversations", label: "对话", summary: "工作集里以该上游为有效目标的会话" },
-  { id: "models", label: "模型", summary: "这些会话涉及的模型" },
+  {
+    id: "conversations",
+    label: "对话",
+    summary: "所选窗口内落到该上游的会话，以及工作集中以该上游为有效目标的会话",
+  },
+  {
+    id: "models",
+    label: "模型",
+    summary: "所选窗口内落到该上游的模型，以及工作集绑定涉及的模型",
+  },
   { id: "records", label: "记录", summary: "该上游的作用域历史与实时尾部" },
   { id: "route", label: "路由", summary: "终态在此或经过此上游的请求尝试链" },
   { id: "settings", label: "设置", summary: "连接、模型绑定与请求策略；保存后下一轮配置快照生效" },
@@ -345,6 +353,11 @@ function rowsOf<Row>(pages: Array<CollectedPage<Row>>, rowKey: (row: Row) => str
 function UpstreamRouteSection({ upstreamId }: { upstreamId: string }) {
   const [searchParams] = useSearchParams();
   const scope = searchParams.get("scope") === "touched" ? "touched" : "terminal";
+  const scopeHref = (next: "terminal" | "touched") => {
+    const params = new URLSearchParams(searchParams);
+    params.set("scope", next);
+    return `?${params.toString()}`;
+  };
   const navigate = useNavigate();
   const location = useLocation();
   const routeTraceEnabled = useFeature("routing.route_trace")?.value !== false;
@@ -374,7 +387,7 @@ function UpstreamRouteSection({ upstreamId }: { upstreamId: string }) {
     >
       <nav className="live-view-tabs route-scope-tabs" aria-label="上游轨迹口径">
         <Link
-          to="?scope=terminal"
+          to={scopeHref("terminal")}
           state={location.state}
           className="live-view-tab"
           aria-current={scope === "terminal" ? "page" : undefined}
@@ -382,7 +395,7 @@ function UpstreamRouteSection({ upstreamId }: { upstreamId: string }) {
           终态在此
         </Link>
         <Link
-          to="?scope=touched"
+          to={scopeHref("touched")}
           state={location.state}
           className="live-view-tab"
           aria-current={scope === "touched" ? "page" : undefined}
@@ -491,7 +504,11 @@ export default function UpstreamDetailPage() {
           {sections.map((entry) => (
             <Tooltip key={entry.id} content={entry.summary} side="bottom">
               <Link
-                to={upstreamDetailPath(upstreamId, entry.id)}
+                to={{
+                  pathname: upstreamDetailPath(upstreamId, entry.id),
+                  search: location.search,
+                  hash: location.hash,
+                }}
                 state={location.state}
                 className="live-view-tab"
                 aria-current={section === entry.id ? "page" : undefined}

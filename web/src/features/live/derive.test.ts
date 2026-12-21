@@ -59,4 +59,21 @@ describe("activityBuckets", () => {
     expect(result.points[0]?.requests).toBe(12);
     expect(result.points.every((entry) => entry.bucket.endsWith("T00:00:00.000Z"))).toBe(true);
   });
+
+  it("keeps delivered daily buckets across DST gaps for all", () => {
+    const points = [
+      { bucket: "2026-03-08T05:00:00.000Z", requests: 1 },
+      { bucket: "2026-03-09T04:00:00.000Z", requests: 2 },
+    ];
+    const result = activityBuckets(
+      points,
+      Date.parse(points[0].bucket),
+      Date.parse(points[1].bucket) + 1,
+      24 * 60 * MINUTE,
+      true,
+    );
+    expect(result.stride).toBe(24 * 60 * MINUTE);
+    expect(result.points.map((point) => point.bucket)).toEqual(points.map((point) => point.bucket));
+    expect(result.points.map((point) => point.requests)).toEqual([1, 2]);
+  });
 });

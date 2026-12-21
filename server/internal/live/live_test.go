@@ -451,6 +451,74 @@ func TestConversationMembershipRequiresBothAffinityKeys(t *testing.T) {
 	}
 }
 
+func TestConversationActiveOnlyTimestampsUseStartedAt(t *testing.T) {
+	now := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
+	started := now.Add(-2 * time.Second)
+	prompt, downstream, model := "active-only", "downstream-active", "model-active"
+	f := &fakeQueries{}
+	h := NewHub(Options{Queries: f, Now: func() time.Time { return now }})
+	active := ActivePayload{Records: []cores.ActiveRecord{{
+		RequestID: "req-active-only", InstanceID: "core", Phase: "requesting",
+		StartedAt: started, PromptCacheKey: &prompt, DownstreamKeyID: &downstream, ResolvedModel: &model,
+	}}}
+	payload, uerr := h.buildConversations(context.Background(), ConversationsParams{Limit: 50, Sort: "last_invocation"}, active)
+	if uerr != nil {
+		t.Fatalf("conversations unavailable: %+v", uerr)
+	}
+	out := payload.(ConversationsPayload)
+	if len(out.Conversations) != 1 {
+		t.Fatalf("conversations = %d, want 1", len(out.Conversations))
+	}
+	c := out.Conversations[0]
+	if c.FirstAt.IsZero() || c.LastAt.IsZero() || !c.FirstAt.Equal(started) || !c.LastAt.Equal(started) {
+		t.Fatalf("active-only first/last = %s/%s, want %s", c.FirstAt, c.LastAt, started)
+	}
+}
+
+func TestHeatmapRejectsWindowKeyEvenWhenEmpty(t *testing.T) {
+	valid := parseSpec("live.heatmap", json.RawMessage(`{"metric":"requests","interval":"5m","from":"2026-12-07T00:00:00Z"}`))
+	if valid.paramErr != nil {
+		t.Fatalf("valid heatmap params rejected: %+v", valid.paramErr)
+	}
+	for _, params := range []string{
+		`{"metric":"requests","interval":"5m","from":"2026-12-07T00:00:00Z","window":""}`,
+		`{"metric":"requests","interval":"5m","from":"2026-12-07T00:00:00Z","window":"24h"}`,
+	} {
+		s := parseSpec("live.heatmap", json.RawMessage(params))
+		if s.paramErr == nil || s.paramErr.Code != "invalid_params" {
+			t.Fatalf("heatmap params %s accepted: %+v", params, s.paramErr)
+		}
+	}
+	if got := refreshInterval("live.heatmap"); got != time.Second {
+		t.Fatalf("heatmap refresh = %s, want 1s", got)
+	}
+}
+
+func TestAllWindowTimeseriesCompactionReportsEffectiveInterval(t *testing.T) {
+	now := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
+	count := maxSeriesPoints*2 + 5
+	series := make([]store.LiveSeriesPoint, 0, count)
+	for i := range count {
+		series = append(series, store.LiveSeriesPoint{
+			Bucket:      now.Add(-time.Duration(count-i) * 24 * time.Hour),
+			UsageTotals: store.UsageTotals{Requests: 1},
+		})
+	}
+	f := &fakeQueries{series: series}
+	h := NewHub(Options{Queries: f, Now: func() time.Time { return now }})
+	payload, err := h.buildTimeseries(context.Background(), TimeseriesParams{Metric: "requests", Window: "all"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := payload.(TimeseriesPayload)
+	if len(out.Points) > maxSeriesPoints {
+		t.Fatalf("compacted points = %d, limit %d", len(out.Points), maxSeriesPoints)
+	}
+	if out.Interval != "3d" {
+		t.Fatalf("compacted interval = %q, want 3d", out.Interval)
+	}
+}
+
 func (f *fakeQueries) AffinityStatesFor(_ context.Context, keys []store.AffinityKey) (map[store.AffinityKey]store.AffinitySnapshotKey, error) {
 	f.mu.Lock()
 	f.affinityCalls++
@@ -2679,6 +2747,39 @@ func TestUpstreamDetailMembershipFollowsAffinitySnapshot(t *testing.T) {
 	// topics rebuilding the working set four times is exactly that defect.
 	if got := f.affinityCallCount(); got != 1 {
 		t.Fatalf("working-set snapshot builds = %d, want 1 for one tick", got)
+	}
+}
+
+func TestUpstreamDetailNormalizesConversationPromptKeys(t *testing.T) {
+	now := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
+	const upA = "0193f0c2-7b1a-7c3e-9f00-0000000000a1"
+	lastAt := now.Add(-2 * time.Minute)
+	f := &fakeQueries{
+		events:    []store.LiveEvent{upstreamDetailEvent(now, "d1", "p1", "m1", upA, "exact", new(upA))},
+		upstreams: []store.Upstream{{ID: upA, Name: "up-a"}},
+		affinity: map[store.AffinityKey]store.AffinitySnapshotKey{
+			{DownstreamKeyID: "d1", PromptCacheKey: "p1"}: {Exacts: []store.AffinityBinding{upstreamDetailBinding("m1", upA)}},
+		},
+		conversationUsage: []store.LiveUpstreamConversationUsage{upstreamDetailConversationUsage("d1", "  p1  ", 2, lastAt)},
+	}
+	h := NewHub(Options{Queries: f, Now: func() time.Time { return now }})
+	payload, err := h.buildUpstreamDetail(context.Background(), UpstreamDetailParams{UpstreamID: upA, Section: "conversations", Limit: 50}, ActivePayload{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := payload.(UpstreamDetailPayload)
+	if len(out.Conversations) != 1 {
+		t.Fatalf("conversations = %d, want 1 after normalization", len(out.Conversations))
+	}
+	row := out.Conversations[0]
+	if row.Key != "ck:d1:p1" || row.PromptCacheKey == nil || *row.PromptCacheKey != "p1" {
+		t.Fatalf("normalized conversation = %+v", row)
+	}
+	if row.Requests != 2 || row.LastAt == nil || !row.LastAt.Equal(lastAt) {
+		t.Fatalf("normalized conversation counters = %+v", row)
+	}
+	if !reflect.DeepEqual(f.detailKeys, []store.AffinityKey{{DownstreamKeyID: "d1", PromptCacheKey: "p1"}}) {
+		t.Fatalf("latency keys = %+v", f.detailKeys)
 	}
 }
 

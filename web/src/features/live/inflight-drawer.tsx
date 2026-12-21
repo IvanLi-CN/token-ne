@@ -9,7 +9,7 @@ import { useLive, useLiveTopic } from "./context";
 import type { ActiveRecord, LiveRecord } from "./contract";
 import { displayBytes, phaseMeta } from "./format";
 import { activeElapsedMs } from "./records-stream";
-import { inflightStatus, useUnknownSince } from "./use-unknown-since";
+import { inflightStatus, type UnknownTracker } from "./use-unknown-since";
 
 function Fact({ label, children }: { label: string; children: ReactNode }) {
   const empty = children == null || children === "";
@@ -31,6 +31,7 @@ export function InflightRecordDrawer({
   requestId,
   fallback,
   keyName,
+  tracker,
   onClose,
   onRestoreFocus,
   onOpenTerminal,
@@ -38,6 +39,7 @@ export function InflightRecordDrawer({
   requestId: string;
   fallback: ActiveRecord;
   keyName?: string | null;
+  tracker: UnknownTracker;
   onClose: () => void;
   onRestoreFocus: () => void;
   onOpenTerminal: (record: LiveRecord) => void;
@@ -50,7 +52,6 @@ export function InflightRecordDrawer({
   const terminal =
     records.payload?.records.find((record) => record.request_id === requestId) ?? null;
   const missing = !terminal && active.payload !== undefined && !activeRecord;
-  const tracker = useUnknownSince(activeRecords, missing ? [{ ...fallback, unknown: true }] : []);
   const current = activeRecord ?? fallback;
   const unknown =
     !terminal && active.payload !== undefined && (!activeRecord || activeRecord.unknown === true);

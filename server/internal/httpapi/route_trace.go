@@ -129,8 +129,12 @@ func (h routeTraceAPI) rejections(w http.ResponseWriter, r *http.Request) {
 	case "", "1h":
 	case "5m":
 		window = 5 * time.Minute
+	case "15m":
+		window = 15 * time.Minute
 	case "24h":
 		window = 24 * time.Hour
+	case "6h":
+		window = 6 * time.Hour
 	case "48h":
 		window = 48 * time.Hour
 	case "1w":
@@ -143,7 +147,7 @@ func (h routeTraceAPI) rejections(w http.ResponseWriter, r *http.Request) {
 			window = provider.RouteRejectionRetention()
 		}
 	default:
-		usageBadQuery(w, r, "window must be 5m, 1h, 24h, 48h, 1w or all")
+		usageBadQuery(w, r, "window must be 5m, 15m, 1h, 6h, 24h, 48h, 1w or all")
 		return
 	}
 	reason := q.Get("reason")

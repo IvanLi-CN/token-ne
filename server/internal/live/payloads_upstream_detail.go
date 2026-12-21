@@ -228,6 +228,19 @@ func (h *Hub) buildUpstreamDetailConversations(ctx context.Context, p UpstreamDe
 		return err
 	}
 	out.WindowTruncated = out.WindowTruncated || moreWindow
+	normalizedRows := make([]store.UpstreamConversationRow, 0, len(rows))
+	for _, row := range rows {
+		if row.DownstreamKeyID == "" {
+			continue
+		}
+		prompt, ok := normalizedPromptKey(&row.PromptCacheKey)
+		if !ok {
+			continue
+		}
+		row.PromptCacheKey = prompt
+		normalizedRows = append(normalizedRows, row)
+	}
+	rows = normalizedRows
 	byKey := make(map[string]store.UpstreamConversationRow, len(rows))
 	for _, row := range rows {
 		byKey[conversationDisplayKey(row.DownstreamKeyID, row.PromptCacheKey)] = row

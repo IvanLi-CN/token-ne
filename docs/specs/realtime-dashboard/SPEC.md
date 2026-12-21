@@ -25,7 +25,7 @@
 - `Live call list`（调用记录）：会话/上游卡片与详情 scoped 尾部按调用开始时间倒序合并的 **In-flight request** 与 **Terminal record** 列表；在途行不占终态条数上限，不做在途优先。
 - `Pending terminal`（等待终态）：**In-flight request** 从 **Active snapshot** 消失但 **Terminal record** 尚未到达时的短暂状态；保留最后已知阶段，随后才变为 **Unknown state**。
 - `Unknown state`（状态未知）：在途记录消失且宽限内没有终态记录时的状态；不是活跃请求，不计入在途数。
-- `Usage rollup`（用量汇总）：按小时聚合的用量事实，用于原始保留期外的长期统计；定义见 [`../usage-rollup/SPEC.md`](../usage-rollup/SPEC.md)。
+- `Usage rollup`（用量汇总）：按小时聚合的用量事实，完整小时始终用于长期统计，并在原始保留期外保留历史；定义见 [`../usage-rollup/SPEC.md`](../usage-rollup/SPEC.md)。
 - `Affinity summary`（亲和摘要）：**Live conversation** 每个模型的 **Effective affinity target**、绑定来源与 **Affinity switch** 瞬态；只来自 5 分钟工作集快照与当前绑定快照，不包含历史会话。
 - `Effective affinity target`（有效亲和目标）：该会话模型绑定优先的展示目标；精确桶优先，否则 fallback，否则“待分配”。它是展示与亲和统计口径，不是本次尝试的实际上游。
 - `Affinity switch`（亲和切换）：自动精确桶的目标与最近一次实际尝试的上游不一致，且 **Affinity source** 为 `temporary_failover`、`fault_failover` 或 `tier_preference` 的瞬态；下一次终态尝试回到精确桶目标（故障接管或档位偏好切换则为新绑定目标）时结束。
@@ -142,7 +142,7 @@
 - 会话卡片元数据区 MUST 支持指针悬浮、点击与键盘激活显示 popover；popover MUST 每模型一行，显示模型名、有效目标与 **Affinity switch**；切换 MUST 显示 `old → new`，MUST NOT 在 popover 内使用 chip；目标不可用 MUST 在 popover 说明“不可用”及实际去向（如有切换）。
 - **Affinity switch** MUST 只在自动精确桶的目标与最近一次实际尝试不一致且来源为 `temporary_failover`、`fault_failover` 或 `tier_preference` 时显示；`temporary_failover` MUST 在下一次回到精确桶目标的终态尝试后结束，`tier_preference` MUST 在绑定替换完成或下一次回到新绑定目标的终态尝试后结束，`fault_failover` MUST 在绑定替换完成或下一次回到新绑定目标的终态尝试后结束；前端 MAY 保持最短 3 秒可见以避免闪烁；`fault_failover` MUST 使用“绑定失效 → new”的警示语义，MUST NOT 冒充正常切换；`tier_preference` 使用普通 `old → new` 切换语义；fallback 与 `manual_seed` 是硬约束，MUST NOT 显示切换。
 - 整卡点击 MUST 打开会话详情页；卡片内“更多”按钮 MUST 保留为快捷操作入口，至少提供“亲和”和“复制会话键”。`downstream_key_id` 或 `prompt_cache_key` 缺失的会话 MUST NOT 导航、MUST 禁用“亲和”入口，MUST NOT 生成 `/null` 链接。
-- 卡片 MUST 支持按最近调用、费用、Token、创建时间排序；最近调用按实时 `last_at`，费用与 Token 按所选 **Live statistics window** 统计，创建时间按最早终态；分页 MUST 为 20 条，加载更多上限 100；长列表 MUST 使用虚拟列表，MUST NOT 一次性挂载全部卡片。
+- 会话卡片 MUST 支持按最近调用、费用、Token、创建时间排序；最近调用按实时最近活动（窗口内 `last_at` 与在途 `started_at` 的较大值），费用与 Token 按所选 **Live statistics window** 统计，创建时间按最早终态；分页 MUST 为 20 条，加载更多上限 100；长列表 MUST 使用虚拟列表，MUST NOT 一次性挂载全部卡片。
 - 无会话时 MUST 说明原因；统计尚未就绪时 MUST 显示 pending，MUST NOT 显示空卡片或零值。
 - 会话 MUST 只来自 **Working set**；离开窗口后 MUST 从实时视图移除，MUST NOT 保留为历史列表；统计窗口不改变成员范围。
 - 本条的「只来自 **Working set**」只约束本主题的实时范围；持久会话列表与历史检索由 [`../conversation-persistence/SPEC.md`](../conversation-persistence/SPEC.md) 拥有，实时视图本身仍只表达工作集。
@@ -314,7 +314,7 @@
 ### REQ-LIVE-027
 
 - 会话详情 MUST 是可由 URL 直接打开的页面，路径 `/live/conversations/:downstreamKeyId/:encodedPromptCacheKey`；`encodedPromptCacheKey` 是归一化原始值的**双层** URL 编码：React Router 匹配前会解一层并把残留的 `%2F` 还原为 `/`，因此页面再解一层，含字面 `%F` 转义的键才不会被解析成另一个会话。URL 含原始 key 是本方案接受的取舍，因此详情页 MUST 禁止向外发送 Referer（`Referrer-Policy: no-referrer` 或等价策略），访问日志 MUST 脱敏。归一化键为 `.` 或 `..` 时 WHATWG URL 会折叠该段，页面 MUST 不生成该会话的链接并显示不可深链状态。
-- 会话详情 MUST 提供独立 **Live window selector**，默认 `All`；统计块（所选窗口的请求/成功/失败、Token 总量与 **Cache hit rate**、成本、首末调用、模型集合）MUST 跟随所选窗口，并通过用量 rollup 读取。
+- 会话详情 MUST 提供独立 **Live window selector**，默认 `All`；统计块（所选窗口的请求/成功/失败、Token 总量与 **Cache hit rate**、成本、首末调用、模型集合）MUST 跟随所选窗口，并通过用量 rollup 读取；其 URL 参数为 `conv_window`，不读写实时工作区的 `window`。
 - 详情页 MUST 展示该 **Affinity key** 的 fallback（目标、来源、更新时间）、每个模型精确桶（目标、来源、generation、`last_used_at`）、**Binding epoch**、当前 **Effective affinity target** 与 **Affinity switch**；无 epoch 行或未绑定时 MUST 显示“待分配”，MUST NOT 当作无效链接。
 - 详情页 MUST 提供 scoped 调用记录历史部分，时间倒序；首屏 50 条，游标加载更早；排序 MUST 为 `occurred_at DESC, event_id DESC`，游标 MUST 编码两者；历史查询 MUST 直接按 URL 中的 `(downstream_key_id, prompt_cache_key)` 过滤，不经过任何映射。
 - 实时尾部 MUST 由页面订阅 `live.records`（带 `filters.downstream_key` 缩减后用自身 URL 里的 `prompt_cache_key` 本地匹配）并合并 `live.active` 的匹配在途行；按 REQ-LIVE-033 排序与去重，在途行不占终态上限；100 条终态上限截断时 MUST 显示“可能不完整”，MUST NOT 声称完整。

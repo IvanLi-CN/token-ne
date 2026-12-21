@@ -330,7 +330,7 @@ func (h *Hub) buildConversations(ctx context.Context, p ConversationsParams, act
 		}
 		key := conversationKey(r.DownstreamKeyID, &prompt, r.RequestID)
 		a := get(key, r.DownstreamKeyID, &prompt)
-		if !r.Unknown && r.StartedAt.After(a.lastActive) {
+		if !r.StartedAt.IsZero() && r.StartedAt.After(a.lastActive) {
 			a.lastActive = r.StartedAt
 		}
 	}
@@ -377,6 +377,15 @@ func (h *Hub) buildConversations(ctx context.Context, p ConversationsParams, act
 		}
 		if u.LastOccurredAt != nil {
 			lastAt = *u.LastOccurredAt
+		}
+		// An in-flight-only conversation has no terminal row in the selected
+		// window yet; keep its first/last timestamps real instead of emitting
+		// Go's zero time.
+		if firstAt.IsZero() {
+			firstAt = m.lastActive
+		}
+		if lastAt.IsZero() {
+			lastAt = m.lastActive
 		}
 		sortLast := lastAt
 		if m.lastActive.After(sortLast) {

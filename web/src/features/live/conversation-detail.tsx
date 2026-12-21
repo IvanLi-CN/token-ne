@@ -45,6 +45,8 @@ import { UpstreamChip } from "./upstream-label";
 import { type LiveWindow, readLiveWindow, WindowSelector } from "./window-selector";
 
 const MAX_PROMPT_CACHE_KEY = 256;
+/** Conversation detail owns its selector, separate from the workspace window. */
+const CONVERSATION_WINDOW_KEY = "conv_window";
 /** Both queries must use the same window so an unseen history row is truly unrecorded. */
 const CONVERSATION_TRACE_LIMIT = 50;
 /**
@@ -687,37 +689,34 @@ function ConversationDetail({
 }) {
   const [searchParams, setSearchParams] = useSearchParams();
   const section = sectionFromParam(searchParams.get("section"));
-  const window = readLiveWindow(searchParams, "window", "all");
+  const window = readLiveWindow(searchParams, CONVERSATION_WINDOW_KEY, "all");
   const setWindow = (next: LiveWindow) => {
     setSearchParams(
       (current) => {
         const params = new URLSearchParams(current);
-        if (next === "all") params.delete("window");
-        else params.set("window", next);
+        if (next === "all") params.delete(CONVERSATION_WINDOW_KEY);
+        else params.set(CONVERSATION_WINDOW_KEY, next);
         return params;
       },
       { replace: true },
     );
   };
+  const sectionHref = (next: ConversationSection) => {
+    const params = new URLSearchParams(searchParams);
+    params.set("section", next);
+    if (window === "all") params.delete(CONVERSATION_WINDOW_KEY);
+    else params.set(CONVERSATION_WINDOW_KEY, window);
+    return `?${params.toString()}`;
+  };
   const conversations = useLiveTopic("live.conversations");
-  const usageQuery = useQuery({
-    queryKey: [
-      "live",
-      "conversation-usage",
-      affinityKey.downstream_key_id,
-      affinityKey.prompt_cache_key,
-      window,
-    ],
-    queryFn: ({ signal }) => conversationAffinityApi.get(affinityKey, window, signal),
-    staleTime: 5_000,
-    refetchInterval: 5_000,
-  });
   // `open` is always true here: on a deep link the panel *is* the page, so the
   // bind / clear / reset operations never depend on drawer state.
   const affinity = useConversationAffinity({
     downstreamKeyId: affinityKey.downstream_key_id,
     promptCacheKey: affinityKey.prompt_cache_key,
     open: true,
+    window: window === "all" ? undefined : window,
+    refetchInterval: 5_000,
   });
   const live =
     conversations.payload?.conversations.find(
@@ -764,30 +763,26 @@ function ConversationDetail({
         back={<BackToConversations />}
       />
       <nav className="live-view-tabs" aria-label="会话详情分区">
-        {sections.map((entry) => {
-          const next = new URLSearchParams(searchParams);
-          next.set("section", entry.id);
-          return (
-            <Tooltip key={entry.id} content={entry.summary} side="bottom">
-              <Link
-                to={`?${next.toString()}`}
-                className="live-view-tab"
-                aria-current={section === entry.id ? "page" : undefined}
-              >
-                {entry.label}
-              </Link>
-            </Tooltip>
-          );
-        })}
+        {sections.map((entry) => (
+          <Tooltip key={entry.id} content={entry.summary} side="bottom">
+            <Link
+              to={sectionHref(entry.id)}
+              className="live-view-tab"
+              aria-current={section === entry.id ? "page" : undefined}
+            >
+              {entry.label}
+            </Link>
+          </Tooltip>
+        ))}
       </nav>
       <WorkingSetSection
         conversation={live}
         conversations={conversations}
         capped={capped}
-        usage={usageQuery.data?.usage}
+        usage={affinity.data?.usage}
         window={window}
         onWindow={setWindow}
-        usageLoading={usageQuery.isLoading}
+        usageLoading={affinity.loading}
       />
       <ConversationOmpSection affinityKey={affinityKey} />
       {section === "affinity" ? (

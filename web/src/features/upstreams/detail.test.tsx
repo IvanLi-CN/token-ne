@@ -348,6 +348,23 @@ describe("upstream detail page", () => {
     ).toBeTruthy();
   });
 
+  it("preserves the selected window when switching detail tabs", async () => {
+    const live = upstreamLive();
+    stubFetch();
+    const router = renderUpstream(`/upstreams/demo-scene-upstream-1/conversations?window=1w`, live);
+    expect(await screen.findByRole("heading", { name: "演示上游" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("link", { name: "模型" }));
+    await waitFor(() =>
+      expect(router.state.location.pathname).toBe("/upstreams/demo-scene-upstream-1/models"),
+    );
+    expect(new URLSearchParams(router.state.location.search).get("window")).toBe("1w");
+    await waitFor(() =>
+      expect(latestTopic(live, "live.upstream-detail")?.params).toEqual(
+        expect.objectContaining({ section: "models", window: "1w" }),
+      ),
+    );
+  });
+
   it("redirects a bare detail URL to the conversations tab and keeps its query", async () => {
     const live = upstreamLive();
     stubFetch();

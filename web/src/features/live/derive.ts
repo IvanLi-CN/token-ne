@@ -94,13 +94,27 @@ export function activityBuckets(
   from: number,
   to: number,
   fallbackStride = 5 * MINUTE,
+  preserveDelivered = false,
 ): ActivityBucket {
-  const stride = seriesStride(points, fallbackStride);
   const inWindow = points.filter((point) => {
     const at = Date.parse(point.bucket);
     return at >= from && at <= to;
   });
-  if (inWindow.length === 0) return { points: [], stride };
+  if (inWindow.length === 0) {
+    return {
+      points: [],
+      stride: preserveDelivered ? fallbackStride : seriesStride(points, fallbackStride),
+    };
+  }
+  if (preserveDelivered) {
+    return {
+      points: [...inWindow].sort(
+        (left, right) => Date.parse(left.bucket) - Date.parse(right.bucket),
+      ),
+      stride: fallbackStride,
+    };
+  }
+  const stride = seriesStride(points, fallbackStride);
   const origin = Date.parse(inWindow[0].bucket);
   const buckets = new Map<number, LiveTimeseriesPoint>();
   for (const point of inWindow) {

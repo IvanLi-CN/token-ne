@@ -412,8 +412,13 @@ export function ConversationCard({
     record.downstream_key_id === (conversation.downstream_key_id ?? null) &&
     record.prompt_cache_key === (conversation.prompt_cache_key ?? null);
   const matchingActive = activeRecords.filter(matchesActive);
-  const inflightCount = matchingActive.filter((record) => !record.unknown).length;
-  const inflightPhases = matchingActive.reduce(
+  const callRows = mergeCallRows(matchingActive, recent, matchesActive, matchesTerminal, 3);
+  const inflightRecords: ActiveRecord[] = [];
+  for (const row of callRows) {
+    if (row.kind === "inflight") inflightRecords.push(row.record);
+  }
+  const inflightCount = inflightRecords.filter((record) => !record.unknown).length;
+  const inflightPhases = inflightRecords.reduce(
     (counts, record) => {
       if (record.unknown) return counts;
       const phase = record.phase ?? "requesting";
@@ -422,9 +427,8 @@ export function ConversationCard({
     },
     {} as Record<string, number>,
   );
-  const callRows = mergeCallRows(matchingActive, recent, matchesActive, matchesTerminal, 3);
   const lastActivityMs = Math.max(
-    ...matchingActive.map((record) => activeStartMs(record)),
+    ...inflightRecords.map((record) => activeStartMs(record)),
     ...recent.map((record) => {
       const at = Date.parse(record.occurred_at);
       return Number.isNaN(at) ? 0 : at;

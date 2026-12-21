@@ -309,6 +309,55 @@ describe("conversation detail page", () => {
     expect(screen.getByRole("link", { name: "记录" }).getAttribute("aria-current")).toBe("page");
   });
 
+  it("uses conv_window without reading the workspace window", async () => {
+    const calls = stubFetch({
+      affinity: () =>
+        Response.json({
+          downstream_key_id: DOWNSTREAM_KEY_ID,
+          epoch: 0,
+          fallback: null,
+          bindings: [],
+          usage: {
+            window: "1w",
+            requests: 7,
+            success_requests: 7,
+            failure_requests: 0,
+            total_tokens: 700,
+            input_tokens: 400,
+            cached_input_tokens: 100,
+            cached_input_tokens_paired: 100,
+            input_tokens_paired: 400,
+            cache_write_tokens: 0,
+            output_tokens: 300,
+            reasoning_tokens: 0,
+            cost_usd: 0.01,
+            cost_known_requests: 7,
+            first_at: new Date().toISOString(),
+            last_at: new Date().toISOString(),
+            models: ["atlas-1"],
+          },
+        }),
+    });
+    renderConversation(`${CONVERSATION_PATH}?window=48h&conv_window=1w`, conversationLive([]));
+    expect(await screen.findByText("会话亲和")).toBeTruthy();
+    await waitFor(() =>
+      expect(calls).toContain(
+        `GET /api/affinity-bindings/${DOWNSTREAM_KEY_ID}/${PROMPT_CACHE_KEY}?window=1w`,
+      ),
+    );
+    const detailCalls = calls.filter(
+      (call) =>
+        call.startsWith(`GET /api/affinity-bindings/${DOWNSTREAM_KEY_ID}/${PROMPT_CACHE_KEY}`) &&
+        !call.includes("/requests"),
+    );
+    expect(detailCalls).toHaveLength(1);
+    expect(detailCalls[0]).not.toContain("window=48h");
+    expect((await screen.findByText("请求")).closest("div")?.textContent).toContain("7");
+    const recordsLink = screen.getByRole("link", { name: "记录" }).getAttribute("href") ?? "";
+    expect(recordsLink).toContain("window=48h");
+    expect(recordsLink).toContain("conv_window=1w");
+  });
+
   it("renders the unavailable state for a malformed address instead of a list", async () => {
     const calls = stubFetch();
     renderConversation(
@@ -319,6 +368,48 @@ describe("conversation detail page", () => {
     expect(screen.getByText(/归一化后的 prompt 缓存 Key/)).toBeTruthy();
     expect(calls.some((call) => call.includes("/requests"))).toBe(false);
     expect(screen.queryByText("工作集会话列表")).toBeNull();
+  });
+
+  it("excludes unknown active rows from the scoped in-flight count", async () => {
+    const live = mockLive((spec) => {
+      if (spec.name === "live.active")
+        return {
+          captured_at: new Date().toISOString(),
+          overflow: 0,
+          records: [
+            {
+              request_id: "req-unknown",
+              instance_id: "demo-core-1",
+              downstream_key_id: DOWNSTREAM_KEY_ID,
+              prompt_cache_key: PROMPT_CACHE_KEY,
+              phase: "requesting",
+              started_at: new Date().toISOString(),
+              unknown: true,
+            },
+          ],
+        };
+      if (spec.name === "live.records") return { records: [], next_cursor: null };
+      if (spec.name === "live.conversations")
+        return {
+          captured_at: new Date().toISOString(),
+          has_more: false,
+          working_set_truncated: false,
+          conversations: [],
+        };
+      return null;
+    });
+    stubFetch({
+      affinity: () =>
+        Response.json({
+          downstream_key_id: DOWNSTREAM_KEY_ID,
+          epoch: 0,
+          fallback: null,
+          bindings: [],
+        }),
+      history: () => Response.json({ records: [], next_cursor: null }),
+    });
+    renderConversation(RECORDS_PATH, live);
+    expect(await screen.findByText(/历史 0 · 尾部 0 · 在途 0/)).toBeTruthy();
   });
 
   it("renders the unavailable state when the affinity detail 404s the key", async () => {

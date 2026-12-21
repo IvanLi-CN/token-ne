@@ -191,6 +191,15 @@ type TimeseriesParams struct {
 	Window   string     `json:"window,omitempty"`
 }
 
+// heatmapParams is deliberately separate from TimeseriesParams: a heatmap
+// subscription must reject the window key even when its value is empty.
+type heatmapParams struct {
+	Metric   string     `json:"metric"`
+	Interval string     `json:"interval"`
+	From     *time.Time `json:"from,omitempty"`
+	To       *time.Time `json:"to,omitempty"`
+}
+
 // UpstreamDetailParams addresses one section page of an upstream detail page.
 // Cursor is the already decoded last key of the previous page, so an empty or
 // absent value asks for the first page.
@@ -394,7 +403,7 @@ func parseTimeseriesParams(raw json.RawMessage) (any, *Unavailable) {
 }
 
 func parseHeatmapParams(raw json.RawMessage) (any, *Unavailable) {
-	p := TimeseriesParams{Metric: "requests", Interval: "5m"}
+	p := heatmapParams{Metric: "requests", Interval: "5m"}
 	if err := decodeParams(raw, &p); err != nil {
 		return nil, invalidParams("invalid live.heatmap params")
 	}
@@ -402,9 +411,6 @@ func parseHeatmapParams(raw json.RawMessage) (any, *Unavailable) {
 	case "requests", "tokens", "cost", "network":
 	default:
 		return nil, invalidParams("metric must be requests, tokens, cost or network")
-	}
-	if p.Window != "" {
-		return nil, invalidParams("live.heatmap does not accept window")
 	}
 	switch p.Interval {
 	case "5m", "1h":
@@ -420,7 +426,7 @@ func parseHeatmapParams(raw json.RawMessage) (any, *Unavailable) {
 	if p.To != nil && p.To.Sub(*p.From) > 31*24*time.Hour {
 		return nil, invalidParams("heatmap window must not exceed 31 days")
 	}
-	return p, nil
+	return TimeseriesParams{Metric: p.Metric, Interval: p.Interval, From: p.From, To: p.To}, nil
 }
 
 func parseUpstreamDetailParams(raw json.RawMessage) (any, *Unavailable) {
@@ -708,7 +714,7 @@ func refreshInterval(name string) time.Duration {
 	switch name {
 	case "live.active":
 		return 250 * time.Millisecond
-	case "live.timeseries":
+	case "live.timeseries", "live.heatmap":
 		return time.Second
 	default:
 		// Terminal totals are merged on the two-second window: summary,

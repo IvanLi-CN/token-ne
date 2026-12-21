@@ -161,8 +161,12 @@ export function ScopedRecords({
     () => activeTopic.payload?.records ?? [],
     [activeTopic.payload?.records],
   );
-  const tracker = useUnknownSince(activeRecords);
   const [selected, setSelected] = useState<StreamRow | null>(null);
+  const selectedFallback = useMemo(
+    () => (selected?.kind === "inflight" ? [{ ...selected.record, unknown: true }] : []),
+    [selected],
+  );
+  const tracker = useUnknownSince(activeRecords, selectedFallback);
   const trigger = useRef<HTMLButtonElement | null>(null);
   const [pages, setPages] = useState<HistoryPage[]>([]);
   const [loading, setLoading] = useState(true);
@@ -240,18 +244,18 @@ export function ScopedRecords({
     });
   }, [activeRecords, matchesActive, terminalRows]);
 
-  const inflightShown = rows.filter((row) => row.kind === "inflight").length;
+  const inflightShown = rows.filter((row) => row.kind === "inflight" && !row.record.unknown).length;
 
   const scrollHostRef = useRef<HTMLDivElement | null>(null);
-  const headRef = useRef<string | null>(null);
+  const headRef = useRef<{ key: string; identity: string } | null>(null);
   useLayoutEffect(() => {
-    const head = rows[0]?.key ?? null;
+    const head = rows[0] ? { key: rows[0].key, identity: rows[0].identity } : null;
     const previous = headRef.current;
     headRef.current = head;
-    if (previous === null || previous === head) return;
+    if (previous === null || head === null || previous.key === head.key) return;
     const host = scrollHostRef.current?.querySelector<HTMLElement>(".table-virtual-scroll");
     if (!host || host.scrollTop <= 0) return;
-    const index = rows.findIndex((row) => row.key === previous);
+    const index = rows.findIndex((row) => row.identity === previous.identity);
     if (index > 0) host.scrollTop += index * RECORD_ROW_HEIGHT;
   }, [rows]);
 
@@ -300,6 +304,18 @@ export function ScopedRecords({
     if (selected?.kind === "terminal") {
       const replacement = scrollHostRef.current?.querySelector<HTMLButtonElement>(
         `button[aria-label="查看实时记录 ${selected.record.event_id}"]`,
+      );
+      if (replacement) {
+        trigger.current = replacement;
+        replacement.focus();
+      }
+    } else if (selected?.kind === "inflight") {
+      const terminal = terminalRows.find(
+        (record) => record.request_id === selected.record.request_id,
+      );
+      if (!terminal) return;
+      const replacement = scrollHostRef.current?.querySelector<HTMLButtonElement>(
+        `button[aria-label="查看实时记录 ${terminal.event_id}"]`,
       );
       if (replacement) {
         trigger.current = replacement;
@@ -409,6 +425,7 @@ export function ScopedRecords({
         <InflightRecordDrawer
           requestId={selected.record.request_id}
           fallback={selected.record}
+          tracker={tracker}
           onClose={() => setSelected(null)}
           onRestoreFocus={restoreFocus}
           onOpenTerminal={(record) => openTerminalForRequest(record)}

@@ -197,14 +197,28 @@ on conflict (bucket_start, source) do update set
 	if _, err := tx.Exec(ctx, latencySQL, from, to, cut); err != nil {
 		return 0, err
 	}
-	if err := rollupConversationUsage(ctx, tx, from, to, cut); err != nil {
+	if err := rollupConversationUsage(ctx, tx, from, to, cut, false); err != nil {
 		return 0, err
 	}
-	if err := rollupUpstreamUsage(ctx, tx, from, to, cut); err != nil {
+	if err := rollupUpstreamUsage(ctx, tx, from, to, cut, false); err != nil {
 		return 0, err
 	}
-	if err := rollupModelUsage(ctx, tx, from, to, cut); err != nil {
+	if err := rollupModelUsage(ctx, tx, from, to, cut, false); err != nil {
 		return 0, err
+	}
+	if len(cut) > 0 {
+		if err := rollupConversationUsage(ctx, tx, from, to, cut, true); err != nil {
+			return 0, err
+		}
+		if err := rollupUpstreamUsage(ctx, tx, from, to, cut, true); err != nil {
+			return 0, err
+		}
+		if err := rollupModelUsage(ctx, tx, from, to, cut, true); err != nil {
+			return 0, err
+		}
+		if err := backfillCutNetworkBytes(ctx, tx, from, to, cut); err != nil {
+			return 0, err
+		}
 	}
 	if err := clearRollupMarks(ctx, tx, markedHours, markedAt); err != nil {
 		return 0, err
@@ -214,6 +228,36 @@ on conflict (bucket_start, source) do update set
 		return 0, err
 	}
 	return tag.RowsAffected(), nil
+}
+
+// backfillCutNetworkBytes fills the network columns introduced by migration
+// 00060 for a cut hour whose existing bucket predates those columns. The guard
+// keeps later passes from replacing already-populated byte totals with the
+// surviving raw fragment.
+func backfillCutNetworkBytes(ctx context.Context, tx pgx.Tx, from, to time.Time, cut []time.Time) error {
+	_, err := tx.Exec(ctx, `
+with raw as (
+ select date_trunc('hour', occurred_at at time zone 'UTC') at time zone 'UTC' as bucket_start,
+  source, requested_model, resolved_model, upstream_id, downstream_key_id, reasoning_effort,
+  coalesce(sum(coalesce(request_bytes_downstream, request_bytes)),0) as request_bytes,
+  coalesce(sum(coalesce(response_bytes_downstream, response_bytes)),0) as response_bytes
+ from usage_events
+ where source = 'gateway' and occurred_at >= $1 and occurred_at < $2
+  and date_trunc('hour', occurred_at at time zone 'UTC') at time zone 'UTC' = any($3::timestamptz[])
+ group by 1,2,3,4,5,6,7
+)
+update usage_rollup_hourly r
+set request_bytes = raw.request_bytes, response_bytes = raw.response_bytes, updated_at = now()
+from raw
+where r.bucket_start = raw.bucket_start
+ and r.source = raw.source
+ and r.requested_model is not distinct from raw.requested_model
+ and r.resolved_model is not distinct from raw.resolved_model
+ and r.upstream_id is not distinct from raw.upstream_id
+ and r.downstream_key_id is not distinct from raw.downstream_key_id
+ and r.reasoning_effort is not distinct from raw.reasoning_effort
+ and r.request_bytes = 0 and r.response_bytes = 0`, from, to, cut)
+	return err
 }
 
 // clearRollupMarks drops the marks this pass consumed. Matching on both

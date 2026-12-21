@@ -39,23 +39,25 @@ var modelRollupSpec = dimensionRollupSpec{
 	where:      "and upstream_id is not null and coalesce(resolved_model, requested_model) is not null",
 }
 
-func rollupConversationUsage(ctx context.Context, tx pgx.Tx, from, to time.Time, cut []time.Time) error {
-	return rollupDimensionUsage(ctx, tx, from, to, cut, conversationRollupSpec)
+func rollupConversationUsage(ctx context.Context, tx pgx.Tx, from, to time.Time, cut []time.Time, includeCut bool) error {
+	return rollupDimensionUsage(ctx, tx, from, to, cut, conversationRollupSpec, includeCut)
 }
 
-func rollupUpstreamUsage(ctx context.Context, tx pgx.Tx, from, to time.Time, cut []time.Time) error {
-	return rollupDimensionUsage(ctx, tx, from, to, cut, upstreamRollupSpec)
+func rollupUpstreamUsage(ctx context.Context, tx pgx.Tx, from, to time.Time, cut []time.Time, includeCut bool) error {
+	return rollupDimensionUsage(ctx, tx, from, to, cut, upstreamRollupSpec, includeCut)
 }
 
-func rollupModelUsage(ctx context.Context, tx pgx.Tx, from, to time.Time, cut []time.Time) error {
-	return rollupDimensionUsage(ctx, tx, from, to, cut, modelRollupSpec)
+func rollupModelUsage(ctx context.Context, tx pgx.Tx, from, to time.Time, cut []time.Time, includeCut bool) error {
+	return rollupDimensionUsage(ctx, tx, from, to, cut, modelRollupSpec, includeCut)
 }
 
 // rollupDimensionUsage rebuilds one dimensional hourly table for [from, to).
 // The caller has already deleted the non-cut hours and holds the writer lock.
-// Base rows exclude cut hours so a prune-cut hour is never replaced by its
-// surviving fragment.
-func rollupDimensionUsage(ctx context.Context, tx pgx.Tx, from, to time.Time, cut []time.Time, spec dimensionRollupSpec) error {
+// Normal passes exclude cut hours so a prune-cut hour is never replaced by its
+// surviving fragment. The upgrade backfill pass includes a cut hour only while
+// its dimensional table has no rows for that hour at all: the new tables start
+// empty, and the surviving raw fragment is the only evidence available.
+func rollupDimensionUsage(ctx context.Context, tx pgx.Tx, from, to time.Time, cut []time.Time, spec dimensionRollupSpec, includeCut bool) error {
 	groupKeys := append([]string{"bucket_start"}, spec.keys...)
 	keyList := strings.Join(groupKeys, ", ")
 	qualified := func(left, right string) string {
@@ -76,6 +78,10 @@ func rollupDimensionUsage(ctx context.Context, tx pgx.Tx, from, to time.Time, cu
 		modelValue = ", a.models"
 		baseModelSelect = ",\n  coalesce(resolved_model, requested_model) as model"
 	}
+	cutFilter := "and not (date_trunc('hour', occurred_at at time zone 'UTC') at time zone 'UTC' = any($3::timestamptz[]))"
+	if includeCut {
+		cutFilter = fmt.Sprintf("and date_trunc('hour', occurred_at at time zone 'UTC') at time zone 'UTC' = any($3::timestamptz[]) and not exists (select 1 from %s existing where existing.bucket_start = date_trunc('hour', occurred_at at time zone 'UTC') at time zone 'UTC')", spec.table)
+	}
 
 	base := fmt.Sprintf(`
 base as (
@@ -88,9 +94,9 @@ base as (
   duration_ms, ttft_ms, attempt_ttfb_ms
  from usage_events
  where source = 'gateway' and occurred_at >= $1 and occurred_at < $2
-  and not (date_trunc('hour', occurred_at at time zone 'UTC') at time zone 'UTC' = any($3::timestamptz[]))
   %s
-)`, selectKeys, baseModelSelect, spec.where)
+  %s
+)`, selectKeys, baseModelSelect, cutFilter, spec.where)
 
 	agg := fmt.Sprintf(`
 agg as (

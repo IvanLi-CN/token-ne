@@ -101,10 +101,14 @@ export function useConversationAffinity({
   downstreamKeyId,
   promptCacheKey,
   open,
+  window,
+  refetchInterval,
 }: {
   downstreamKeyId?: string | null;
   promptCacheKey?: string | null;
   open: boolean;
+  window?: string;
+  refetchInterval?: number;
 }): AffinityController {
   const [resetOpen, setResetOpen] = useState(false);
   const [bindOpen, setBindOpen] = useState(false);
@@ -122,23 +126,31 @@ export function useConversationAffinity({
     true;
   const key = affinityKeyOf(downstreamKeyId, promptCacheKey);
   const queryKey = key
-    ? queryKeys.conversationAffinity(key.downstream_key_id, key.prompt_cache_key)
+    ? [
+        ...queryKeys.conversationAffinity(key.downstream_key_id, key.prompt_cache_key),
+        window ?? "all",
+      ]
     : null;
   const options = useAffinityOptions(upstreams.payload);
   const detail = useQuery({
     queryKey: queryKey ?? ["live", "affinity", "missing"],
     queryFn: ({ signal }) => {
       if (!key) throw new Error("affinity key is unavailable");
-      return conversationAffinityApi.get(key, undefined, signal);
+      return conversationAffinityApi.get(key, window, signal);
     },
     enabled: open && key !== null,
     retry: false,
     staleTime: 5_000,
+    refetchInterval,
   });
   useAffinitySelection(detail.data, options, setSelected);
 
   const cache = (next: ConversationAffinityDetail) => {
-    if (queryKey) queryClient.setQueryData(queryKey, next);
+    if (queryKey) {
+      queryClient.setQueryData<ConversationAffinityDetail>(queryKey, (current) =>
+        current?.usage ? { ...next, usage: current.usage } : next,
+      );
+    }
   };
   const bind = useMutation({
     mutationFn: () => {

@@ -434,7 +434,11 @@ export function RecordsSection({
   const frozenInflight = pausedView
     ? pausedView.rows.flatMap((row) => (row.kind === "inflight" ? [row.record] : []))
     : [];
-  const tracker = useUnknownSince(activeRecords, frozenInflight);
+  const selectedFallback = useMemo(
+    () => (selected?.kind === "inflight" ? [{ ...selected.record, unknown: true }] : []),
+    [selected],
+  );
+  const tracker = useUnknownSince(activeRecords, [...frozenInflight, ...selectedFallback]);
   const trend = recordsTrend(terminalRecords, trendMetric, state.now, 10);
   useLayoutEffect(() => {
     const head = visible[0]?.key ?? null;
@@ -636,6 +640,7 @@ export function RecordsSection({
           requestId={selected.record.request_id}
           fallback={selected.record}
           keyName={keyNames.get(selected.record.downstream_key_id ?? "")}
+          tracker={tracker}
           onClose={() => setSelected(null)}
           onRestoreFocus={restoreFocus}
           onOpenTerminal={(record) => openTerminal(record)}

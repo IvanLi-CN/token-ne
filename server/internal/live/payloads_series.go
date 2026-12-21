@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"time"
 
 	"github.com/IvanLi-CN/token-ne/server/internal/store"
@@ -64,7 +65,7 @@ func (h *Hub) buildTimeseries(ctx context.Context, p TimeseriesParams) (any, err
 			CostUSD: v.CostUSD, UploadBytes: v.UploadBytes, DownloadBytes: v.DownloadBytes,
 		})
 	}
-	out.Points = compactSeries(out.Points, maxSeriesPoints)
+	out.Points, out.Interval = compactSeries(out.Points, maxSeriesPoints, out.Interval)
 	return out, nil
 }
 
@@ -74,9 +75,9 @@ func (h *Hub) buildTimeseries(ctx context.Context, p TimeseriesParams) (any, err
 // an empty chart.
 const maxSeriesPoints = 1024
 
-func compactSeries(points []TimeseriesPoint, limit int) []TimeseriesPoint {
+func compactSeries(points []TimeseriesPoint, limit int, interval string) ([]TimeseriesPoint, string) {
 	if len(points) <= limit {
-		return points
+		return points, interval
 	}
 	stride := (len(points) + limit - 1) / limit
 	out := make([]TimeseriesPoint, 0, limit)
@@ -100,7 +101,29 @@ func compactSeries(points []TimeseriesPoint, limit int) []TimeseriesPoint {
 		}
 		out = append(out, merged)
 	}
-	return out
+	return out, compactedInterval(interval, stride)
+}
+
+// compactedInterval keeps the wire label in sync with the merged buckets so a
+// consumer never sees a multi-day point labelled as one day.
+func compactedInterval(interval string, stride int) string {
+	if stride <= 1 {
+		return interval
+	}
+	switch interval {
+	case "1m":
+		return fmt.Sprintf("%dm", stride)
+	case "5m":
+		return fmt.Sprintf("%dm", 5*stride)
+	case "1h":
+		return fmt.Sprintf("%dh", stride)
+	case "6h":
+		return fmt.Sprintf("%dh", 6*stride)
+	case "1d":
+		return fmt.Sprintf("%dd", stride)
+	default:
+		return interval
+	}
 }
 
 var errInvalidTimeseries = &requestError{400, "invalid_params", "invalid timeseries window"}

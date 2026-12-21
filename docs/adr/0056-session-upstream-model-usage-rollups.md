@@ -1,13 +1,13 @@
 # 会话、上游与模型用量采用小时汇总与直方图
 
-实时界面需要把会话、上游和模型的请求数、Token、成本与延迟分位数延伸到原始 `usage_events` 保留期之外（默认 30 天），而现有 `usage_rollup_hourly` 的唯一键不含 `prompt_cache_key`，也没有按上游或模型的延迟直方图。决定在用量 rollup 域新增三张 gateway 小时汇总表：`usage_conversation_rollup_hourly`（键含可空 `upstream_id`，按 `nulls not distinct` 唯一）、`usage_upstream_rollup_hourly` 与 `usage_model_rollup_hourly`，保存请求/成功/失败计数、Token 与 paired 计数、成本、首末时间与 duration/TTFT/TTFB 三个固定对数桶直方图；完整小时读汇总，当前/脏小时与 `5m` 读原始行，`All` 读全部汇总加当前/脏小时原始行；保留期跟随 `USAGE_ROLLUP_RETENTION_DAYS`（默认永久），回填现有保留期内的网关数据。长窗口与 `All` 的实时统计读取这些汇总；`5m`、当前/脏小时与逐条终态调用仍读取原始 `usage_events`；在途状态不写入数据库，逐条终态调用仍受原始保留期限制。
+实时界面需要把会话、上游和模型的请求数、Token、成本与延迟分位数延伸到原始 `usage_events` 保留期之外（默认 30 天），而现有 `usage_rollup_hourly` 缺少 `prompt_cache_key`，延迟直方图也只按 `source` 汇总，不按上游或模型拆分。决定在用量 rollup 域新增三张 gateway 小时汇总表：`usage_conversation_rollup_hourly`（键含可空 `upstream_id`，按 `nulls not distinct` 唯一）、`usage_upstream_rollup_hourly` 与 `usage_model_rollup_hourly`，保存请求/成功/失败计数、Token 与 paired 计数、成本、首末时间与 duration/TTFT/TTFB 三个固定对数桶直方图；完整小时读汇总，当前/脏小时与 `5m` 读原始行，`All` 读全部汇总加当前/脏小时原始行；保留期跟随 `USAGE_ROLLUP_RETENTION_DAYS`（默认永久），回填现有保留期内的网关数据。长窗口与 `All` 的实时统计读取这些汇总；`5m`、当前/脏小时与逐条终态调用仍读取原始 `usage_events`；在途状态不写入数据库，逐条终态调用仍受原始保留期限制。
 
 ## Considered Options
 
 - 只读原始 `usage_events`：拒绝；原始保留期默认 30 天，`All` 会随时间丢失历史，且长窗口反复扫描原始行成本不可接受。
 - 只把会话维度留作未来扩展：拒绝；当前统计需要跨保留期的会话与上游数据，未来再补会让已清理的历史无法回填。
 - 只存计数与成本、不存直方图：拒绝；`All` 的 avg/p95 延迟无法从计数推导，只能显示未知。
-- 把直方图并入现有 `usage_rollup_hourly`：拒绝；该表的唯一键包含模型、上游、下游 Key 与思考等级，所有行都携带三个 23 桶数组会显著放大表体积，且仍缺少 `prompt_cache_key`。
+- 把直方图并入现有 `usage_rollup_hourly`：拒绝；该表唯一键已包含模型、上游、下游 Key 与思考等级，且现有行没有直方图；在每一行上新增三个 23 桶数组会显著放大表体积，同时仍缺少 `prompt_cache_key`。
 
 ## Consequences
 

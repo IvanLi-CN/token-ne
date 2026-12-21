@@ -410,6 +410,51 @@ describe("conversation card structure", () => {
     expect((link.parentElement as HTMLElement).tagName).toBe("ARTICLE");
   });
 
+  it("does not count a terminal row as in-flight", async () => {
+    const completed = {
+      event_id: "demo-event-1",
+      request_id: "demo-request-1",
+      occurred_at: new Date().toISOString(),
+      outcome: "success",
+      attempt_count: 1,
+      duration_ms: 900,
+      downstream_key_id: "demo-key-1",
+      prompt_cache_key: "demo-cache-1",
+      requested_model: "atlas-1",
+      resolved_model: "atlas-1",
+    };
+    const card = conversation({ recent: [completed] });
+    const live = mockLive({
+      "live.active": {
+        captured_at: new Date().toISOString(),
+        overflow: 0,
+        records: [
+          {
+            request_id: "demo-request-1",
+            instance_id: "demo-core-1",
+            downstream_key_id: "demo-key-1",
+            prompt_cache_key: "demo-cache-1",
+            requested_model: "atlas-1",
+            resolved_model: "atlas-1",
+            phase: "responding",
+            started_at: new Date().toISOString(),
+          },
+        ],
+      },
+    });
+    setLiveTransport(live.open);
+    const { container } = render(
+      <MemoryRouter>
+        <LiveProvider topics={topics}>
+          <ConversationCard conversation={card} />
+        </LiveProvider>
+      </MemoryRouter>,
+    );
+    await screen.findByText("demo-cache-1");
+    expect(container.querySelectorAll(".live-conv-slot")).toHaveLength(1);
+    expect(screen.queryByText("在途")).toBeNull();
+  });
+
   it("hands the per-chip model names to assistive tech through the row's description", () => {
     renderCard(conversation());
     // A `<button>` renders its descendants as presentational, so the row keeps

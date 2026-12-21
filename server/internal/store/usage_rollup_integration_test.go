@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"crypto/sha256"
 	"testing"
 	"time"
 
@@ -538,6 +539,143 @@ where bucket_start = $1 and requested_model = $2`, hour, model).Scan(&requests);
 	if latencyRows != 1 {
 		t.Fatalf("cut hour left %d latency rows, want the preserved 1", latencyRows)
 	}
+}
+
+// New dimensional rollup tables and the network-byte columns start empty after
+// migration. A prune-cut boundary hour has a complete usage_rollup_hourly
+// bucket but only a raw fragment; the first backfill must populate the new
+// tables and byte columns from that fragment without replacing the complete
+// bucket or overwriting the backfill on later passes.
+func TestRollupBackfillsCutHourDimensionsAndNetworkBytesIntegration(t *testing.T) {
+	ctx, s := priceTestStore(t)
+	suffix := uuid.NewString()[:8]
+	instance, version := registerUsageSource(t, ctx, s, suffix)
+	model := "rollup-cut-backfill-" + suffix
+	downstream := uuid.NewString()
+	upstream := addUpstream(t, ctx, s, "cut-backfill-"+suffix)
+	keyHash := sha256.Sum256([]byte("cut-backfill-" + suffix))
+	if _, err := s.SaveKey(ctx, Key{
+		ID: downstream, Name: "cut-backfill-" + suffix, Prefix: "cut", Enabled: true,
+		Allowed: []string{"*"}, MaxInflight: 64, Hash: keyHash[:],
+	}, true, Audit{Actor: "test", Action: "key.create", Payload: []byte(`{}`)}); err != nil {
+		t.Fatal(err)
+	}
+	prompt := "cut-prompt-" + suffix
+	hour := time.Now().UTC().Truncate(time.Hour).Add(-(400 + time.Duration(uuid.New().ID()%10000)) * time.Hour)
+	clean := func() {
+		for _, statement := range []string{
+			`delete from usage_events where occurred_at >= $1 and occurred_at < $2`,
+			`delete from usage_rollup_hourly where bucket_start = $1`,
+			`delete from usage_rollup_latency_hourly where bucket_start = $1`,
+			`delete from usage_conversation_rollup_hourly where bucket_start = $1`,
+			`delete from usage_upstream_rollup_hourly where bucket_start = $1`,
+			`delete from usage_model_rollup_hourly where bucket_start = $1`,
+			`delete from usage_rollup_dirty_hours where bucket_start = $1`,
+		} {
+			args := []any{hour}
+			if statement == `delete from usage_events where occurred_at >= $1 and occurred_at < $2` {
+				args = append(args, hour.Add(time.Hour))
+			}
+			if _, err := s.Pool.Exec(ctx, statement, args...); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	clean()
+	t.Cleanup(func() {
+		cleanupCtx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		for _, statement := range []string{
+			`delete from usage_events where occurred_at >= $1 and occurred_at < $2`,
+			`delete from usage_rollup_hourly where bucket_start = $1`,
+			`delete from usage_rollup_latency_hourly where bucket_start = $1`,
+			`delete from usage_conversation_rollup_hourly where bucket_start = $1`,
+			`delete from usage_upstream_rollup_hourly where bucket_start = $1`,
+			`delete from usage_model_rollup_hourly where bucket_start = $1`,
+			`delete from usage_rollup_dirty_hours where bucket_start = $1`,
+		} {
+			args := []any{hour}
+			if statement == `delete from usage_events where occurred_at >= $1 and occurred_at < $2` {
+				args = append(args, hour.Add(time.Hour))
+			}
+			_, _ = s.Pool.Exec(cleanupCtx, statement, args...)
+		}
+		_, _ = s.Pool.Exec(cleanupCtx, `delete from downstream_api_keys where id=$1`, downstream)
+		_, _ = s.Pool.Exec(cleanupCtx, `delete from upstreams where id=$1`, upstream)
+	})
+
+	early := testEvent(instance, version, model, &upstream, 100, 0, 10)
+	early.OccurredAt = hour.Add(5 * time.Minute)
+	early.DownstreamKeyID = &downstream
+	early.PromptCacheKey = &prompt
+	early.RequestBytes = int64p(100)
+	early.ResponseBytes = int64p(200)
+	late := testEvent(instance, version, model, &upstream, 100, 0, 10)
+	late.OccurredAt = hour.Add(55 * time.Minute)
+	late.DownstreamKeyID = &downstream
+	late.PromptCacheKey = &prompt
+	late.RequestBytes = int64p(300)
+	late.ResponseBytes = int64p(400)
+	ingestOne(t, ctx, s, instance, early)
+	ingestOne(t, ctx, s, instance, late)
+
+	if _, err := s.RollupUsage(ctx, hour, hour.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	// Simulate the post-migration defaults: the existing complete bucket has no
+	// byte totals, and the new dimension tables have no row for this hour.
+	if _, err := s.Pool.Exec(ctx, `update usage_rollup_hourly set request_bytes=0, response_bytes=0 where bucket_start=$1 and requested_model=$2`, hour, model); err != nil {
+		t.Fatal(err)
+	}
+	for _, table := range []string{"usage_conversation_rollup_hourly", "usage_upstream_rollup_hourly", "usage_model_rollup_hourly"} {
+		if _, err := s.Pool.Exec(ctx, `delete from `+table+` where bucket_start=$1`, hour); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Simulate a prior prune cutting the first row out of this hour.
+	if _, err := s.Pool.Exec(ctx, `delete from usage_events where event_id=$1`, early.EventID); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := s.RollupUsage(ctx, hour, hour.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	assertBackfill := func() {
+		t.Helper()
+		var requests, requestBytes, responseBytes int64
+		if err := s.Pool.QueryRow(ctx, `select requests, request_bytes, response_bytes from usage_rollup_hourly where bucket_start=$1 and requested_model=$2 and upstream_id=$3 and downstream_key_id=$4 and source='gateway'`, hour, model, upstream, downstream).Scan(&requests, &requestBytes, &responseBytes); err != nil {
+			t.Fatal(err)
+		}
+		if requests != 2 || requestBytes != 300 || responseBytes != 400 {
+			t.Fatalf("complete bucket = requests %d bytes %d/%d, want 2 and late fragment 300/400", requests, requestBytes, responseBytes)
+		}
+		for _, query := range []string{
+			`select coalesce(sum(requests),0) from usage_conversation_rollup_hourly where bucket_start=$1 and downstream_key_id=$2 and prompt_cache_key=$3 and upstream_id=$4`,
+			`select coalesce(sum(requests),0) from usage_upstream_rollup_hourly where bucket_start=$1 and upstream_id=$2`,
+			`select coalesce(sum(requests),0) from usage_model_rollup_hourly where bucket_start=$1 and upstream_id=$2 and model=$3`,
+		} {
+			var got int64
+			var err error
+			switch query {
+			case `select coalesce(sum(requests),0) from usage_conversation_rollup_hourly where bucket_start=$1 and downstream_key_id=$2 and prompt_cache_key=$3 and upstream_id=$4`:
+				err = s.Pool.QueryRow(ctx, query, hour, downstream, prompt, upstream).Scan(&got)
+			case `select coalesce(sum(requests),0) from usage_upstream_rollup_hourly where bucket_start=$1 and upstream_id=$2`:
+				err = s.Pool.QueryRow(ctx, query, hour, upstream).Scan(&got)
+			default:
+				err = s.Pool.QueryRow(ctx, query, hour, upstream, model).Scan(&got)
+			}
+			if err != nil || got != 1 {
+				t.Fatalf("dimension backfill %q = %d err=%v, want surviving fragment 1", query, got, err)
+			}
+		}
+	}
+	assertBackfill()
+	// A later pass must keep the backfilled rows and bytes instead of replacing
+	// them with another fragment or zeroing them again.
+	if _, err := s.RollupUsage(ctx, hour, hour.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	assertBackfill()
 }
 
 // A mark whose creating transaction predates the pass is cleared by it; the
