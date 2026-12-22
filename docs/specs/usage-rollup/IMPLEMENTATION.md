@@ -11,14 +11,14 @@
 |REQ-ROLLUP-003|已实现|整小时删除重建（被清理切过的小时按存活行数判定后跳过）、`usage_rollup_progress` 游标、`usage_rollup_dirty_hours` 迟到重算、导入小时由 `ops/sql/usage-history-dedupe/05-build-import-rollups.sql` 离线构建|
 |REQ-ROLLUP-004|已实现|`RollupBeforePrune` 先于任何 `PruneUsage`、`api retention prune` 走同一入口、失败即停止、汇总保留清理只删网关小时|
 |REQ-ROLLUP-005|已实现|`RollupCutoff` 对所有来源统一分界（5m 守卫按 `RawCutoff` 取分钟级原始线）、`include_rollup` 读面、`/api/usage/rollups` 长期查询、`USAGE_ROLLUP_RETENTION_DAYS`|
-|REQ-ROLLUP-006|已实现|`00059_usage_rollup_dimensions.sql` 新增 `usage_conversation_rollup_hourly`、`usage_upstream_rollup_hourly`、`usage_model_rollup_hourly` 与 duration/TTFT/TTFB 直方图，并重置回填游标；`rollupConversationUsage`/`rollupUpstreamUsage`/`rollupModelUsage` 复用整小时重建与迟到重算；`00060_usage_rollup_network_bytes.sql` 为现有小时汇总补网络字节并重置游标。|
+|REQ-ROLLUP-006|已实现|`00060_usage_rollup_dimensions.sql` 新增 `usage_conversation_rollup_hourly`、`usage_upstream_rollup_hourly`、`usage_model_rollup_hourly` 与 duration/TTFT/TTFB 直方图，并重置回填游标；`rollupConversationUsage`/`rollupUpstreamUsage`/`rollupModelUsage` 复用整小时重建与迟到重算；`00061_usage_rollup_network_bytes.sql` 为现有小时汇总补网络字节并重置游标。|
 
 ## 已实现
 
 - `00055_usage_rollup_hourly.sql`：小时汇总表与维度唯一索引；小时范围查询走该索引的首列 `bucket_start`，不另建单列索引。
 - `00056_usage_rollup_latency.sql`：固定对数桶的延迟/首字节直方图与 TTFT 总和。
 - `00057_usage_rollup_progress.sql`：持久化回填游标与待重算小时。
-- `00059_usage_rollup_dimensions.sql` / `00060_usage_rollup_network_bytes.sql`：新增会话、上游、模型小时汇总与 23 桶延迟直方图，并为 `usage_rollup_hourly` 补 `request_bytes`/`response_bytes`；迁移重置 `usage_rollup_progress` 的 `resume_from`/`covered_through`，升级后的下一次回填从原始保留期起点重建历史小时，避免新表或新列为空。
+- `00060_usage_rollup_dimensions.sql` / `00061_usage_rollup_network_bytes.sql`：新增会话、上游、模型小时汇总与 23 桶延迟直方图，并为 `usage_rollup_hourly` 补 `request_bytes`/`response_bytes`；迁移重置 `usage_rollup_progress` 的 `resume_from`/`covered_through`，升级后的下一次回填从原始保留期起点重建历史小时，避免新表或新列为空。
 - `store.RollupUsage`：按 UTC 小时聚合网关事件，先删该小时旧桶再重建，包含全部 token 维度、费用、`cost_known_requests`、`attempts`、`reasoning_effort` 与延迟直方图；事务级 advisory lock 串行化所有写入者（内置任务、`api rollup`、`api retention prune`），避免两次 pass 各自在自己的快照里删桶再写回，留下陈旧维度桶并双计。
 - `store.RollupProgress` / `SetRollupResume` / `ClearRollupResume`：保留期任务用持久游标续跑并判断覆盖。
 - `retention.prune`：清理前先汇总；回填游标保证失败后从断点继续，汇总失败时跳过本次清理。
@@ -54,4 +54,4 @@
 
 - PostgreSQL 19.0（`postgres:19.0-alpine`）上以 CI 相同的 `TEST_DATABASE_URL` 执行 `go test -p 1 -count=1 ./...`，全部包通过。
 - 集成用例覆盖断点游标、迟到小时标记、延迟直方图合并、1h/1d 趋势、来源过滤与汇总保留清理。
-- 2026-12-21 审查修复：新增多模型会话 rollup 不重复计数集成用例与切过小时的维度/字节回填集成用例；迁移 `00059`/`00060` 重置回填游标；`api retention prune`/`api rollup` 升级后重建保留窗口。
+- 2026-12-21 审查修复：新增多模型会话 rollup 不重复计数集成用例与切过小时的维度/字节回填集成用例；迁移 `00060`/`00061` 重置回填游标；`api retention prune`/`api rollup` 升级后重建保留窗口。

@@ -68,7 +68,7 @@
   - 真实 PostgreSQL（agent-vm）：`go test ./internal/store -run Integration -count=1` 通过，覆盖迁移、`RollupUsage`、会话/上游/模型 rollup 读面、直方图、切过小时维度/字节回填与 `LiveTimeseriesRollup`。
   - `cd web && bun run build` — 通过；`bun run build:demo` 未重跑，界面视觉证据需在部署或 demo 构建上刷新。
 - Rollout facts:
-  - 新增迁移 `server/migrations/00059_usage_rollup_dimensions.sql`（会话/上游/模型小时汇总与直方图）与 `00060_usage_rollup_network_bytes.sql`（rollup 网络字节），两者重置回填游标；`RollupUsage` 同步重建三张维度表，保留期清理同步删除。
+  - 新增迁移 `server/migrations/00060_usage_rollup_dimensions.sql`（会话/上游/模型小时汇总与直方图）与 `00061_usage_rollup_network_bytes.sql`（rollup 网络字节），两者重置回填游标；`RollupUsage` 同步重建三张维度表，保留期清理同步删除。
   - 迁移 `server/migrations/00020_usage_prompt_cache_key.sql` 仅新增可空 `usage_events.prompt_cache_key`；`usage_events.affinity_*` 列与亲和相关表由 conversation-affinity 迁移单独引入，不属于本主题。
   - `/api/events` 由 `httpapi.LiveRegistrar` 挂载；`live.NewHub` 随进程启动，无独立存储。
   - `/api/overview` 新增可空 `avg_ttft_ms` 与 `avg_attempts`，`openapi.yaml` 与 `docs/api.md` 已同步。

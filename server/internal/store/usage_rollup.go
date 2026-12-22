@@ -231,7 +231,7 @@ on conflict (bucket_start, source) do update set
 }
 
 // backfillCutNetworkBytes fills the network columns introduced by migration
-// 00060 for a cut hour whose existing bucket predates those columns. The guard
+// 00061 for a cut hour whose existing bucket predates those columns. The guard
 // keeps later passes from replacing already-populated byte totals with the
 // surviving raw fragment.
 func backfillCutNetworkBytes(ctx context.Context, tx pgx.Tx, from, to time.Time, cut []time.Time) error {

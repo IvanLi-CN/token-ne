@@ -191,7 +191,6 @@ export interface LiveConversation {
   output_tokens?: number;
   reasoning_tokens?: number;
   cost_usd?: number | null;
-  cost_known_requests?: number;
   first_at?: string;
   last_at?: string;
   recent?: LiveRecord[];

@@ -1,11 +1,6 @@
 import { createContext, type ReactNode, useCallback, useContext, useMemo, useState } from "react";
 import { useSearchParams } from "react-router";
-import {
-  emptyRecordFilters,
-  type RecordFilterState,
-  readRecordFilters,
-  writeRecordFilters,
-} from "../records/filters";
+import { type RecordFilterState, readRecordFilters, writeRecordFilters } from "../records/filters";
 import type { ActivityMetric, HeatmapMetric } from "./derive";
 import type { ErrorScope } from "./panels-signals";
 import { type LiveWindow, readLiveWindow } from "./window-selector";
@@ -72,34 +67,6 @@ export interface LiveParams {
 }
 
 const LiveParamsContext = createContext<LiveParams | null>(null);
-
-const fallbackLiveParams: LiveParams = {
-  window: "24h",
-  setWindow: () => {},
-  upstreamWindow: "24h",
-  setUpstreamWindow: () => {},
-  activityMetric: "requests",
-  setActivityMetric: () => {},
-  heatmapMetric: "requests",
-  setHeatmapMetric: () => {},
-  timelineWindow: "15m",
-  setTimelineWindow: () => {},
-  recordsLimit: 50,
-  setRecordsLimit: () => {},
-  filters: emptyRecordFilters,
-  setFilters: () => {},
-  conversationSort: "last_invocation",
-  setConversationSort: () => {},
-  conversationLimit: 20,
-  setConversationLimit: () => {},
-  persistentSort: "last_invocation",
-  setPersistentSort: () => {},
-  persistentLimit: 20,
-  setPersistentLimit: () => {},
-  errorScope: "service",
-  setErrorScope: () => {},
-  heatmapFrom: 0,
-};
 
 /**
  * The live workspace owns the URL-backed controls for every live-backed page.
@@ -197,5 +164,7 @@ export function LiveParamsProvider({ children }: { children: ReactNode }) {
 }
 
 export function useLiveParams(): LiveParams {
-  return useContext(LiveParamsContext) ?? fallbackLiveParams;
+  const value = useContext(LiveParamsContext);
+  if (!value) throw new Error("LiveParamsProvider is missing above the live workspace");
+  return value;
 }
