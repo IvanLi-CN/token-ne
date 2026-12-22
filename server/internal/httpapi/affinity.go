@@ -99,11 +99,6 @@ func (a *API) affinityDetail(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	v, e := a.affinityAdmin().AffinityDetail(r.Context(), key, prompt)
-	if e != nil {
-		storageError(w, r, e, "")
-		return
-	}
 	window := r.URL.Query().Get("window")
 	if window == "" {
 		window = "all"
@@ -112,6 +107,11 @@ func (a *API) affinityDetail(w http.ResponseWriter, r *http.Request) {
 	from, to, _, ok := store.ResolveLiveWindow(window, now)
 	if !ok {
 		fail(w, r, 422, "validation_failed", "invalid window", detail("window", "must be 5m, 1h, 24h, 48h, 1w or all"))
+		return
+	}
+	v, e := a.affinityAdmin().AffinityDetail(r.Context(), key, prompt)
+	if e != nil {
+		storageError(w, r, e, "")
 		return
 	}
 	var usage *store.AffinityUsage

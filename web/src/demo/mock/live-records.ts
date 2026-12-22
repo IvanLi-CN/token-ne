@@ -76,11 +76,13 @@ export function demoLiveRecords(
     const request = state.requests.length
       ? state.requests[recordId % state.requests.length]
       : undefined;
+    // Live-tail batches always carry fresh timestamps: a no-preset history
+    // read may have cached pooled request times for the same id minutes or
+    // hours ago, and reusing those would drop the live record out of the
+    // five-minute working set.
+    const presetTime = preset && preset !== "empty" ? iso(now - index * 6_000) : null;
     const occurredAt =
-      recordTimes.get(recordId) ??
-      (preset && preset !== "empty"
-        ? iso(now - index * 6_000)
-        : (request?.occurred_at ?? iso(now - index * 6_000)));
+      presetTime ?? recordTimes.get(recordId) ?? request?.occurred_at ?? iso(now - index * 6_000);
     recordTimes.set(recordId, occurredAt);
     const outcome = outcomes[index % outcomes.length];
     const model = models[index % models.length];

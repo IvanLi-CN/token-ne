@@ -380,7 +380,7 @@
 
 - 实时记录的新行 MUST 以有界节拍逐条插入：同一批到达的多条新行 MUST NOT 在同一帧全部出现；首行 MAY 立即进入，后续行 MUST 按稳定间隔放行。积压 MUST 有上限；超过上限或最旧待放行行等待超过约 1 秒时 MUST 一次性补齐，MUST NOT 让可见列表无限滞后于数据。
 - 插入 MUST 使用先快后慢的入场动效，并推动其下已显示的行同步下移；动效 MUST 只改变 `transform`/`opacity`，MUST NOT 改变行高或虚拟列表的估算高度。`prefers-reduced-motion` 下 MUST NOT 播放动效。
-- 在途行变为终态行时 MUST 原地更新同一行：保持行 key、位置与 DOM，只更新字段，MUST NOT 保留旧行占位后替换，MUST NOT 播放入场动效；终态到达后 MUST NOT 因 received time 毫秒差跳位。
+- 在途行变为终态行时 MUST 原地更新同一行：保持行 key、位置与 DOM，只更新字段，MUST NOT 保留旧行占位后替换，MUST NOT 播放入场动效；终态到达后 MUST NOT 因 received time 毫秒差跳位。已显示的在途行以原 `started_at` 位置为准，新进入列表的行仍按 REQ-LIVE-033 的调用开始时间排序。
 - 首次快照、筛选、条数、暂停恢复与重连快照 MUST 立即采纳当前行集合，MUST NOT 逐条播放插入动效。暂停 MUST 冻结已放行行集合与待放行队列；恢复后 MUST 回到实时流。
 - 已显示行中身份未变的阶段、已耗时与终态字段 MUST 立即更新；在途转终态 MUST 按上一段原地更新，插入阻尼只作用于新行；插入阻尼 MUST NOT 改变新增计数、`aria-live` 播报、在途总数或暂停计数语义。
 - 实时记录的列宽 MUST 保持稳定：新行导致的内容变宽 MAY 立即生效，变窄 MUST 延迟约 1.5 秒后再以短过渡完成；MUST NOT 因每帧新行重新分配全部列宽。在途/终态内容差异大的列 MUST 有宽度下限；列宽总和超出容器时 MAY 横向滚动，MUST NOT 通过压缩列宽裁切内容。

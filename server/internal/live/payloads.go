@@ -79,7 +79,7 @@ type SummaryBounds struct {
 }
 
 func (h *Hub) buildSummary(ctx context.Context, p SummaryParams, active ActivePayload) (any, error) {
-	now := h.buildTime()
+	now := h.buildTime(ctx)
 	zone, _, err := h.opts.Zone(ctx)
 	if err != nil {
 		return nil, err
@@ -219,7 +219,7 @@ type RecordsPayload struct {
 }
 
 func (h *Hub) buildRecords(ctx context.Context, p RecordsParams) (any, error) {
-	now := h.buildTime()
+	now := h.buildTime(ctx)
 	f := store.RequestFilter{
 		UsageRange:     store.UsageRange{From: now.Add(-5 * time.Minute), To: now, Source: p.Filters.Source},
 		Models:         []string(p.Filters.Model),
@@ -291,7 +291,7 @@ type ConversationsPayload struct {
 }
 
 func (h *Hub) buildConversations(ctx context.Context, p ConversationsParams, active ActivePayload) (any, error) {
-	now := h.buildTime()
+	now := h.buildTime(ctx)
 	r := resolveWindow(p.Window, now)
 	from := now.Add(-5 * time.Minute)
 	events, err := h.q.LiveEvents(ctx, from, now, workingSetEventLimit+1)

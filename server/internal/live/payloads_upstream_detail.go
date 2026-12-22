@@ -185,7 +185,7 @@ const upstreamDetailFrameHeadroom = 4096
 // metrics of that page's rows batched in one query. Membership and row totals
 // follow the selected window and are anchored to the requested upstream.
 func (h *Hub) buildUpstreamDetail(ctx context.Context, p UpstreamDetailParams, active ActivePayload) (any, error) {
-	now := h.buildTime()
+	now := h.buildTime(ctx)
 	r := resolveWindow(p.Window, now)
 	snap := h.affinitySnapshotFor(ctx, now, active)
 	if snap == nil {

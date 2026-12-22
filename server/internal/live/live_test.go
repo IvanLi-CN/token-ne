@@ -546,7 +546,7 @@ func TestAllWindowTimeseriesCompactionReportsEffectiveInterval(t *testing.T) {
 	}
 }
 
-func TestHeatmapTimeseriesPreservesRawBuckets(t *testing.T) {
+func TestHeatmapTimeseriesCompactsOversizedSeries(t *testing.T) {
 	now := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
 	from := now.Add(-7 * 24 * time.Hour)
 	count := maxSeriesPoints * 2
@@ -566,8 +566,8 @@ func TestHeatmapTimeseriesPreservesRawBuckets(t *testing.T) {
 		t.Fatal(err)
 	}
 	out := payload.(TimeseriesPayload)
-	if len(out.Points) != count || out.Interval != "5m" {
-		t.Fatalf("heatmap points=%d interval=%q, want %d raw 5m buckets", len(out.Points), out.Interval, count)
+	if len(out.Points) > maxSeriesPoints || out.Interval != "10m" {
+		t.Fatalf("heatmap points=%d interval=%q, want <=%d points at 10m", len(out.Points), out.Interval, maxSeriesPoints)
 	}
 }
 

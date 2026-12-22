@@ -10347,6 +10347,7 @@ components:
           $ref: "#/components/schemas/ConversationAffinityUsage"
     ConversationAffinityUsage:
       type: object
+      required: [window, requests, success_requests, failure_requests, total_tokens, input_tokens, cached_input_tokens, cached_input_tokens_paired, input_tokens_paired, cache_write_tokens, output_tokens, reasoning_tokens, cost_usd, cost_known_requests, first_at, last_at, models]
       properties:
         window: { type: string, enum: [5m, 1h, 24h, 48h, 1w, all] }
         requests: { type: integer, minimum: 0 }

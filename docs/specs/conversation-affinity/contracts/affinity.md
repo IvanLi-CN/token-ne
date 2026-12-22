@@ -326,7 +326,7 @@ observe 必须按 `(instance_id, request_id)` 幂等：重复上报返回第一�
 }
 ```
 
-`fallback` 可为 `null`；`bindings` 为空数组时不得省略。`usage` 是所选窗口的会话统计（早于保留分界的小时读 rollup，保留分界及之后的小时读原始事件），可省略；其中 `cost_usd` 在无已知成本时可为 `null`，`first_at`/`last_at` 在无终态且无在途回退时间时可为 `null`，`models` 为空数组时不得省略。响应不回显原始 `prompt_cache_key`；页面已从自己的 URL 持有该值，不需要服务端重复返回。
+`fallback` 可为 `null`；`bindings` 为空数组时不得省略。`usage` 是所选窗口的会话统计（早于保留分界的小时读 rollup，保留分界及之后的小时读原始事件），可省略；其中 `cost_usd` 在无已知成本时可为 `null`，`first_at`/`last_at` 在无终态记录时可为 `null`，`models` 为空数组时不得省略。响应不回显原始 `prompt_cache_key`；页面已从自己的 URL 持有该值，不需要服务端重复返回。
 
 功能关闭时该 GET 仍可返回既有绑定用于只读查看；4.2–4.4 的写操作必须返回 `403 feature_disabled`。
 

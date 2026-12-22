@@ -28,7 +28,7 @@ type ModelsPayload struct {
 const maxModels = 200
 
 func (h *Hub) buildModels(ctx context.Context) (any, error) {
-	now := h.buildTime()
+	now := h.buildTime(ctx)
 	events, err := h.q.LiveEvents(ctx, now.Add(-5*time.Minute), now, 5000)
 	if err != nil {
 		return nil, err
@@ -136,7 +136,7 @@ type ErrorsPayload struct {
 }
 
 func (h *Hub) buildErrors(ctx context.Context, p ErrorsParams) (any, error) {
-	now := h.buildTime()
+	now := h.buildTime(ctx)
 	events, err := h.q.LiveEvents(ctx, now.Add(-5*time.Minute), now, 5000)
 	if err != nil {
 		return nil, err
@@ -277,7 +277,7 @@ type RoutingPayload struct {
 }
 
 func (h *Hub) buildRouting(ctx context.Context, p RoutingParams) (any, error) {
-	now := h.buildTime()
+	now := h.buildTime(ctx)
 	r := resolveWindow(p.Window, now)
 	events, err := h.q.LiveEvents(ctx, r.From, now, p.Limit)
 	if err != nil {

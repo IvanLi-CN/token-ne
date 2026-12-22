@@ -34,9 +34,6 @@ type Hub struct {
 	previous map[string]map[string]cores.ActiveRecord
 	missing  map[string]missingRecord
 	buildMu  sync.Mutex
-	// buildNow pins the clock for one refresh batch so every affinity topic
-	// reads the same snapshot and captured_at even when their phases differ.
-	buildNow time.Time
 	skipped  atomic.Uint64
 	probeMu  sync.Mutex
 	probes   map[string]ProbeView
@@ -48,9 +45,17 @@ type Hub struct {
 	aff   *affinityTick
 }
 
-func (h *Hub) buildTime() time.Time {
-	if !h.buildNow.IsZero() {
-		return h.buildNow
+type buildTimeContextKey struct{}
+
+// withBuildTime pins the clock for one build batch so every affinity topic
+// reads the same snapshot and captured_at even when their phases differ.
+func withBuildTime(ctx context.Context, now time.Time) context.Context {
+	return context.WithValue(ctx, buildTimeContextKey{}, now)
+}
+
+func (h *Hub) buildTime(ctx context.Context) time.Time {
+	if now, ok := ctx.Value(buildTimeContextKey{}).(time.Time); ok {
+		return now
 	}
 	return h.now()
 }
@@ -330,36 +335,15 @@ func (h *Hub) ensureTopic(ctx context.Context, s spec) (*topicState, *Unavailabl
 	h.mu.Unlock()
 
 	now := h.now()
-	h.buildNow = now
 	active := h.Active()
 	// Publishing a rebuilt topic must not depend on the new subscriber's
-	// request lifetime: a canceled subscribe must not poison sibling or
-	// existing subscribers with an unavailable frame.
-	buildCtx := context.WithoutCancel(ctx)
+	// request lifetime: a canceled subscribe must not poison existing
+	// subscribers with an unavailable frame. The pinned clock keeps every
+	// topic built in this batch on the same affinity snapshot/captured_at;
+	// sibling affinity topics refresh on their own next tick instead of
+	// holding the build lock through unrelated database work.
+	buildCtx := withBuildTime(context.WithoutCancel(ctx), now)
 	payload, uerr := h.build(buildCtx, s, active)
-	if isAffinityTopic(s.Name) {
-		// Rebuild every other subscribed affinity topic under the same pinned
-		// clock so a newly subscribed topic cannot publish a newer captured_at
-		// than its siblings and make the client hide affinity for a tick.
-		h.mu.Lock()
-		others := make([]*topicState, 0, len(h.topics))
-		for otherKey, other := range h.topics {
-			if otherKey == key || other == st || other.subs == 0 || !other.built || !isAffinityTopic(other.spec.Name) {
-				continue
-			}
-			others = append(others, other)
-		}
-		h.mu.Unlock()
-		for _, other := range others {
-			otherPayload, otherErr := h.build(buildCtx, other.spec, active)
-			h.mu.Lock()
-			if current := h.topics[other.key]; current == other {
-				h.publish(other, otherPayload, otherErr, now)
-			}
-			h.mu.Unlock()
-		}
-	}
-	h.buildNow = time.Time{}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if st.built {
@@ -384,6 +368,8 @@ func (h *Hub) ensureTopic(ctx context.Context, s spec) (*topicState, *Unavailabl
 }
 
 func (h *Hub) refresh(ctx context.Context) {
+	h.buildMu.Lock()
+	defer h.buildMu.Unlock()
 	now := h.now()
 	h.mu.Lock()
 	due := make([]*topicState, 0, len(h.topics))
@@ -412,13 +398,10 @@ func (h *Hub) refresh(ctx context.Context) {
 	if len(due) == 0 {
 		return
 	}
-	h.buildMu.Lock()
-	defer h.buildMu.Unlock()
-	h.buildNow = now
-	defer func() { h.buildNow = time.Time{} }()
+	buildCtx := withBuildTime(ctx, now)
 
 	for _, st := range due {
-		payload, uerr := h.build(ctx, st.spec, h.Active())
+		payload, uerr := h.build(buildCtx, st.spec, h.Active())
 		h.mu.Lock()
 		if current := h.topics[st.key]; current == st {
 			h.publish(st, payload, uerr, now)

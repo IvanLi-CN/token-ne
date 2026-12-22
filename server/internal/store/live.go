@@ -387,9 +387,6 @@ func (s *Store) LiveUpstreamRecent(ctx context.Context, from, to time.Time, perU
 	if perUpstream < 1 || perUpstream > 20 {
 		return nil, errors.New("live upstream recent limit must be between 1 and 20")
 	}
-	if cutoff := RawCutoff(to, s.UsageRetentionDays); from.Before(cutoff) {
-		from = cutoff
-	}
 	rows, err := s.Pool.Query(ctx, `select `+requestColumns+`,
  u.status_rewritten_from
  from upstreams card

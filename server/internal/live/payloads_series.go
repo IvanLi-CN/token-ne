@@ -27,7 +27,7 @@ type TimeseriesPayload struct {
 }
 
 func (h *Hub) buildTimeseries(ctx context.Context, p TimeseriesParams) (any, error) {
-	now := h.buildTime()
+	now := h.buildTime(ctx)
 	from := now.Add(-24 * time.Hour)
 	interval := p.Interval
 	if p.Window != "" {
@@ -65,9 +65,7 @@ func (h *Hub) buildTimeseries(ctx context.Context, p TimeseriesParams) (any, err
 			CostUSD: v.CostUSD, UploadBytes: v.UploadBytes, DownloadBytes: v.DownloadBytes,
 		})
 	}
-	if !p.Heatmap {
-		out.Points, out.Interval = compactSeries(out.Points, maxSeriesPoints, out.Interval)
-	}
+	out.Points, out.Interval = compactSeries(out.Points, maxSeriesPoints, out.Interval)
 	return out, nil
 }
 

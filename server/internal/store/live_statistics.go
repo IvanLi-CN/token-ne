@@ -697,25 +697,24 @@ func (s *Store) LiveUpstreamConversationLatency(ctx context.Context, upstreamID 
 	if len(keys) == 0 {
 		return out, nil
 	}
-	downstream := make([]string, 0, len(keys))
-	prompts := make([]string, 0, len(keys))
-	for _, k := range keys {
-		downstream = append(downstream, k.DownstreamKeyID)
-		prompts = append(prompts, k.PromptCacheKey)
-	}
+	downstream, prompts, nullPrompts := affinityKeyArrays(keys)
 	rows, err := s.Pool.Query(ctx, `
-select e.downstream_key_id::text,
+with keys as (
+ select * from unnest($2::uuid[], $3::text[]) as k(d, p)
+ union all
+ select null::uuid, p.prompt_cache_key from unnest($6::text[]) as p(prompt_cache_key)
+)
+select coalesce(e.downstream_key_id::text, ''),
  btrim(left(regexp_replace(e.prompt_cache_key, '^[[:space:]]+|[[:space:]]+$', '', 'g'), 256)) as prompt_cache_key,
  avg(e.ttft_ms)::float8, percentile_disc(0.95) within group (order by e.ttft_ms)::float8,
  avg(e.attempt_ttfb_ms)::float8, percentile_disc(0.95) within group (order by e.attempt_ttfb_ms)::float8,
  avg(e.duration_ms)::float8, percentile_disc(0.95) within group (order by e.duration_ms)::float8
 from usage_events e
-join unnest($2::uuid[], $3::text[]) as k(d, p)
- on e.downstream_key_id = k.d
+join keys k on k.d is not distinct from e.downstream_key_id
  and k.p = btrim(left(regexp_replace(e.prompt_cache_key, '^[[:space:]]+|[[:space:]]+$', '', 'g'), 256))
 where e.source = 'gateway' and e.upstream_id = $1::uuid
  and e.occurred_at >= $4 and e.occurred_at < $5
-group by 1,2`, upstreamID, downstream, prompts, now.Add(-5*time.Minute), now)
+group by 1,2`, upstreamID, downstream, prompts, now.Add(-5*time.Minute), now, nullPrompts)
 	if err != nil {
 		return nil, err
 	}
@@ -739,7 +738,11 @@ group by 1,2`, upstreamID, downstream, prompts, now.Add(-5*time.Minute), now)
 	cutoff := s.rollupCutoff(now)
 	boundaryEnd := rawBoundaryEnd(from, cutoff)
 	histRows, err := s.Pool.Query(ctx, `
-with keys as (select * from unnest($5::uuid[], $6::text[]) as k(d, p)),
+with keys as (
+ select * from unnest($5::uuid[], $6::text[]) as k(d, p)
+ union all
+ select null::uuid, p.prompt_cache_key from unnest($8::text[]) as p(prompt_cache_key)
+),
 rollup as (
  select r.downstream_key_id,
   btrim(left(regexp_replace(r.prompt_cache_key, '^[[:space:]]+|[[:space:]]+$', '', 'g'), 256)) as prompt_cache_key,
@@ -759,64 +762,64 @@ raw as (
   and e.occurred_at >= $2 and e.occurred_at < $3
   and (e.occurred_at >= $4 or e.occurred_at < least($7, $4))
 )
-select kind, downstream_key_id::text, prompt_cache_key, bucket, sum(n)::bigint from (
+select kind, coalesce(downstream_key_id::text, ''), prompt_cache_key, bucket, sum(n)::bigint from (
  select 0 as kind, r.downstream_key_id, r.prompt_cache_key, (u.ordinality - 1)::int as bucket, u.n::bigint as n
  from rollup r
  cross join lateral unnest(r.duration_hist) with ordinality as u(n, ordinality)
- join keys k on r.downstream_key_id = k.d and r.prompt_cache_key = k.p
+ join keys k on r.downstream_key_id is not distinct from k.d and r.prompt_cache_key = k.p
  union all
  select 1, r.downstream_key_id, r.prompt_cache_key, (u.ordinality - 1)::int, u.n::bigint
  from rollup r
  cross join lateral unnest(r.ttft_hist) with ordinality as u(n, ordinality)
- join keys k on r.downstream_key_id = k.d and r.prompt_cache_key = k.p
+ join keys k on r.downstream_key_id is not distinct from k.d and r.prompt_cache_key = k.p
  union all
  select 2, r.downstream_key_id, r.prompt_cache_key, (u.ordinality - 1)::int, u.n::bigint
  from rollup r
  cross join lateral unnest(r.ttfb_hist) with ordinality as u(n, ordinality)
- join keys k on r.downstream_key_id = k.d and r.prompt_cache_key = k.p
+ join keys k on r.downstream_key_id is not distinct from k.d and r.prompt_cache_key = k.p
  union all
  select 0, e.downstream_key_id, e.prompt_cache_key, width_bucket(e.duration_ms, `+latencyThresholdsSQL+`)::int, count(*)::bigint
- from raw e join keys k on e.downstream_key_id = k.d and e.prompt_cache_key = k.p
+ from raw e join keys k on e.downstream_key_id is not distinct from k.d and e.prompt_cache_key = k.p
  where e.duration_ms is not null
  group by 1,2,3,4
  union all
  select 1, e.downstream_key_id, e.prompt_cache_key, width_bucket(e.ttft_ms, `+latencyThresholdsSQL+`)::int, count(*)::bigint
- from raw e join keys k on e.downstream_key_id = k.d and e.prompt_cache_key = k.p
+ from raw e join keys k on e.downstream_key_id is not distinct from k.d and e.prompt_cache_key = k.p
  where e.ttft_ms is not null
  group by 1,2,3,4
  union all
  select 2, e.downstream_key_id, e.prompt_cache_key, width_bucket(e.attempt_ttfb_ms, `+latencyThresholdsSQL+`)::int, count(*)::bigint
- from raw e join keys k on e.downstream_key_id = k.d and e.prompt_cache_key = k.p
+ from raw e join keys k on e.downstream_key_id is not distinct from k.d and e.prompt_cache_key = k.p
  where e.attempt_ttfb_ms is not null
  group by 1,2,3,4
  union all
  select 3, r.downstream_key_id, r.prompt_cache_key, 0, coalesce(sum(r.duration_sum_ms),0)::bigint
  from rollup r
- join keys k on r.downstream_key_id = k.d and r.prompt_cache_key = k.p
+ join keys k on r.downstream_key_id is not distinct from k.d and r.prompt_cache_key = k.p
  group by 1,2,3
  union all
  select 4, r.downstream_key_id, r.prompt_cache_key, 0, coalesce(sum(r.ttft_sum_ms),0)::bigint
  from rollup r
- join keys k on r.downstream_key_id = k.d and r.prompt_cache_key = k.p
+ join keys k on r.downstream_key_id is not distinct from k.d and r.prompt_cache_key = k.p
  group by 1,2,3
  union all
  select 5, r.downstream_key_id, r.prompt_cache_key, 0, coalesce(sum(r.ttfb_sum_ms),0)::bigint
  from rollup r
- join keys k on r.downstream_key_id = k.d and r.prompt_cache_key = k.p
+ join keys k on r.downstream_key_id is not distinct from k.d and r.prompt_cache_key = k.p
  group by 1,2,3
  union all
  select 3, e.downstream_key_id, e.prompt_cache_key, 0, coalesce(sum(e.duration_ms),0)::bigint
- from raw e join keys k on e.downstream_key_id = k.d and e.prompt_cache_key = k.p
+ from raw e join keys k on e.downstream_key_id is not distinct from k.d and e.prompt_cache_key = k.p
  group by 1,2,3
  union all
  select 4, e.downstream_key_id, e.prompt_cache_key, 0, coalesce(sum(e.ttft_ms),0)::bigint
- from raw e join keys k on e.downstream_key_id = k.d and e.prompt_cache_key = k.p
+ from raw e join keys k on e.downstream_key_id is not distinct from k.d and e.prompt_cache_key = k.p
  group by 1,2,3
  union all
  select 5, e.downstream_key_id, e.prompt_cache_key, 0, coalesce(sum(e.attempt_ttfb_ms),0)::bigint
- from raw e join keys k on e.downstream_key_id = k.d and e.prompt_cache_key = k.p
+ from raw e join keys k on e.downstream_key_id is not distinct from k.d and e.prompt_cache_key = k.p
  group by 1,2,3
-) h group by 1,2,3,4`, upstreamID, from, to, cutoff, downstream, prompts, boundaryEnd)
+) h group by 1,2,3,4`, upstreamID, from, to, cutoff, downstream, prompts, boundaryEnd, nullPrompts)
 	if err != nil {
 		return nil, err
 	}

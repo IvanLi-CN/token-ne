@@ -406,11 +406,13 @@ export function ConversationCard({
   const activeRecords = activeTopic.payload?.records ?? [];
   const tracker = useUnknownSince(activeRecords);
   const matchesActive = (record: ActiveRecord) =>
-    (record.downstream_key_id ?? null) === (conversation.downstream_key_id ?? null) &&
-    (record.prompt_cache_key ?? null) === (conversation.prompt_cache_key ?? null);
+    hasConversationPrompt &&
+    record.prompt_cache_key === conversationPrompt &&
+    (record.downstream_key_id ?? null) === (conversation.downstream_key_id ?? null);
   const matchesTerminal = (record: LiveRecord) =>
-    (record.downstream_key_id ?? null) === (conversation.downstream_key_id ?? null) &&
-    (record.prompt_cache_key ?? null) === (conversation.prompt_cache_key ?? null);
+    hasConversationPrompt &&
+    record.prompt_cache_key === conversationPrompt &&
+    (record.downstream_key_id ?? null) === (conversation.downstream_key_id ?? null);
   const matchingActive = activeRecords.filter(matchesActive);
   const callRows = mergeCallRows(matchingActive, recent, matchesActive, matchesTerminal, 3);
   const inflightRecords: ActiveRecord[] = [];

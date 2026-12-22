@@ -164,3 +164,66 @@ values($1::uuid,$2,$3,'test','test',$4::uuid,$5::uuid,'/v1/chat/completions',$6,
 		t.Fatalf("limited recent event ids = %v, want [%s]", got, ids[0])
 	}
 }
+
+// Imported history is permanent and can be older than the gateway retention
+// window; LiveUpstreamRecent must not clamp the selected window to RawCutoff.
+func TestLiveUpstreamRecentIncludesImportedHistoryIntegration(t *testing.T) {
+	s, _, _, upstream := affinityIntegrationStore(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	s.UsageRetentionDays = 1
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	old := now.Add(-48 * time.Hour)
+	id := uuid.NewString()
+	if _, err := s.Pool.Exec(ctx, `insert into usage_events(event_id,request_id,occurred_at,core_version,core_instance,upstream_id,endpoint,requested_model,resolved_model,prompt_cache_key,stream,source,outcome,request_count,success_count,failure_count,total_tokens)
+values($1::uuid,$2,$3,'test','test',$4::uuid,'/v1/chat/completions','m','m','imported-history',false,'imported','success',1,1,0,10)`,
+		id, "imported-"+uuid.NewString()[:8], old, upstream); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cleanupCancel()
+		_, _ = s.Pool.Exec(cleanupCtx, `delete from usage_events where event_id=$1::uuid`, id)
+	})
+	recent, err := s.LiveUpstreamRecent(ctx, old.Add(-time.Hour), old.Add(time.Hour), 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, event := range recent {
+		if event.EventID == id {
+			return
+		}
+	}
+	t.Fatalf("imported event %s missing from recent rows %+v", id, recent)
+}
+
+// A prompt-only conversation (null downstream_key_id) is a valid AffinityKey
+// with an empty downstream string; the latency query must bind it as NULL and
+// return its histogram instead of failing the uuid[] cast.
+func TestLiveUpstreamConversationLatencyPromptOnlyIntegration(t *testing.T) {
+	s, _, modelID, upstream := affinityIntegrationStore(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	prompt := "prompt-only-" + uuid.NewString()[:8]
+	id := uuid.NewString()
+	if _, err := s.Pool.Exec(ctx, `insert into usage_events(event_id,request_id,occurred_at,core_version,core_instance,downstream_key_id,upstream_id,endpoint,requested_model,resolved_model,prompt_cache_key,stream,outcome,ttft_ms,attempt_ttfb_ms,duration_ms)
+values($1::uuid,$2,$3,'test','test',null,$4::uuid,'/v1/chat/completions',$5,$5,$6,false,'success',320,410,900)`,
+		id, "prompt-only-"+uuid.NewString()[:8], now.Add(-time.Minute), upstream, modelID, prompt); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cleanupCancel()
+		_, _ = s.Pool.Exec(cleanupCtx, `delete from usage_events where event_id=$1::uuid`, id)
+	})
+	key := AffinityKey{DownstreamKeyID: "", PromptCacheKey: prompt}
+	got, err := s.LiveUpstreamConversationLatency(ctx, upstream, []AffinityKey{key}, now.Add(-5*time.Minute), now, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pair, ok := got[key]
+	if !ok || pair.M5.TTFTAvgMS == nil || *pair.M5.TTFTAvgMS != 320 {
+		t.Fatalf("prompt-only latency = %+v (ok=%v)", pair, ok)
+	}
+}
