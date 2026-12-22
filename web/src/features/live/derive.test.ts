@@ -88,5 +88,21 @@ describe("activityBuckets", () => {
     expect(result.points.map((point) => point.bucket)).toEqual(points.map((point) => point.bucket));
     expect(result.points.map((point) => point.requests)).toEqual([1, 2]);
   });
+
+  it("keeps a 25-hour delivered bucket that overlaps the window start", () => {
+    const start = Date.UTC(2026, 10, 1, 4, 0, 0);
+    const next = start + 25 * 60 * MINUTE;
+    const points = [
+      { bucket: new Date(start).toISOString(), requests: 1 },
+      { bucket: new Date(next).toISOString(), requests: 2 },
+    ];
+    const result = activityBuckets(
+      points,
+      start + 24.5 * 60 * MINUTE,
+      next + 1,
+      24 * 60 * MINUTE,
+      true,
+    );
     expect(result.points.map((point) => point.bucket)).toEqual(points.map((point) => point.bucket));
+  });
 });
