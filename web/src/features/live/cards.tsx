@@ -291,7 +291,7 @@ export function ConversationCard({
   const [moreOpen, setMoreOpen] = useState(false);
   const [copyState, setCopyState] = useState<"idle" | "copied" | "failed">("idle");
   const moreRef = useRef<HTMLButtonElement>(null);
-  const recent = conversation.recent ?? [];
+  const recent = conversation.recent;
   const detailPath = conversationDetailPath(conversation);
   const detailHref = detailPath ? `${detailPath}${detailSearch}` : null;
   const promptCacheKey = conversation.prompt_cache_key ?? null;
@@ -344,6 +344,17 @@ export function ConversationCard({
           <h3 className="live-conv-title live-mono">
             {conversation.prompt_cache_key ?? conversation.key}
           </h3>
+          {conversation.title ? <p className="muted text-xs">{conversation.title}</p> : null}
+          {conversation.source === "omp" || conversation.status ? (
+            <div className="flex flex-wrap items-center gap-1">
+              {conversation.source === "omp" ? <span className="live-badge">OMP</span> : null}
+              {conversation.status ? (
+                <span className="live-badge">
+                  {statusText(conversation.status, conversation.status_inferred === true)}
+                </span>
+              ) : null}
+            </div>
+          ) : null}
           <div className="relative z-10 live-conv-affinity">
             <ConversationAffinitySummary affinity={conversation.affinity} />
           </div>
@@ -443,13 +454,27 @@ export function ConversationCard({
           </dd>
         </div>
       </dl>
-      <section className="live-conv-slots" aria-label="最近调用槽">
-        {CONVERSATION_SLOTS.map((slot, index) => (
-          <ConversationSlot key={slot.kind} record={recent[index]} empty={slot.empty} />
-        ))}
-      </section>
+      {recent === undefined ? null : (
+        <section className="live-conv-slots" aria-label="最近调用槽">
+          {CONVERSATION_SLOTS.map((slot, index) => (
+            <ConversationSlot key={slot.kind} record={recent[index]} empty={slot.empty} />
+          ))}
+        </section>
+      )}
     </article>
   );
+}
+
+export function statusText(status: string, inferred: boolean): string {
+  const label =
+    status === "active"
+      ? "活跃"
+      : status === "idle"
+        ? "空闲"
+        : status === "ended"
+          ? "已结束"
+          : "状态未知";
+  return inferred ? `推断：${label}` : label;
 }
 
 /* */

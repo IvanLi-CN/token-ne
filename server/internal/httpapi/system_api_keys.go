@@ -11,9 +11,10 @@ import (
 )
 
 var systemAPIKeyScopes = map[string]bool{
-	"upstreams:write": true,
-	"upstreams:read":  true,
-	"models:fetch":    true,
+	"upstreams:write":     true,
+	"upstreams:read":      true,
+	"models:fetch":        true,
+	"conversations:write": true,
 }
 
 type systemAPIKeyRepository interface {

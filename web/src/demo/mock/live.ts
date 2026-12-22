@@ -29,6 +29,7 @@ import type { DemoRuntime } from "../runtime";
 import { demoConversationAffinity, withAffinityCounts } from "./live-affinity";
 import { createDemoInflightTracker, demoPhase } from "./live-inflight";
 import { demoLiveRecords } from "./live-records";
+import { persistentSessionsPayload } from "./live-sessions";
 import { upstreamDetailPage } from "./live-upstream-detail";
 import { type DemoState, fixtureId } from "./state";
 import { rememberedAffinity } from "./transport-affinity";
@@ -640,6 +641,14 @@ function buildFixture(state: DemoState, preset: string, now: number): LiveFixtur
   };
 }
 
+/** Deterministic demo conversations shared by live topics and the detail API. */
+export function demoConversations(state: DemoState, now = Date.now()): LiveConversation[] {
+  if (state.preset === "empty") return [];
+  const count = state.preset === "many-conversations" ? 180 : 60;
+  const records = demoLiveRecords(state, now, count, 0, state.preset);
+  return makeConversations(records, now, state);
+}
+
 function filterRecords(records: LiveRecord[], params: Record<string, unknown> | undefined) {
   const filters = (params?.filters ?? {}) as Record<string, string>;
   return records.filter(
@@ -682,6 +691,13 @@ function payloadFor(topic: LiveTopicSpec, fixture: LiveFixture, now: number): un
         has_more: fixture.conversations.length > limit,
         captured_at: fixture.capturedAt,
       };
+    }
+    case "live.sessions": {
+      return persistentSessionsPayload(
+        fixture.conversations,
+        params as Record<string, unknown> | undefined,
+        fixture.capturedAt,
+      );
     }
     case "live.models":
       return { models: fixture.models } satisfies LiveModelsPayload;
@@ -913,6 +929,16 @@ export function createDemoLiveTransport(runtime: DemoRuntime): OpenLiveStream {
           has_more: conversations.length > limitedLimit,
           captured_at: iso(at),
         });
+        const sessionsTopic = options.topics.find((topic) => topic.name === "live.sessions");
+        frame(
+          "live.sessions",
+          "live",
+          persistentSessionsPayload(
+            conversations,
+            sessionsTopic?.params as Record<string, unknown> | undefined,
+            iso(at),
+          ),
+        );
         frame("live.models", "live", {
           models: empty ? [] : makeModels(fixture.records, at),
         } satisfies LiveModelsPayload);

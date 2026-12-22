@@ -53,6 +53,8 @@ type Store interface {
 	PruneUsageRollups(context.Context, time.Time, int) (int64, error)
 	PruneAudit(context.Context, time.Time, int) (int64, error)
 	PruneRouteRejections(context.Context, time.Time, int) (int64, error)
+	PruneConversations(context.Context, time.Time, int) (int64, error)
+	AdvanceConversationStatuses(context.Context, time.Time, time.Duration, time.Duration) (int64, error)
 	BusinessTimezone(context.Context) (string, bool, error)
 }
 
@@ -64,6 +66,13 @@ type Service struct {
 	// RetentionDays mirrors USAGE_RETENTION_DAYS. A fresh deployment first
 	// rolls up the retained window before the first prune.
 	RetentionDays int
+	// ConversationRetentionDays bounds durable conversations and staged OMP
+	// reports; zero falls back to the 30-day default.
+	ConversationRetentionDays int
+	// ConversationIdleAfterMinutes and ConversationEndAfterMinutes drive the
+	// status machine; zero values fall back to 5 and 30 minutes.
+	ConversationIdleAfterMinutes int
+	ConversationEndAfterMinutes  int
 }
 
 // RunScheduler claims due retention tasks and prunes until ctx ends.
@@ -71,15 +80,48 @@ func (s *Service) RunScheduler(ctx context.Context, tick time.Duration) {
 	if tick <= 0 {
 		tick = 30 * time.Second
 	}
+	statusTick := time.Minute
+	if tick < statusTick {
+		statusTick = tick
+	}
 	timer := time.NewTicker(tick)
 	defer timer.Stop()
+	statusTimer := time.NewTicker(statusTick)
+	defer statusTimer.Stop()
+	// Status thresholds are minute-scale; advance them independently of the
+	// ten-minute prune task so active/idle/ended do not lag by a prune slot.
+	s.advanceConversationStatuses(ctx)
 	for {
 		select {
 		case <-ctx.Done():
 			return
+		case <-statusTimer.C:
+			s.advanceConversationStatuses(ctx)
 		case <-timer.C:
 			s.runDue(ctx)
 		}
+	}
+}
+
+func (s *Service) conversationThresholds() (time.Duration, time.Duration) {
+	idleAfter := time.Duration(s.ConversationIdleAfterMinutes) * time.Minute
+	if idleAfter <= 0 {
+		idleAfter = 5 * time.Minute
+	}
+	endAfter := time.Duration(s.ConversationEndAfterMinutes) * time.Minute
+	if endAfter <= 0 {
+		endAfter = 30 * time.Minute
+	}
+	if endAfter <= idleAfter {
+		endAfter = idleAfter + 25*time.Minute
+	}
+	return idleAfter, endAfter
+}
+
+func (s *Service) advanceConversationStatuses(ctx context.Context) {
+	idleAfter, endAfter := s.conversationThresholds()
+	if _, err := s.Store.AdvanceConversationStatuses(ctx, time.Now().UTC(), idleAfter, endAfter); err != nil {
+		slog.Warn("scheduled conversation status advance failed", "error", err)
 	}
 }
 
@@ -146,11 +188,26 @@ func (s *Service) runOnce(ctx context.Context, trigger string, audit store.Audit
 	} else {
 		rollupRows, rollupErr = s.RollupBeforePrune(ctx, now, nil)
 	}
-	var usageEvents, rollupEvents, auditEvents, rejections int64
+	var usageEvents, rollupEvents, auditEvents, rejections, conversations int64
+	var conversationsAdvanced int64
 	batches := 0
 	var firstErr error
+	var statusErr error
 	if rollupErr != nil {
 		firstErr = fmt.Errorf("rollup usage before prune: %w", rollupErr)
+	}
+	idleAfter, endAfter := s.conversationThresholds()
+	if task.LastStartedAt != nil {
+		if err := s.renewLease(ctx, TaskKey, Lease, *task.LastStartedAt); err != nil {
+			statusErr = fmt.Errorf("renew lease before conversation statuses: %w", err)
+		}
+	}
+	if statusErr == nil {
+		if advanced, err := s.Store.AdvanceConversationStatuses(ctx, now, idleAfter, endAfter); err != nil {
+			statusErr = fmt.Errorf("advance conversation statuses: %w", err)
+		} else {
+			conversationsAdvanced = advanced
+		}
 	}
 	for batches < MaxBatches && firstErr == nil {
 		if err := ctx.Err(); err != nil {
@@ -187,21 +244,40 @@ func (s *Service) runOnce(ctx context.Context, trigger string, audit store.Audit
 			break
 		}
 		rejections += rejectionCount
-		batches++
-		if usage == 0 && rollupCount == 0 && auditCount == 0 && rejectionCount == 0 {
+		conversationDays := s.ConversationRetentionDays
+		if conversationDays <= 0 {
+			conversationDays = 30
+		}
+		conversationCount, err := s.Store.PruneConversations(ctx, now.AddDate(0, 0, -conversationDays), Batch)
+		if err != nil {
+			firstErr = fmt.Errorf("prune conversations: %w", err)
 			break
+		}
+		conversations += conversationCount
+		batches++
+		if usage == 0 && rollupCount == 0 && auditCount == 0 && rejectionCount == 0 && conversationCount == 0 {
+			break
+		}
+	}
+	if statusErr != nil {
+		if firstErr == nil {
+			firstErr = statusErr
+		} else {
+			firstErr = errors.Join(firstErr, statusErr)
 		}
 	}
 
 	success := firstErr == nil
 	next := nextRun(task, trigger, success, time.Now(), s.zone(ctx))
 	summary := map[string]any{
-		"usage_events":     usageEvents,
-		"usage_rollups":    rollupEvents,
-		"audit_events":     auditEvents,
-		"route_rejections": rejections,
-		"rollup_rows":      rollupRows,
-		"batches":          batches,
+		"usage_events":           usageEvents,
+		"usage_rollups":          rollupEvents,
+		"audit_events":           auditEvents,
+		"route_rejections":       rejections,
+		"conversations":          conversations,
+		"conversations_advanced": conversationsAdvanced,
+		"rollup_rows":            rollupRows,
+		"batches":                batches,
 	}
 	var lastError *string
 	if firstErr != nil {

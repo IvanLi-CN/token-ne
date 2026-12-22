@@ -41,6 +41,8 @@ type AffinitySwitch struct {
 type affinitySnapshot struct {
 	capturedAt     time.Time
 	byConversation map[string][]ConversationAffinity
+	states         map[store.AffinityKey]store.AffinitySnapshotKey
+	names          map[string]string
 	// truncated reports that the terminal window held more events than one
 	// tick reads, so the counters and memberships below describe a part of it.
 	truncated bool
@@ -186,6 +188,8 @@ func (h *Hub) buildAffinitySnapshot(ctx context.Context, now time.Time, active A
 	snap := &affinitySnapshot{
 		capturedAt:     h.affinityCapturedAt(now),
 		byConversation: make(map[string][]ConversationAffinity, len(order)),
+		states:         states,
+		names:          names,
 		truncated:      truncated,
 	}
 	for _, key := range order {
@@ -197,7 +201,12 @@ func (h *Hub) buildAffinitySnapshot(ctx context.Context, now time.Time, active A
 		sort.Strings(models)
 		list := make([]ConversationAffinity, 0, len(models))
 		for _, model := range models {
-			list = append(list, conversationAffinity(model, states[g.affKey], g.newest[model], names))
+			newest, ok := g.newest[model]
+			var newestPtr *store.LiveEvent
+			if ok {
+				newestPtr = &newest
+			}
+			list = append(list, conversationAffinity(model, states[g.affKey], newestPtr, names))
 		}
 		snap.byConversation[key] = list
 	}
@@ -282,7 +291,7 @@ func (s *affinitySnapshot) upstreamCounts() map[string]*upstreamAffinityCount {
 // conversationAffinity resolves one model's display target and switch. An
 // archived or missing upstream keeps its id but drops its name: the card must
 // render an unavailable target instead of a plain name.
-func conversationAffinity(model string, state store.AffinitySnapshotKey, newest store.LiveEvent, names map[string]string) ConversationAffinity {
+func conversationAffinity(model string, state store.AffinitySnapshotKey, newest *store.LiveEvent, names map[string]string) ConversationAffinity {
 	exact := exactBindingFor(state, model)
 	out := ConversationAffinity{Model: model, Source: "fresh"}
 	switch {
@@ -318,8 +327,8 @@ func conversationAffinity(model string, state store.AffinitySnapshotKey, newest 
 // a deviation is measured against, and because the same bucket no longer
 // differing is exactly how a switch ends. Only temporary_failover,
 // fault_failover and tier_preference surface, and only a real deviation does.
-func affinitySwitch(newest store.LiveEvent, names map[string]string, binding *store.AffinityBinding) *AffinitySwitch {
-	if newest.AffinitySource == nil {
+func affinitySwitch(newest *store.LiveEvent, names map[string]string, binding *store.AffinityBinding) *AffinitySwitch {
+	if newest == nil || newest.AffinitySource == nil {
 		return nil
 	}
 	reason := *newest.AffinitySource
@@ -360,17 +369,23 @@ func affinitySwitch(newest store.LiveEvent, names map[string]string, binding *st
 // resolved model, but a conversation whose event only carried a requested
 // model still matches it.
 func exactBindingFor(state store.AffinitySnapshotKey, model string) *store.AffinityBinding {
+	var exact *store.AffinityBinding
 	for i := range state.Exacts {
-		if state.Exacts[i].ResolvedModelID == model {
-			return &state.Exacts[i]
+		b := &state.Exacts[i]
+		if b.ResolvedModelID == model && (exact == nil || b.Generation > exact.Generation) {
+			exact = b
 		}
 	}
+	if exact != nil {
+		return exact
+	}
 	for i := range state.Exacts {
-		if state.Exacts[i].RequestedModel == model {
-			return &state.Exacts[i]
+		b := &state.Exacts[i]
+		if b.RequestedModel == model && (exact == nil || b.Generation > exact.Generation) {
+			exact = b
 		}
 	}
-	return nil
+	return exact
 }
 
 // conversationModel is the conversation-level model of one attempt — a

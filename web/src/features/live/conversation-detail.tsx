@@ -21,6 +21,7 @@ import {
 } from "../route-trace/api";
 import { RouteTraceList } from "../route-trace/route-trace";
 import { BackToConversations } from "./back-link";
+import { statusText } from "./cards";
 import { LiveProvider, type LiveTopicView, useLiveTopic } from "./context";
 import type {
   LiveConversation,
@@ -469,6 +470,187 @@ function ConversationRouteSection({ affinityKey }: { affinityKey: ConversationAf
   );
 }
 
+function conversationDetailApiPath(key: ConversationAffinityKey) {
+  return `/conversations/${encodePathSegment(key.downstream_key_id)}/${encodePathSegment(key.prompt_cache_key)}` as `/${string}`;
+}
+
+function encodePathSegment(value: string): string {
+  const encoded = encodeURIComponent(value);
+  return encoded === "." ? "%2E" : encoded === ".." ? "%2E%2E" : encoded;
+}
+
+function GatewayFacts({ conversation }: { conversation: LiveConversation }) {
+  const models = conversation.models ?? [];
+  return (
+    <dl className="live-facts">
+      <div>
+        <dt>网关状态</dt>
+        <dd>
+          {conversation.status
+            ? statusText(conversation.status, conversation.status_inferred === true)
+            : "—"}
+        </dd>
+      </div>
+      <div>
+        <dt>模型</dt>
+        <dd className="live-mono">{models.join("、") || conversation.model || "—"}</dd>
+      </div>
+      <div>
+        <dt>网关累计</dt>
+        <dd>
+          {displayNumber(conversation.requests)} 次请求 · {displayNumber(conversation.total_tokens)}{" "}
+          Token · {displayMoney(conversation.cost_usd)}
+        </dd>
+      </div>
+      <div>
+        <dt>首末调用</dt>
+        <dd className="text-xs">
+          {conversation.first_at ? displayTime(conversation.first_at) : "—"} ～{" "}
+          {conversation.last_at ? displayTime(conversation.last_at) : "—"}
+        </dd>
+      </div>
+    </dl>
+  );
+}
+
+function ConversationOmpBody({
+  isLoading,
+  error,
+  conversation,
+}: {
+  isLoading: boolean;
+  error: unknown;
+  conversation?: LiveConversation;
+}) {
+  if (isLoading) return <Spinner label="正在读取 OMP 会话元数据" />;
+  if (error) {
+    const notFound = error instanceof ApiError && error.status === 404;
+    if (notFound) {
+      return (
+        <p className="muted">
+          该会话记录不存在或已超过保留期（会话尚未写入网关、已被清理，或链接无效）。
+        </p>
+      );
+    }
+    return (
+      <Alert title="无法读取 OMP 会话元数据" tone="warning">
+        <p>{error instanceof Error ? error.message : "请求失败"}</p>
+      </Alert>
+    );
+  }
+  const omp = conversation?.omp ?? null;
+  const unlinked = conversation?.metadata_linkage === "unlinked";
+  const hasGatewayConversation = Boolean(conversation?.session_key || conversation?.key);
+  if (!omp) {
+    return (
+      <>
+        {unlinked ? (
+          <Alert title="元数据未关联" tone="warning">
+            <p>已收到该会话的 OMP 报告，但尚未匹配到网关用量行；请求可能尚未到达。</p>
+          </Alert>
+        ) : (
+          <p className="muted">
+            该会话没有 OMP 元数据（未安装插件、未收到报告，或显式 prompt_cache_key 与 X-Session-Id
+            不同源）。
+          </p>
+        )}
+        {hasGatewayConversation && conversation ? (
+          <GatewayFacts conversation={conversation} />
+        ) : null}
+      </>
+    );
+  }
+  const status = omp.status ?? conversation?.status;
+  const reportedAt = omp.plugin_reported_at ?? conversation?.plugin_reported_at;
+  return (
+    <>
+      {unlinked ? (
+        <Alert title="元数据未关联" tone="warning">
+          <p>已收到该会话的 OMP 报告，但尚未匹配到网关用量行；请求可能尚未到达。</p>
+        </Alert>
+      ) : null}
+      <dl className="live-facts">
+        <div>
+          <dt>会话标题</dt>
+          <dd>{omp.title ?? conversation?.title ?? "—"}</dd>
+        </div>
+        <div>
+          <dt>会话 ID</dt>
+          <dd className="live-mono">{omp.session_id}</dd>
+        </div>
+        <div>
+          <dt>目录</dt>
+          <dd className="live-mono">{omp.cwd ?? "—"}</dd>
+        </div>
+        <div>
+          <dt>模型</dt>
+          <dd className="live-mono">
+            {omp.provider && omp.model
+              ? `${omp.provider}/${omp.model}`
+              : (omp.model ?? conversation?.model ?? "—")}
+          </dd>
+        </div>
+        <div>
+          <dt>状态</dt>
+          <dd>{status ? statusText(status, conversation?.status_inferred === true) : "—"}</dd>
+        </div>
+        <div>
+          <dt>思考等级</dt>
+          <dd>{omp.thinking_level ?? "—"}</dd>
+        </div>
+        <div>
+          <dt>会话谱系</dt>
+          <dd>
+            {omp.parent_session ? `父会话 ${omp.parent_session}` : "—"}
+            {omp.fork_trigger ? ` · ${omp.fork_trigger}` : ""}
+          </dd>
+        </div>
+        <div>
+          <dt>Agent</dt>
+          <dd>
+            {omp.agent_kind ?? "—"}
+            {omp.agent_name ? ` · ${omp.agent_name}` : ""}
+          </dd>
+        </div>
+        <div>
+          <dt>上报时间</dt>
+          <dd>{reportedAt ? displayTime(reportedAt) : "—"}</dd>
+        </div>
+        <div>
+          <dt>网关累计</dt>
+          <dd>
+            {displayNumber(conversation?.requests)} 次请求 ·{" "}
+            {displayNumber(conversation?.total_tokens)} Token ·{" "}
+            {displayMoney(conversation?.cost_usd)}
+          </dd>
+        </div>
+      </dl>
+    </>
+  );
+}
+
+function ConversationOmpSection({ affinityKey }: { affinityKey: ConversationAffinityKey }) {
+  const detail = useQuery({
+    queryKey: ["conversation-detail", affinityKey.downstream_key_id, affinityKey.prompt_cache_key],
+    queryFn: ({ signal }) =>
+      apiRequest<LiveConversation>(conversationDetailApiPath(affinityKey), { signal }),
+    retry: false,
+  });
+  return (
+    <LiveSection
+      id="conversation-omp"
+      title="OMP 会话"
+      description="由可选 OMP 插件上报的客户端元数据；网关用量始终以网关口径为准。"
+    >
+      <ConversationOmpBody
+        isLoading={detail.isLoading}
+        error={detail.error}
+        conversation={detail.data}
+      />
+    </LiveSection>
+  );
+}
+
 function ConversationDetail({
   affinityKey,
   tailLimit,
@@ -527,19 +709,24 @@ function ConversationDetail({
         back={<BackToConversations />}
       />
       <nav className="live-view-tabs" aria-label="会话详情分区">
-        {sections.map((entry) => (
-          <Tooltip key={entry.id} content={entry.summary} side="bottom">
-            <Link
-              to={`?section=${entry.id}`}
-              className="live-view-tab"
-              aria-current={section === entry.id ? "page" : undefined}
-            >
-              {entry.label}
-            </Link>
-          </Tooltip>
-        ))}
+        {sections.map((entry) => {
+          const next = new URLSearchParams(searchParams);
+          next.set("section", entry.id);
+          return (
+            <Tooltip key={entry.id} content={entry.summary} side="bottom">
+              <Link
+                to={`?${next.toString()}`}
+                className="live-view-tab"
+                aria-current={section === entry.id ? "page" : undefined}
+              >
+                {entry.label}
+              </Link>
+            </Tooltip>
+          );
+        })}
       </nav>
       <WorkingSetSection conversation={live} conversations={conversations} capped={capped} />
+      <ConversationOmpSection affinityKey={affinityKey} />
       {section === "affinity" ? (
         <LiveSection
           id="conversation-affinity"

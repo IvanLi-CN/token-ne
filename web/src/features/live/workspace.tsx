@@ -2,7 +2,12 @@ import { Outlet } from "react-router";
 import { liveRecordTopicFilters } from "../records/filters";
 import { LiveProvider } from "./context";
 import type { LiveTopicSpec } from "./contract";
-import { type LiveParams, LiveParamsProvider, useLiveParams } from "./params";
+import {
+  conversationSessionLimit,
+  type LiveParams,
+  LiveParamsProvider,
+  useLiveParams,
+} from "./params";
 
 function topicsFor(params: LiveParams): LiveTopicSpec[] {
   return [
@@ -15,6 +20,13 @@ function topicsFor(params: LiveParams): LiveTopicSpec[] {
     {
       name: "live.conversations",
       params: { limit: params.conversationLimit, sort: params.conversationSort },
+    },
+    {
+      name: "live.sessions",
+      params: {
+        limit: conversationSessionLimit(params.persistentLimit),
+        sort: params.persistentSort === "last_invocation" ? "last_activity" : params.persistentSort,
+      },
     },
     { name: "live.models" },
     { name: "live.errors", params: { scope: params.errorScope } },

@@ -3,6 +3,7 @@ import type { DemoState } from "./state-types";
 import { affinityRoutes } from "./transport-affinity";
 import { parseBody, type Route, unmapped } from "./transport-http";
 import { authRoutes } from "./transport-routes-auth";
+import { conversationRoutes } from "./transport-routes-conversations";
 import { coreRoutes } from "./transport-routes-cores";
 import { ledgerRoutes } from "./transport-routes-ledgers";
 import { modelRoutes } from "./transport-routes-models";
@@ -14,6 +15,7 @@ import { usageRoutes } from "./transport-routes-usage";
 const routes: Route[] = [
   ...affinityRoutes,
   ...authRoutes,
+  ...conversationRoutes,
   ...usageRoutes,
   ...modelRoutes,
   ...ledgerRoutes,

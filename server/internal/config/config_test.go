@@ -164,3 +164,63 @@ func TestLoadForAuthCLIIgnoresBrokenAuthEnv(t *testing.T) {
 		t.Fatalf("auth CLI unexpectedly loaded OIDC env: %+v", c)
 	}
 }
+
+func TestValidateConversationThresholds(t *testing.T) {
+	for k, v := range map[string]string{
+		"MASTER_KEY":         base64.StdEncoding.EncodeToString(make([]byte, 32)),
+		"PUBLIC_ORIGIN":      "https://example.com",
+		"DATABASE_URL":       "postgres://user:password@db/token_ne",
+		"ADMIN_USERNAME":     "admin",
+		"ADMIN_PASSWORD":     "secret",
+		"SESSION_SECRET":     strings.Repeat("s", 32),
+		"METRICS_TOKEN":      "metrics",
+		"CORE_CONTROL_TOKEN": strings.Repeat("c", 32),
+	} {
+		t.Setenv(k, v)
+	}
+	c, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Validate(); err != nil {
+		t.Fatalf("default config rejected: %v", err)
+	}
+	c.ConversationIdleAfterMinutes = 0
+	c.ConversationEndAfterMinutes = 1
+	if c.Validate() == nil {
+		t.Fatal("zero idle threshold accepted")
+	}
+	c.ConversationIdleAfterMinutes = 30
+	c.ConversationEndAfterMinutes = 30
+	if c.Validate() == nil {
+		t.Fatal("end equal to idle accepted")
+	}
+	c.ConversationIdleAfterMinutes = 30
+	c.ConversationEndAfterMinutes = 5
+	if c.Validate() == nil {
+		t.Fatal("end threshold below idle accepted")
+	}
+	c.ConversationIdleAfterMinutes = 5
+	c.ConversationEndAfterMinutes = 30
+	c.ConversationRetentionDays = 0
+	if c.Validate() == nil {
+		t.Fatal("zero retention days accepted")
+	}
+}
+
+func TestLoadForRetentionCLIValidatesConversationThresholds(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://user:password@db/token_ne")
+	t.Setenv("CONVERSATION_IDLE_AFTER_MINUTES", "30")
+	t.Setenv("CONVERSATION_END_AFTER_MINUTES", "30")
+	if _, err := LoadForRetentionCLI(); err == nil {
+		t.Fatal("retention CLI accepted end equal to idle")
+	}
+	t.Setenv("CONVERSATION_END_AFTER_MINUTES", "45")
+	c, err := LoadForRetentionCLI()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.ConversationIdleAfterMinutes != 30 || c.ConversationEndAfterMinutes != 45 || c.ConversationRetentionDays != 30 {
+		t.Fatalf("retention CLI config = %+v", c)
+	}
+}

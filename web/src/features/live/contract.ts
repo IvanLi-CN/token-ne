@@ -13,6 +13,7 @@ export const liveTopicNames = [
   "live.active",
   "live.records",
   "live.conversations",
+  "live.sessions",
   "live.models",
   "live.errors",
   "live.routing",
@@ -148,10 +149,33 @@ export interface LiveRecordsPayload {
   next_cursor?: string | null;
 }
 
+export type ConversationStatus = "active" | "idle" | "ended" | "unknown";
+
 export interface LiveConversation {
   key: string;
   downstream_key_id?: string | null;
   prompt_cache_key?: string | null;
+  session_key?: string;
+  source?: "gateway" | "omp";
+  title?: string | null;
+  title_source?: "user" | "auto" | null;
+  cwd?: string | null;
+  project_label?: string | null;
+  model?: string | null;
+  provider?: string | null;
+  thinking_level?: string | null;
+  status?: ConversationStatus;
+  status_inferred?: boolean;
+  client_name?: string | null;
+  client_version?: string | null;
+  omp?: LiveSessionOMP | null;
+  metadata_linkage?: "linked" | "unlinked" | "none";
+  started_at?: string | null;
+  ended_at?: string | null;
+  plugin_reported_at?: string | null;
+  cost_known_requests?: number;
+  cost_unknown_requests?: number;
+  metadata?: Record<string, unknown>;
   models: string[];
   requests: number;
   success_requests: number;
@@ -170,6 +194,34 @@ export interface LiveConversation {
   /** Per-model effective affinity target. `null` means the snapshot could not
    * be built; `[]` means the conversation carries no affinity key. */
   affinity?: ConversationAffinity[] | null;
+}
+
+/** Client metadata reported by the optional OMP plugin. */
+export interface LiveSessionOMP {
+  session_id: string;
+  title?: string | null;
+  title_source?: "user" | "auto" | null;
+  cwd?: string | null;
+  project_label?: string | null;
+  parent_session?: string | null;
+  fork_trigger?: string | null;
+  agent_kind?: "main" | "sub" | null;
+  agent_name?: string | null;
+  model?: string | null;
+  provider?: string | null;
+  thinking_level?: string | null;
+  status?: ConversationStatus;
+  started_at?: string | null;
+  ended_at?: string | null;
+  plugin_reported_at?: string | null;
+  metadata?: Record<string, unknown>;
+}
+
+export interface LiveSessionsPayload {
+  captured_at?: string | null;
+  conversations: LiveConversation[];
+  has_more: boolean;
+  next_cursor?: string | null;
 }
 
 export interface LiveConversationsPayload {
@@ -525,6 +577,7 @@ export type LiveTopicPayloads = {
   "live.active": LiveActivePayload;
   "live.records": LiveRecordsPayload;
   "live.conversations": LiveConversationsPayload;
+  "live.sessions": LiveSessionsPayload;
   "live.models": LiveModelsPayload;
   "live.errors": LiveErrorPayload;
   "live.routing": LiveRoutingPayload;

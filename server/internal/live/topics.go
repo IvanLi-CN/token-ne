@@ -7,8 +7,12 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"sort"
+	"strings"
 	"time"
+	"unicode"
 
+	"github.com/IvanLi-CN/token-ne/server/internal/store"
 	"github.com/google/uuid"
 )
 
@@ -27,6 +31,7 @@ var topicNames = map[string]bool{
 	"live.upstreams":       true,
 	"live.timeseries":      true,
 	"live.upstream-detail": true,
+	"live.sessions":        true,
 }
 
 type SummaryParams struct {
@@ -148,6 +153,21 @@ type ConversationsParams struct {
 	Sort  string `json:"sort"`
 }
 
+// SessionsParams is the persistent conversation list subscription. It mirrors
+// the GET /api/conversations filter surface; affinity comes from the same
+// working-set snapshot as live.conversations when available.
+type SessionsParams struct {
+	Limit  int        `json:"limit"`
+	Sort   string     `json:"sort"`
+	Status stringList `json:"status"`
+	Source *string    `json:"source"`
+	Model  *string    `json:"model"`
+	Query  *string    `json:"q"`
+	From   *time.Time `json:"from,omitempty"`
+	To     *time.Time `json:"to,omitempty"`
+	Cursor *string    `json:"cursor,omitempty"`
+}
+
 type ErrorsParams struct {
 	Scope string `json:"scope"`
 }
@@ -235,6 +255,12 @@ func parseParams(name string, raw json.RawMessage) (any, []byte, *Unavailable) {
 			return invalid("sort must be last_invocation, cost, tokens or created_at")
 		}
 		v = p
+	case "live.sessions":
+		p, uerr := parseSessionsParams(raw)
+		if uerr != nil {
+			return nil, nil, uerr
+		}
+		v = p
 	case "live.errors":
 		p := ErrorsParams{Scope: "all"}
 		if err := decodeParams(raw, &p); err != nil {
@@ -320,6 +346,93 @@ func parseParams(name string, raw json.RawMessage) (any, []byte, *Unavailable) {
 		return invalid("params are not serializable")
 	}
 	return v, canonical, nil
+}
+
+func parseSessionsParams(raw json.RawMessage) (SessionsParams, *Unavailable) {
+	p := SessionsParams{Limit: 20, Sort: "last_activity"}
+	if err := decodeParams(raw, &p); err != nil {
+		return SessionsParams{}, unavailable("invalid_params", "invalid live.sessions params")
+	}
+	switch p.Limit {
+	case 20, 50, 100:
+	default:
+		return SessionsParams{}, unavailable("invalid_params", "limit must be 20, 50 or 100")
+	}
+	switch p.Sort {
+	case "last_activity", "cost", "tokens", "created_at":
+	default:
+		return SessionsParams{}, unavailable("invalid_params", "sort must be last_activity, cost, tokens or created_at")
+	}
+	if len(p.Status) == 0 {
+		p.Status = nil
+	} else {
+		seen := make(map[string]bool, len(p.Status))
+		normalized := make(stringList, 0, len(p.Status))
+		for _, status := range p.Status {
+			status = strings.TrimSpace(status)
+			if status == "" {
+				continue
+			}
+			switch status {
+			case "active", "idle", "ended", "unknown":
+			default:
+				return SessionsParams{}, unavailable("invalid_params", "status must be active, idle, ended or unknown")
+			}
+			if !seen[status] {
+				seen[status] = true
+				normalized = append(normalized, status)
+			}
+		}
+		if len(normalized) == 0 {
+			p.Status = nil
+		} else {
+			sort.Strings(normalized)
+			p.Status = normalized
+		}
+	}
+	if p.Source != nil {
+		trimmed := strings.TrimSpace(*p.Source)
+		if trimmed == "" {
+			p.Source = nil
+		} else if trimmed != "gateway" && trimmed != "omp" {
+			return SessionsParams{}, unavailable("invalid_params", "source must be gateway or omp")
+		} else {
+			p.Source = &trimmed
+		}
+	}
+	if p.Model != nil {
+		trimmed := strings.TrimSpace(*p.Model)
+		if strings.ContainsFunc(trimmed, unicode.IsControl) {
+			return SessionsParams{}, unavailable("invalid_params", "model must not contain control characters")
+		}
+		if trimmed == "" {
+			p.Model = nil
+		} else {
+			p.Model = &trimmed
+		}
+	}
+	if p.Query != nil {
+		trimmed := strings.TrimSpace(*p.Query)
+		if strings.ContainsFunc(trimmed, unicode.IsControl) {
+			return SessionsParams{}, unavailable("invalid_params", "q must not contain control characters")
+		}
+		if trimmed == "" {
+			p.Query = nil
+		} else {
+			p.Query = &trimmed
+		}
+	}
+	if p.Cursor != nil {
+		trimmed := strings.TrimSpace(*p.Cursor)
+		if trimmed == "" {
+			p.Cursor = nil
+		} else if err := store.ValidateConversationCursor(trimmed, p.Sort); err != nil {
+			return SessionsParams{}, unavailable("invalid_params", "cursor must be a cursor returned by this endpoint")
+		} else {
+			p.Cursor = &trimmed
+		}
+	}
+	return p, nil
 }
 
 func parseRecordsParams(raw json.RawMessage) (RecordsParams, *Unavailable) {
@@ -515,6 +628,8 @@ func (h *Hub) build(ctx context.Context, s spec, active ActivePayload) (json.Raw
 		v, err = h.buildRecords(ctx, p)
 	case ConversationsParams:
 		v, err = h.buildConversations(ctx, p, active)
+	case SessionsParams:
+		v, err = h.buildSessions(ctx, p, active)
 	case ErrorsParams:
 		v, err = h.buildErrors(ctx, p)
 	case RoutingParams:

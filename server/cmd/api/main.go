@@ -196,7 +196,7 @@ func main() {
 	go pruneAffinity(serviceCtx, repo)
 	subscriptionService := &proxysub.Service{Store: repo, MasterKey: cfg.MasterKey, AllowPrivate: cfg.AllowPrivateUpstreams, Metrics: registry,
 		Timezone: cfg.Timezone, TimezoneSet: cfg.TimezoneSet}
-	retentionService := &retention.Service{Store: repo, Timezone: cfg.Timezone, TimezoneSet: cfg.TimezoneSet, RetentionDays: cfg.UsageRetentionDays}
+	retentionService := &retention.Service{Store: repo, Timezone: cfg.Timezone, TimezoneSet: cfg.TimezoneSet, RetentionDays: cfg.UsageRetentionDays, ConversationRetentionDays: cfg.ConversationRetentionDays, ConversationIdleAfterMinutes: cfg.ConversationIdleAfterMinutes, ConversationEndAfterMinutes: cfg.ConversationEndAfterMinutes}
 	snapshotService := &pricesnapshot.Service{Store: repo, Timezone: cfg.Timezone, TimezoneSet: cfg.TimezoneSet}
 	httpapi.SetPriceSnapshotRefresher(snapshotService.Refresh)
 	schedulerDone := make(chan struct{})

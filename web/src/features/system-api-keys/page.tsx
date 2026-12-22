@@ -24,6 +24,7 @@ const allScopes: { value: SystemAPIKeyScope; label: string; hint: string }[] = [
   { value: "upstreams:write", label: "upstreams:write", hint: "创建上游" },
   { value: "upstreams:read", label: "upstreams:read", hint: "读取上游与来源" },
   { value: "models:fetch", label: "models:fetch", hint: "读取上游模型目录" },
+  { value: "conversations:write", label: "conversations:write", hint: "上报 OMP 会话元数据" },
 ];
 
 function KeyEditor({

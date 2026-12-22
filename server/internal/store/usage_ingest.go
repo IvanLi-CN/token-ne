@@ -540,6 +540,9 @@ func ingestUsage(ctx context.Context, pool UsagePool, batch usage.Batch, priceQu
 	if err := insertRouteRows(ctx, tx, result.Inserted); err != nil {
 		return usage.Result{}, err
 	}
+	if err := upsertConversationsTx(ctx, tx, result.Inserted); err != nil {
+		return usage.Result{}, err
+	}
 	if err := insertRejections(ctx, tx, batch.Instance, batch.Rejections); err != nil {
 		return usage.Result{}, err
 	}

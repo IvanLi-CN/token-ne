@@ -48,8 +48,11 @@ type fakeQueries struct {
 	filter         store.RequestFilter
 	err            error
 
-	conversationUsage []store.LiveUpstreamConversationUsage
-	modelUsage        []store.LiveUpstreamModelUsage
+	conversationUsage      []store.LiveUpstreamConversationUsage
+	modelUsage             []store.LiveUpstreamModelUsage
+	conversations          []store.Conversation
+	conversationFilter     store.ConversationFilter
+	conversationNextCursor string
 	// affinityCalls counts the builds of the working-set snapshot: the hub
 	// builds it once per publish window, however many topics carry it.
 	affinityCalls    int
@@ -221,6 +224,12 @@ func TestWorkingSetTruncationIsReported(t *testing.T) {
 
 func (f *fakeQueries) Upstreams(context.Context) ([]store.Upstream, error) {
 	return append([]store.Upstream{}, f.upstreams...), f.err
+}
+func (f *fakeQueries) Conversations(_ context.Context, filter store.ConversationFilter) (store.ConversationPage, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.conversationFilter = filter
+	return store.ConversationPage{Conversations: append([]store.Conversation{}, f.conversations...), NextCursor: f.conversationNextCursor}, f.err
 }
 func (f *fakeQueries) AffinityStatesFor(_ context.Context, keys []store.AffinityKey) (map[store.AffinityKey]store.AffinitySnapshotKey, error) {
 	f.mu.Lock()
@@ -1881,7 +1890,8 @@ func TestAffinitySwitchDerivation(t *testing.T) {
 			if standing != nil {
 				bucket = &store.AffinityBinding{UpstreamID: *standing, Source: "automatic", Generation: 1}
 			}
-			got := affinitySwitch(event(tc.source, tc.actual, tc.binding), names, bucket)
+			newest := event(tc.source, tc.actual, tc.binding)
+			got := affinitySwitch(&newest, names, bucket)
 			if tc.wantReason == "" {
 				if got != nil {
 					t.Fatalf("switch = %s from %s to %s, want nil", got.Reason, show(got.FromUpstreamID), show(got.ToUpstreamID))

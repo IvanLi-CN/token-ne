@@ -6,7 +6,7 @@
 
 - Context: 控制面已有个请求终态落库的用量事实，但总览与统计都以 60 秒轮询读取聚合结果，且核心只暴露 `inflight` 计数。owner 需要一套 cvm 级完整的实时界面：看见正在发生的请求、当前消费速率、模型与上游表现、工作集、错误原因和系统新鲜度，并以 SSE 保证浏览器侧时效。
 - In scope: 实时工作区（总览、会话、记录、分析、运行态与上游的实时面板）；单一认证 SSE 通道；core 在途请求活跃快照；控制面 500ms 差量聚合；可选 `prompt_cache_key` 元数据；Dashboard + Live 的全部可迁移能力（KPI、趋势、在途时间线、热图、模型性能、工作集、实时记录、错误原因、路由尝试、出站代理运行态、数据新鲜度）；断线恢复、陈旧与离线状态；限流与容量边界；demo 与测试证据。
-- Out of scope: 请求/响应正文留证与正文面板、Prompt 内容检索、会话回放、可搜索的会话历史页与无锚点的跨会话列表、账号池管理、Xray 节点管理、cvm 专有的账号池与代理解析实体页、长期历史统计（归属分析页的历史范围）、告警与通知、多租户与 RBAC、PWA 与移动端原生安装。
+- Out of scope: 请求/响应正文留证与正文面板、Prompt 内容检索、会话回放、可搜索的会话历史页与无锚点的跨会话列表（持久会话列表与检索由 [`../conversation-persistence/SPEC.md`](../conversation-persistence/SPEC.md) 拥有）、账号池管理、Xray 节点管理、cvm 专有的账号池与代理解析实体页、长期历史统计（归属分析页的历史范围）、告警与通知、多租户与 RBAC、PWA 与移动端原生安装。
 - Out of scope（续）: cvm 的开发者性能诊断浮层、账号池分组/配额/健康评分、PWA 离线壳；这些不属于 token-ne 的产品能力。
 
 ## Terms and Interfaces
@@ -86,7 +86,8 @@
 - Core MUST 从请求中采集可选 `prompt_cache_key`；显式键均无有效值时 MUST 回退请求头 `x-session-id`。使用量事实一并落库；该字段 MUST 只作为元数据，用于 **Live conversation** 聚合与会话亲和键，MUST NOT 携带或推导正文。
 - Core MUST 去除首尾空白、把空字符串归一化为 `null`、把超过 256 字符的值截断到 256 字符；同一归一化值用于 **Live conversation** 与 **Affinity key**。控制面 MUST NOT 仅因该字段拒绝整条用量事件，也 MUST NOT 让它参与费用或权限计算。
 - **Live conversation** 的键 MUST 为 `(downstream_key_id, prompt_cache_key)`；显式键与 `x-session-id` 均缺失或归一化为空的请求 MUST NOT 进入 `live.conversations` 会话列表，也 MUST NOT 被合并。这些单请求仍通过 `live.active` 与 `live.records` 展示。
-- **Working set** MUST 覆盖在途请求与最近 5 分钟完成事件；会话页 MUST NOT 提供可搜索的独立会话历史页或无锚点的跨会话列表。会话/上游详情页的 scoped 调用记录 MUST 只针对单一已寻址实体，且 MUST NOT 成为历史会话检索入口；上游详情的 5 分钟工作集对话/模型列表 MUST 锚定该上游，MUST NOT 跨上游汇总。
+- 会话键同时作为持久会话实体的键；持久化、增量计数与历史列表由 [`../conversation-persistence/SPEC.md`](../conversation-persistence/SPEC.md) 拥有，本条只约束本主题工作集视图的键与归一化。
+- **Working set** MUST 覆盖在途请求与最近 5 分钟完成事件；本主题的实时视图 MUST NOT 提供可搜索的独立会话历史页或无锚点的跨会话列表（持久会话列表与历史检索由 [`../conversation-persistence/SPEC.md`](../conversation-persistence/SPEC.md) 拥有）。会话/上游详情页的 scoped 调用记录 MUST 只针对单一已寻址实体，且 MUST NOT 成为历史会话检索入口；上游详情的 5 分钟工作集对话/模型列表 MUST 锚定该上游，MUST NOT 跨上游汇总。
 - 会话聚合 MUST NOT 跨越下游 Key，MUST NOT 把不同 `prompt_cache_key` 合并。
 - Inputs: 请求字段、`x-session-id`、用量事件、`downstream_key_id`。
 - Outputs: 只包含真实 key 的实时会话卡片；单请求只出现在在途与记录视图。
@@ -136,6 +137,7 @@
 - 卡片 MUST 支持按最近调用、费用、Token、创建时间排序；分页 MUST 为 20 条，加载更多上限 100；长列表 MUST 使用虚拟列表，MUST NOT 一次性挂载全部卡片。
 - 无会话时 MUST 说明原因；统计尚未就绪时 MUST 显示 pending，MUST NOT 显示空卡片或零值。
 - 会话 MUST 只来自 **Working set**；离开窗口后 MUST 从实时视图移除，MUST NOT 保留为历史列表。
+- 本条的「只来自 **Working set**」只约束本主题的实时范围；持久会话列表与历史检索由 [`../conversation-persistence/SPEC.md`](../conversation-persistence/SPEC.md) 拥有，实时视图本身仍只表达工作集。
 - Inputs: 活跃快照、最近完成事件、`prompt_cache_key`、当前亲和绑定快照。
 - Outputs: 可排序、带每模型亲和 chip 的实时会话卡片。
 - covers: `../../prd.md#fr-28-实时管理界面`
@@ -243,6 +245,7 @@
 - 在途状态、replay 环与 SSE 广播 MUST 只存在于控制面内存；MUST NOT 为实时视图新增长期表或写入 spool。
 - 控制面重启后 MUST 从各 core 活跃快照与已落库终态事件重建首屏；重启期间丢失的瞬时状态 MUST 显示为未知，MUST NOT 伪造。
 - 本主题 MUST NOT 新增自己的持久化字段（既有 `usage_events.prompt_cache_key` 除外）；MUST NOT 为实时视图新增长期表或写入 spool。本主题 MAY 读取 conversation-affinity 拥有的 `usage_events.affinity_*` 列与亲和相关表；这些字段为可空且不影响既有聚合。
+- 持久会话实体与 `live.sessions` 话题由 [`../conversation-persistence/SPEC.md`](../conversation-persistence/SPEC.md) 拥有，不属于本主题；本条约束的是本主题不得为工作集视图新增长期表或写 spool。
 - Inputs: 控制面进程、core 快照、数据库。
 - Outputs: 无长期实时表、可重建的实时视图。
 - covers: `../../prd.md#fr-28-实时管理界面`
@@ -305,7 +308,8 @@
 - 详情页 MUST 提供 scoped 调用记录，时间倒序；首屏 50 条，游标加载更早；排序 MUST 为 `occurred_at DESC, event_id DESC`，游标 MUST 编码两者；历史查询 MUST 直接按 URL 中的 `(downstream_key_id, prompt_cache_key)` 过滤，不经过任何映射。
 - 实时尾部 MUST 由页面订阅 `live.records`、带 `filters.downstream_key` 缩减后用自身 URL 里的 `prompt_cache_key` 本地匹配；100 条上限截断时 MUST 显示“可能不完整”，MUST NOT 声称完整。
 - 详情页 MUST 保留绑定、清除 fallback 与完整 reset 操作，并且 MUST 能在直接打开含编码原始 key 的 URL 时完成；写操作直接使用 `/api/affinity-bindings/{downstream_key_id}/{encodedPromptCacheKey}` 系列接口，其中 `encodedPromptCacheKey` 是归一化原始值的**一次** URL 编码（管理 API 路径段只解一层，与页面的双层编码不同）。`routing.conversation_affinity` 关闭时 MUST 只读并禁用写操作，与服务端 `403 feature_disabled` 一致。
-- 详情页头部 MUST 标注该会话是否仍在 **Working set**；离开工作集后 MUST NOT 继续展示实时卡片统计，但 MAY 按本条的记录视图读取历史调用。
+- 详情页头部 MUST 标注该会话是否仍在 **Working set**；离开工作集后 MUST NOT 继续展示实时卡片统计；离开工作集后的历史调用视图由 [`../conversation-persistence/SPEC.md`](../conversation-persistence/SPEC.md) 的持久会话详情提供。
+- 持久会话详情（含离开工作集后的历史视角）由 [`../conversation-persistence/SPEC.md`](../conversation-persistence/SPEC.md) 拥有；本条约束的是实时详情页的实时统计与 URL 原始键保护。
 - Inputs: 含编码原始 key 的路由、亲和详情 API、用量记录查询、SSE 终态事件。
 - Outputs: 可深链、可刷新、可后退恢复的会话详情页。
 - covers: `../../prd.md#fr-28-实时管理界面`
@@ -572,6 +576,7 @@
 - [ADR 0022](../../adr/0022-live-sse-with-core-active-snapshot.md)
 - [ADR 0023](../../adr/0023-live-conversation-metadata-only.md)
 - [ADR 0047](../../adr/0047-live-records-merge-active-client-side.md)
+- [ADR 0055](../../adr/0055-persist-conversations-as-durable-entities.md)
 
 ## Visual Evidence
 

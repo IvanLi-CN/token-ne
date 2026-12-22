@@ -33,6 +33,10 @@ Codex、omp 等 Agent 客户端都不在同一个地方暴露实际花费：缓�
 - [升级与回滚 Runbook](./docs/runbooks/upgrade.md)
 - [架构决策记录](./docs/adr/)
 
+## OMP 会话插件
+
+可选的 OMP 扩展用于向 token-ne 上报 OMP 会话元数据。安装、配置、隐私边界与分发方式见[插件指南](./extensions/omp-session-reporter/README.md)，Agent 操作约束见[AGENTS.md](./extensions/omp-session-reporter/AGENTS.md)。
+
 ## 开发引导
 
 ```bash

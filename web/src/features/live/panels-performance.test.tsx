@@ -7,6 +7,7 @@ import { LiveProvider } from "./context";
 import type { LiveConversation, LiveFrame, LiveTopicSpec, LiveUpstreamCard } from "./contract";
 import {
   ConversationCard,
+  PersistentSessionsSection,
   type SortKey,
   UpstreamLiveSection,
   WorkingSetSection,
@@ -386,6 +387,66 @@ describe("conversation card structure", () => {
     renderWorkSet(mockLive(workingSet(TICK, TICK)), ["/live/sessions?sort=cost"], "cost");
     const link = await screen.findByRole("link", { name: /打开会话 .* 详情/ });
     expect(link.getAttribute("href")).toContain("?sort=cost");
+  });
+
+  it("preserves both session sorts in the working-set detail link", async () => {
+    renderWorkSet(
+      mockLive(workingSet(TICK, TICK)),
+      ["/live/sessions?sort=cost&sessions_sort=tokens"],
+      "cost",
+    );
+    const link = await screen.findByRole("link", { name: /打开会话 .* 详情/ });
+    expect(link.getAttribute("href")).toContain("sort=cost");
+    expect(link.getAttribute("href")).toContain("sessions_sort=tokens");
+  });
+
+  it("omits an unknown persistent sort when building the working-set detail link", async () => {
+    renderWorkSet(
+      mockLive(workingSet(TICK, TICK)),
+      ["/live/sessions?sort=cost&sessions_sort=bogus"],
+      "cost",
+    );
+    const link = await screen.findByRole("link", { name: /打开会话 .* 详情/ });
+    expect(link.getAttribute("href")).toContain("sort=cost");
+    expect(link.getAttribute("href")).not.toContain("sessions_sort");
+  });
+
+  it("omits call slots when a durable session card has no recent records", () => {
+    const { container } = render(
+      <MemoryRouter>
+        <ConversationCard conversation={{ ...conversation(), recent: undefined }} />
+      </MemoryRouter>,
+    );
+    expect(container.querySelector(".live-conv-slots")).toBeNull();
+    expect(screen.queryByText("当前没有调用")).toBeNull();
+  });
+
+  it("carries the persistent sort into durable session detail links", async () => {
+    const durable = { ...conversation(), recent: undefined };
+    setLiveTransport(
+      mockLive({
+        "live.sessions": {
+          conversations: [durable],
+          has_more: false,
+          captured_at: TICK,
+        },
+      }).open,
+    );
+    render(
+      <MemoryRouter initialEntries={["/live/sessions?sort=cost&sessions_sort=tokens"]}>
+        <LiveProvider topics={[{ name: "live.sessions", params: { limit: 20, sort: "tokens" } }]}>
+          <PersistentSessionsSection
+            sort="tokens"
+            onSort={() => {}}
+            limit={20}
+            onLimit={() => {}}
+          />
+        </LiveProvider>
+      </MemoryRouter>,
+    );
+    const link = await screen.findByRole("link", { name: /打开会话 .* 详情/ });
+    expect(link.getAttribute("href")).toContain("sort=cost");
+    expect(link.getAttribute("href")).toContain("sessions_sort=tokens");
   });
 });
 

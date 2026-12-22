@@ -33,6 +33,10 @@ Phase 1 is an OpenAI-compatible gateway with usage accounting, model/upstream ro
 - [Upgrade and rollback runbook](./docs/runbooks/upgrade.md)
 - [Architecture decision records](./docs/adr/)
 
+## OMP session plugin
+
+The optional OMP extension reports OMP session metadata to token-ne. Installation, configuration, privacy boundaries, and distribution are documented in the [plugin guide (中文)](./extensions/omp-session-reporter/README.md); agents should follow [AGENTS.md](./extensions/omp-session-reporter/AGENTS.md).
+
 ## Development bootstrap
 
 ```bash

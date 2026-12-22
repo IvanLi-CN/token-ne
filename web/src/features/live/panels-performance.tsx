@@ -1,6 +1,6 @@
 import { useWindowVirtualizer } from "@tanstack/react-virtual";
 import { useLayoutEffect, useRef, useState } from "react";
-import { useNavigate } from "react-router";
+import { useNavigate, useSearchParams } from "react-router";
 import { type Column, DataTable } from "../../components/data-table";
 import { Button, EmptyState } from "../../components/primitives";
 import { SegmentedSwitch } from "../../components/segmented";
@@ -10,15 +10,32 @@ import { ConversationCard, UpstreamCard } from "./cards";
 import { useLive, useLiveTopic } from "./context";
 import type { LiveModelMetric, LiveUpstreamCard } from "./contract";
 import { ConversationList } from "./conversation-list";
+import { conversationSessionLimit } from "./params";
 import { CachedSnapshotNote, LiveSection, TopicGate } from "./ui";
 
 export type SortKey = "last_invocation" | "cost" | "tokens" | "created_at";
+const sortKeys: readonly SortKey[] = ["last_invocation", "cost", "tokens", "created_at"];
 const sortOptions: Array<{ value: SortKey; label: string }> = [
   { value: "last_invocation", label: "最近调用" },
   { value: "cost", label: "费用" },
   { value: "tokens", label: "Token" },
   { value: "created_at", label: "创建时间" },
 ];
+
+function parseSort(value: string | null): SortKey | null {
+  return value !== null && sortKeys.includes(value as SortKey) ? (value as SortKey) : null;
+}
+
+/** Keep both session sorts when a card opens the shared detail page. */
+function detailSearchFor(workingSetSort: SortKey, persistentSort: SortKey | null): string {
+  const params = new URLSearchParams();
+  if (workingSetSort !== "last_invocation") params.set("sort", workingSetSort);
+  if (persistentSort && persistentSort !== "last_invocation") {
+    params.set("sessions_sort", persistentSort);
+  }
+  const query = params.toString();
+  return query ? `?${query}` : "";
+}
 
 function SortHeader({
   label,
@@ -244,12 +261,13 @@ export function WorkingSetSection({
 }) {
   const state = useLive();
   const conversations = useLiveTopic("live.conversations");
+  const [searchParams] = useSearchParams();
   const allConversations = conversations.payload?.conversations ?? [];
   // The shell leaves at most three 460px columns; a fourth preview card would
   // orphan on its own row.
   const shownConversations = preview ? allConversations.slice(0, 3) : allConversations;
   const conversationCount = allConversations.length;
-  const detailSearch = sort === "last_invocation" ? "" : `?sort=${encodeURIComponent(sort)}`;
+  const detailSearch = detailSearchFor(sort, parseSort(searchParams.get("sessions_sort")));
   return (
     <LiveSection
       id="live-working-set"
@@ -311,6 +329,66 @@ export function WorkingSetSection({
               />
             )}
           </div>
+        )}
+      </TopicGate>
+    </LiveSection>
+  );
+}
+
+/** The upstream live grid now belongs to the top-level 上游 surface. */
+export function PersistentSessionsSection({
+  sort,
+  onSort,
+  limit,
+  onLimit,
+}: {
+  sort: SortKey;
+  onSort: (next: SortKey) => void;
+  limit: number;
+  onLimit: (next: number) => void;
+}) {
+  const state = useLive();
+  const sessions = useLiveTopic("live.sessions");
+  const [searchParams] = useSearchParams();
+  const conversations = sessions.payload?.conversations ?? [];
+  const sessionLimit = conversationSessionLimit(limit);
+  const detailSearch = detailSearchFor(
+    parseSort(searchParams.get("sort")) ?? "last_invocation",
+    sort,
+  );
+  return (
+    <LiveSection
+      id="live-persistent-sessions"
+      title="持久会话"
+      framed={false}
+      description="跨时间窗口保留的会话；用量来自网关终态，标题、状态与模型等客户端元数据由可选 OMP 插件上报。"
+      controls={
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="muted text-xs">排序</span>
+          <Select
+            label="持久会话排序"
+            value={sort}
+            options={sortOptions}
+            onValueChange={(value) => onSort(value as SortKey)}
+          />
+          <CachedSnapshotNote view={sessions} state={state} />
+        </div>
+      }
+    >
+      <TopicGate view={sessions} label="正在等待持久会话数据">
+        {conversations.length === 0 ? (
+          <EmptyState title="当前没有持久会话" compact>
+            会话在首个请求终态写入后出现，并在保留期内持续可查；未安装 OMP 插件时只显示网关用量。
+          </EmptyState>
+        ) : (
+          <ConversationList
+            conversations={conversations}
+            hasMore={(sessions.payload?.has_more ?? false) && sessionLimit < 100}
+            capped={(sessions.payload?.has_more ?? false) && sessionLimit >= 100}
+            limit={sessionLimit}
+            onLoadMore={() => onLimit(sessionLimit < 50 ? 50 : 100)}
+            detailSearch={detailSearch}
+          />
         )}
       </TopicGate>
     </LiveSection>

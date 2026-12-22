@@ -77,6 +77,12 @@ type Config struct {
 	// UsageRollupRetentionDays keeps hourly rollups bounded when set. Zero
 	// keeps them forever, which is the default for long-term statistics.
 	UsageRollupRetentionDays int
+	// ConversationRetentionDays bounds durable conversations and staged OMP
+	// reports. ConversationIdleAfterMinutes and ConversationEndAfterMinutes
+	// drive the server-side status machine.
+	ConversationRetentionDays    int
+	ConversationIdleAfterMinutes int
+	ConversationEndAfterMinutes  int
 }
 
 func Load() (Config, error) {
@@ -104,6 +110,9 @@ func Load() (Config, error) {
 		UsageRetentionDays:           30,
 		RouteRejectionRetentionDays:  7,
 		UsageRollupRetentionDays:     0,
+		ConversationRetentionDays:    30,
+		ConversationIdleAfterMinutes: 5,
+		ConversationEndAfterMinutes:  30,
 	}
 	var e error
 	c.MasterKey, e = base64.StdEncoding.DecodeString(os.Getenv("MASTER_KEY"))
@@ -128,6 +137,9 @@ func Load() (Config, error) {
 		{"USAGE_RETENTION_DAYS", &c.UsageRetentionDays, 1, 3650},
 		{"ROUTE_REJECTION_RETENTION_DAYS", &c.RouteRejectionRetentionDays, 1, 3650},
 		{"USAGE_ROLLUP_RETENTION_DAYS", &c.UsageRollupRetentionDays, 0, 36500},
+		{"CONVERSATION_RETENTION_DAYS", &c.ConversationRetentionDays, 1, 3650},
+		{"CONVERSATION_IDLE_AFTER_MINUTES", &c.ConversationIdleAfterMinutes, 1, 1440},
+		{"CONVERSATION_END_AFTER_MINUTES", &c.ConversationEndAfterMinutes, 1, 10080},
 	} {
 		if value, ok := lookup(item.name); ok {
 			n, err := strconv.Atoi(value)
@@ -291,6 +303,9 @@ func LoadForRetentionCLI() (Config, error) {
 	c.UsageRetentionDays = 30
 	c.RouteRejectionRetentionDays = 7
 	c.UsageRollupRetentionDays = 0
+	c.ConversationRetentionDays = 30
+	c.ConversationIdleAfterMinutes = 5
+	c.ConversationEndAfterMinutes = 30
 	for _, item := range []struct {
 		name string
 		dst  *int
@@ -300,6 +315,9 @@ func LoadForRetentionCLI() (Config, error) {
 		{"USAGE_RETENTION_DAYS", &c.UsageRetentionDays, 1, 3650},
 		{"ROUTE_REJECTION_RETENTION_DAYS", &c.RouteRejectionRetentionDays, 1, 3650},
 		{"USAGE_ROLLUP_RETENTION_DAYS", &c.UsageRollupRetentionDays, 0, 36500},
+		{"CONVERSATION_RETENTION_DAYS", &c.ConversationRetentionDays, 1, 3650},
+		{"CONVERSATION_IDLE_AFTER_MINUTES", &c.ConversationIdleAfterMinutes, 1, 1440},
+		{"CONVERSATION_END_AFTER_MINUTES", &c.ConversationEndAfterMinutes, 1, 10080},
 	} {
 		if value, ok := lookup(item.name); ok {
 			n, err := strconv.Atoi(value)
@@ -309,7 +327,23 @@ func LoadForRetentionCLI() (Config, error) {
 			*item.dst = n
 		}
 	}
+	if err := validateConversationThresholds(c); err != nil {
+		return c, err
+	}
 	return c, nil
+}
+
+func validateConversationThresholds(c Config) error {
+	if c.ConversationRetentionDays <= 0 {
+		return errors.New("CONVERSATION_RETENTION_DAYS must be positive")
+	}
+	if c.ConversationIdleAfterMinutes <= 0 || c.ConversationEndAfterMinutes <= 0 {
+		return errors.New("CONVERSATION_IDLE_AFTER_MINUTES and CONVERSATION_END_AFTER_MINUTES must be positive")
+	}
+	if c.ConversationEndAfterMinutes <= c.ConversationIdleAfterMinutes {
+		return errors.New("CONVERSATION_END_AFTER_MINUTES must be greater than CONVERSATION_IDLE_AFTER_MINUTES")
+	}
+	return nil
 }
 
 func (c Config) Validate() error {
@@ -382,7 +416,7 @@ func (c Config) Validate() error {
 	if _, e := businesstime.Normalize(c.Timezone); e != nil {
 		return errors.New("TZ must be an IANA timezone region name")
 	}
-	return nil
+	return validateConversationThresholds(c)
 }
 
 func ValidateIssuerURL(raw string) error {
