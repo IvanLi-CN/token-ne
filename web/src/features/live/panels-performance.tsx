@@ -1,6 +1,6 @@
 import { useWindowVirtualizer } from "@tanstack/react-virtual";
 import { useLayoutEffect, useRef, useState } from "react";
-import { useNavigate } from "react-router";
+import { useNavigate, useSearchParams } from "react-router";
 import { type Column, DataTable } from "../../components/data-table";
 import { Button, EmptyState } from "../../components/primitives";
 import { SegmentedSwitch } from "../../components/segmented";
@@ -14,12 +14,28 @@ import { conversationSessionLimit } from "./params";
 import { CachedSnapshotNote, LiveSection, TopicGate } from "./ui";
 
 export type SortKey = "last_invocation" | "cost" | "tokens" | "created_at";
+const sortKeys: readonly SortKey[] = ["last_invocation", "cost", "tokens", "created_at"];
 const sortOptions: Array<{ value: SortKey; label: string }> = [
   { value: "last_invocation", label: "最近调用" },
   { value: "cost", label: "费用" },
   { value: "tokens", label: "Token" },
   { value: "created_at", label: "创建时间" },
 ];
+
+function parseSort(value: string | null): SortKey | null {
+  return value !== null && sortKeys.includes(value as SortKey) ? (value as SortKey) : null;
+}
+
+/** Keep both session sorts when a card opens the shared detail page. */
+function detailSearchFor(workingSetSort: SortKey, persistentSort: SortKey | null): string {
+  const params = new URLSearchParams();
+  if (workingSetSort !== "last_invocation") params.set("sort", workingSetSort);
+  if (persistentSort && persistentSort !== "last_invocation") {
+    params.set("sessions_sort", persistentSort);
+  }
+  const query = params.toString();
+  return query ? `?${query}` : "";
+}
 
 function SortHeader({
   label,
@@ -245,12 +261,13 @@ export function WorkingSetSection({
 }) {
   const state = useLive();
   const conversations = useLiveTopic("live.conversations");
+  const [searchParams] = useSearchParams();
   const allConversations = conversations.payload?.conversations ?? [];
   // The shell leaves at most three 460px columns; a fourth preview card would
   // orphan on its own row.
   const shownConversations = preview ? allConversations.slice(0, 3) : allConversations;
   const conversationCount = allConversations.length;
-  const detailSearch = sort === "last_invocation" ? "" : `?sort=${encodeURIComponent(sort)}`;
+  const detailSearch = detailSearchFor(sort, parseSort(searchParams.get("sessions_sort")));
   return (
     <LiveSection
       id="live-working-set"
@@ -332,10 +349,13 @@ export function PersistentSessionsSection({
 }) {
   const state = useLive();
   const sessions = useLiveTopic("live.sessions");
+  const [searchParams] = useSearchParams();
   const conversations = sessions.payload?.conversations ?? [];
   const sessionLimit = conversationSessionLimit(limit);
-  const detailSearch =
-    sort === "last_invocation" ? "" : `?sessions_sort=${encodeURIComponent(sort)}`;
+  const detailSearch = detailSearchFor(
+    parseSort(searchParams.get("sort")) ?? "last_invocation",
+    sort,
+  );
   return (
     <LiveSection
       id="live-persistent-sessions"

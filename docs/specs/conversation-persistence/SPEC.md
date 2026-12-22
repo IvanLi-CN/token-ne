@@ -13,7 +13,7 @@
 - **Conversation**（持久会话）：由 `(downstream_key_id, session_key)` 唯一标识的持久实体，跨请求与时间窗口存在，保存网关用量计数与可选客户端元数据。
 - **Session key**（会话键）：沿用 `usage_events.prompt_cache_key` 的归一化值——显式 `prompt_cache_key`/`sticky_key` 及其请求头优先，均缺失时回退请求头 `x-session-id`；trim、空串视为缺失、超过 256 字符截断。两者均缺失的请求不属于任何会话。
 - **Conversation report**（会话报告）：OMP 插件上报的客户端元数据快照，按 `omp_session_id` 寻址，只含元数据。
-- **Metadata linkage**（元数据关联）：报告能落到会话行的条件——存在某 `(downstream_key_id, session_key)` 行，且其 `session_key` 等于该 OMP 会话发送的 `X-Session-Id`。
+- **Metadata linkage**（元数据关联）：报告能落到会话行的条件——存在某 `(downstream_key_id, session_key)` 行，且其 `session_key` 等于该 OMP 会话发送的 `X-Session-Id`。客户端显式发送了与 `X-Session-Id` 不同的 `prompt_cache_key` 时，网关无法从会话键反推 `X-Session-Id`，该场景归类为「无 OMP 元数据」而不是「元数据未关联」。
 - **Conversation status**（会话状态）：`active`、`idle`、`ended`、`unknown`；只有插件上报，或已合并插件报告的会话明确超时，才能把会话判为 `ended`。
 - **Derived status**（推断状态）：没有插件时按最近请求时间得到的 `active`/`idle`/`unknown`，界面 MUST 标为推断而非实测。
 - Interface: `GET /api/conversations`、`GET /api/conversations/{downstream_key_id}/{session_key}`、`POST /api/conversation-reports`、SSE 话题 `live.sessions`、前端路由 `/live/sessions` 与 `/live/conversations/:downstream_key_id/:session_key`。
@@ -49,7 +49,7 @@
 - 报告 MUST 先按 `omp_session_id` 暂存；只有当存在 `(downstream_key_id, session_key)` 且 `session_key` 等于该报告的 `omp_session_id`（即该 OMP 会话请求携带的 `X-Session-Id`）时，服务端 MUST 把元数据合并进所有匹配行，并把 `source` 置为 `omp`、写入 `plugin_reported_at`。
 - 报告 MUST NOT 单独创建会话行：没有命中任何用量行时 MUST 只保留暂存，直到窗口/保留期过期；无任何请求的 OMP 会话 MUST NOT 出现在会话列表。
 - 同一 OMP 会话命中多个下游 Key 的会话行时 MUST 向每一行合并，MUST NOT 只取其中一个。
-- 报告与用量行无法关联时，会话详情 MUST 显示「元数据未关联」状态，MUST NOT 伪造标题或状态。
+- 当 `session_key` 为规范 UUID 且存在同键暂存报告但尚未合并时，会话详情 MUST 显示「元数据未关联」；其他未收到报告或显式键不同源的情况 MUST 显示「无 OMP 元数据」，MUST NOT 伪造标题或状态。
 - Inputs: 暂存报告、会话行、`omp_session_id`（对应请求的 `X-Session-Id`）。
 - Outputs: 已关联的会话元数据，或明确的未关联状态。
 
@@ -71,7 +71,7 @@
 
 ### REQ-CONV-007
 
-- `GET /api/conversations/{downstream_key_id}/{session_key}` MUST 返回单个会话的详情；已关联时 MUST 包含 `omp` 元数据对象（身份、状态、模型、上下文占用、agent 类型与名称、标题、目录基名等按上报值透传），未关联时 MUST 标明缺失。
+- `GET /api/conversations/{downstream_key_id}/{session_key}` MUST 返回单个会话的详情；已关联时 MUST 包含 `omp` 元数据对象（身份、状态、模型、上下文占用、agent 类型与名称、标题、目录基名等按上报值透传），未关联时 MUST 标明缺失；只有 `metadata_linkage=unlinked` 表示同键暂存报告尚未命中用量行，`none` 表示没有可关联的报告。
 - 详情页的 scoped 调用记录 MUST 复用既有亲和记录接口 `GET /api/affinity-bindings/{downstream_key_id}/{encodedPromptCacheKey}/requests`，MUST NOT 另建历史检索入口。
 - 详情 URL MUST 与既有 `/live/conversations/:downstream_key_id/:session_key` 一致，并 MUST 保持 `no-referrer` 等既有原始键保护。
 - Inputs: 路径中的会话键、亲和记录接口。
@@ -150,7 +150,7 @@
 
 - Method: 关联测试（报告先于请求、报告晚于请求、多下游 Key、无请求会话）。
 - covers: `REQ-CONV-004`
-- Pass condition: 先到的报告在用量到达后自动合并；多 Key 均被合并；无请求的 OMP 会话不建行；无法关联时详情显示「元数据未关联」。
+- Pass condition: 先到的报告在用量到达后自动合并；多 Key 均被合并；无请求的 OMP 会话不建行；同键暂存报告未命中时详情显示「元数据未关联」，显式键不同源时显示「无 OMP 元数据」。
 
 ### VER-CONV-005
 

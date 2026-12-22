@@ -147,6 +147,7 @@ function conversationLive(
 interface HttpHandlers {
   keys?: Array<{ id: string }>;
   affinity?: (pathname: string, init?: RequestInit) => Response | undefined;
+  conversation?: (pathname: string) => Response | undefined;
   history?: (url: URL) => Response;
   features?: unknown[];
 }
@@ -161,6 +162,15 @@ function stubFetch(handlers: HttpHandlers = {}) {
       calls.push(`${method} ${url.pathname}${url.search}`);
       if (url.pathname === "/api/downstream-keys")
         return Response.json({ data: handlers.keys ?? [{ id: DOWNSTREAM_KEY_ID }] });
+      if (url.pathname.startsWith("/api/conversations/") && handlers.conversation) {
+        return (
+          handlers.conversation(url.pathname) ??
+          Response.json(
+            { error: { code: "not_found", message: "conversation not found" } },
+            { status: 404 },
+          )
+        );
+      }
       if (url.pathname.startsWith("/api/affinity-bindings/")) {
         if (url.pathname.endsWith("/requests"))
           return handlers.history?.(url) ?? Response.json({ records: [], next_cursor: null });
@@ -506,6 +516,45 @@ describe("conversation detail page", () => {
     expect((await screen.findAllByText(/待分配/)).length).toBeGreaterThan(0);
     expect(screen.getByText("已离开工作集")).toBeTruthy();
     expect(screen.queryByText("首末调用")).toBeNull();
+  });
+
+  it("renders gateway facts for a persistent conversation without OMP metadata", async () => {
+    stubFetch({
+      affinity: () =>
+        Response.json({
+          downstream_key_id: DOWNSTREAM_KEY_ID,
+          epoch: 0,
+          fallback: null,
+          bindings: [],
+        }),
+      history: () => Response.json({ records: [], next_cursor: null }),
+      conversation: () =>
+        Response.json({
+          key: `${DOWNSTREAM_KEY_ID}|${PROMPT_CACHE_KEY}`,
+          downstream_key_id: DOWNSTREAM_KEY_ID,
+          prompt_cache_key: PROMPT_CACHE_KEY,
+          session_key: PROMPT_CACHE_KEY,
+          source: "gateway",
+          status: "active",
+          status_inferred: true,
+          models: ["atlas-1"],
+          model: "atlas-1",
+          requests: 3,
+          success_requests: 3,
+          failure_requests: 0,
+          total_tokens: 900,
+          cost_usd: 0.0018,
+          first_at: new Date(Date.now() - 60_000).toISOString(),
+          last_at: new Date().toISOString(),
+          metadata_linkage: "none",
+          omp: null,
+          affinity: [],
+        }),
+    });
+    renderConversation(CONVERSATION_PATH, conversationLive([]));
+    expect(await screen.findByText("网关状态")).toBeTruthy();
+    expect(screen.getByText("网关累计")).toBeTruthy();
+    expect(screen.getByText(/3 次请求/)).toBeTruthy();
   });
 
   it("reports the working set as unknown when its snapshot is capped", async () => {

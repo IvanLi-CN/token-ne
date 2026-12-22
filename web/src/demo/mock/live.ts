@@ -641,6 +641,14 @@ function buildFixture(state: DemoState, preset: string, now: number): LiveFixtur
   };
 }
 
+/** Deterministic demo conversations shared by live topics and the detail API. */
+export function demoConversations(state: DemoState, now = Date.now()): LiveConversation[] {
+  if (state.preset === "empty") return [];
+  const count = state.preset === "many-conversations" ? 180 : 60;
+  const records = demoLiveRecords(state, now, count, 0, state.preset);
+  return makeConversations(records, now, state);
+}
+
 function filterRecords(records: LiveRecord[], params: Record<string, unknown> | undefined) {
   const filters = (params?.filters ?? {}) as Record<string, string>;
   return records.filter(

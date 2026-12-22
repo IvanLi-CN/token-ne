@@ -195,12 +195,16 @@ on conflict (downstream_key_id, session_key) do update set
    where m is not null and m <> '' order by m
  ),
  status = case
-   when conversations.last_request_at is null or excluded.last_request_at >= conversations.last_request_at
+   when conversations.last_request_at is null
+     or excluded.last_request_at > coalesce(conversations.ended_at, conversations.plugin_reported_at, conversations.last_request_at)
+     then 'active'
+   when excluded.last_request_at >= conversations.last_request_at and conversations.status <> 'ended'
      then 'active'
    else conversations.status
  end,
  ended_at = case
-   when conversations.last_request_at is null or excluded.last_request_at >= conversations.last_request_at
+   when conversations.last_request_at is null
+     or excluded.last_request_at > coalesce(conversations.ended_at, conversations.plugin_reported_at, conversations.last_request_at)
      then null
    else conversations.ended_at
  end,

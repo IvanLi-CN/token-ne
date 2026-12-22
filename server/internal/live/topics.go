@@ -369,6 +369,10 @@ func parseSessionsParams(raw json.RawMessage) (SessionsParams, *Unavailable) {
 		seen := make(map[string]bool, len(p.Status))
 		normalized := make(stringList, 0, len(p.Status))
 		for _, status := range p.Status {
+			status = strings.TrimSpace(status)
+			if status == "" {
+				continue
+			}
 			switch status {
 			case "active", "idle", "ended", "unknown":
 			default:
@@ -379,8 +383,12 @@ func parseSessionsParams(raw json.RawMessage) (SessionsParams, *Unavailable) {
 				normalized = append(normalized, status)
 			}
 		}
-		sort.Strings(normalized)
-		p.Status = normalized
+		if len(normalized) == 0 {
+			p.Status = nil
+		} else {
+			sort.Strings(normalized)
+			p.Status = normalized
+		}
 	}
 	if p.Source != nil {
 		trimmed := strings.TrimSpace(*p.Source)

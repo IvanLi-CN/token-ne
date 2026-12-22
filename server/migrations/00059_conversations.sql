@@ -49,10 +49,14 @@ create table conversations (
 );
 
 create index conversations_recent on conversations (last_activity_at desc, id desc);
+create index conversations_prune on conversations ((coalesce(last_activity_at, created_at)));
 create index conversations_created on conversations (created_at desc, id desc);
 create index conversations_tokens on conversations (total_tokens desc, id desc);
 create index conversations_cost on conversations ((coalesce(cost_usd, -1)) desc, id desc);
 create index conversations_status on conversations (status, last_activity_at desc);
+create index conversations_status_activity on conversations (status, (coalesce(last_activity_at, updated_at)));
+create index conversations_status_ended_candidate on conversations ((coalesce(last_activity_at, updated_at)))
+ where status <> 'ended' and plugin_reported_at is not null;
 create index conversations_model on conversations (model);
 create index conversations_models_gin on conversations using gin (models);
 create index conversations_session_key on conversations (session_key);

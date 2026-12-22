@@ -389,6 +389,28 @@ describe("conversation card structure", () => {
     expect(link.getAttribute("href")).toContain("?sort=cost");
   });
 
+  it("preserves both session sorts in the working-set detail link", async () => {
+    renderWorkSet(
+      mockLive(workingSet(TICK, TICK)),
+      ["/live/sessions?sort=cost&sessions_sort=tokens"],
+      "cost",
+    );
+    const link = await screen.findByRole("link", { name: /打开会话 .* 详情/ });
+    expect(link.getAttribute("href")).toContain("sort=cost");
+    expect(link.getAttribute("href")).toContain("sessions_sort=tokens");
+  });
+
+  it("omits an unknown persistent sort when building the working-set detail link", async () => {
+    renderWorkSet(
+      mockLive(workingSet(TICK, TICK)),
+      ["/live/sessions?sort=cost&sessions_sort=bogus"],
+      "cost",
+    );
+    const link = await screen.findByRole("link", { name: /打开会话 .* 详情/ });
+    expect(link.getAttribute("href")).toContain("sort=cost");
+    expect(link.getAttribute("href")).not.toContain("sessions_sort");
+  });
+
   it("omits call slots when a durable session card has no recent records", () => {
     const { container } = render(
       <MemoryRouter>
@@ -411,7 +433,7 @@ describe("conversation card structure", () => {
       }).open,
     );
     render(
-      <MemoryRouter initialEntries={["/live/sessions?sessions_sort=tokens"]}>
+      <MemoryRouter initialEntries={["/live/sessions?sort=cost&sessions_sort=tokens"]}>
         <LiveProvider topics={[{ name: "live.sessions", params: { limit: 20, sort: "tokens" } }]}>
           <PersistentSessionsSection
             sort="tokens"
@@ -423,7 +445,8 @@ describe("conversation card structure", () => {
       </MemoryRouter>,
     );
     const link = await screen.findByRole("link", { name: /打开会话 .* 详情/ });
-    expect(link.getAttribute("href")).toContain("?sessions_sort=tokens");
+    expect(link.getAttribute("href")).toContain("sort=cost");
+    expect(link.getAttribute("href")).toContain("sessions_sort=tokens");
   });
 });
 

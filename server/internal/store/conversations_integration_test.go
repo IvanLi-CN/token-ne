@@ -3,6 +3,7 @@ package store
 import (
 	"bytes"
 	"context"
+	"errors"
 	"os"
 	"strings"
 	"testing"
@@ -123,6 +124,12 @@ func TestConversationPersistenceIntegration(t *testing.T) {
 	if row.FirstRequestAt == nil {
 		t.Fatal("first_request_at is nil")
 	}
+	if !row.FirstRequestAt.Equal(now) || row.LastRequestAt == nil || !row.LastRequestAt.Equal(now.Add(time.Second)) {
+		t.Fatalf("request times = %v..%v, want %s..%s", row.FirstRequestAt, row.LastRequestAt, now, now.Add(time.Second))
+	}
+	if row.StartedAt == nil || !row.StartedAt.Equal(now) || row.LastActivityAt == nil || !row.LastActivityAt.Equal(now.Add(time.Second)) {
+		t.Fatalf("activity times = %v..%v, want %s..%s", row.StartedAt, row.LastActivityAt, now, now.Add(time.Second))
+	}
 	firstRequestAt := *row.FirstRequestAt
 
 	page, err := s.Conversations(ctx, ConversationFilter{Statuses: []string{"active"}, Model: modelB, Limit: 20})
@@ -195,6 +202,16 @@ func TestConversationReportBeforeUsageIntegration(t *testing.T) {
 	if err != nil || !staged {
 		t.Fatalf("staged before usage = %v, %v", staged, err)
 	}
+	if _, err := s.Conversation(ctx, keyID, session); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("report created a conversation row before usage: %v", err)
+	}
+	beforeUsage, err := s.Conversations(ctx, ConversationFilter{Query: session, Limit: 20})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(beforeUsage.Conversations) != 0 {
+		t.Fatalf("report-only session appeared in list: %+v", beforeUsage.Conversations)
+	}
 	now := time.Now().UTC().Truncate(time.Second)
 	total := int64(5)
 	result, err := s.IngestUsage(ctx, usage.Batch{Instance: instance, Events: []usage.Event{{
@@ -214,6 +231,120 @@ func TestConversationReportBeforeUsageIntegration(t *testing.T) {
 	}
 	if row.Source != "omp" || row.Title == nil || *row.Title != title || row.PluginReportedAt == nil {
 		t.Fatalf("report-before-usage merge = %+v", row)
+	}
+	staged, err = s.StagedConversationReport(ctx, session)
+	if err != nil || staged {
+		t.Fatalf("staged after merge = %v, %v", staged, err)
+	}
+}
+
+func TestConversationUpsertAccumulatesAcrossBatchesAndIsolatesKeys(t *testing.T) {
+	s := conversationIntegrationStore(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	keyOne := createConversationTestKey(t, s)
+	keyTwo := createConversationTestKey(t, s)
+	instance := createConversationTestCore(t, s)
+	sessionA := uuid.NewString()
+	sessionB := uuid.NewString()
+	now := time.Now().UTC().Truncate(time.Second)
+	suffix := uuid.NewString()[:8]
+	modelA, modelB := "atlas-1-"+suffix, "atlas-2-"+suffix
+	event := func(at time.Time, key, session, model string, tokens int64) usage.Event {
+		return usage.Event{
+			EventID: uuid.NewString(), RequestID: uuid.NewString(), OccurredAt: at,
+			DownstreamKeyID: &key, PromptCacheKey: &session, ResolvedModel: &model,
+			Outcome: "success", AttemptCount: 1, TotalTokens: &tokens,
+		}
+	}
+	if _, err := s.IngestUsage(ctx, usage.Batch{Instance: instance, Events: []usage.Event{
+		event(now, keyOne, sessionA, modelA, 10),
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.IngestUsage(ctx, usage.Batch{Instance: instance, Events: []usage.Event{
+		event(now.Add(time.Minute), keyOne, sessionA, modelB, 20),
+		event(now.Add(time.Minute), keyTwo, sessionA, modelA, 5),
+		event(now.Add(time.Minute), keyOne, sessionB, modelA, 7),
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	row, err := s.Conversation(ctx, keyOne, sessionA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if row.Requests != 2 || row.TotalTokens != 30 || row.Model == nil || *row.Model != modelB {
+		t.Fatalf("accumulated row = %+v", row)
+	}
+	if len(row.Models) != 2 || row.Models[0] != modelA || row.Models[1] != modelB {
+		t.Fatalf("accumulated models = %v", row.Models)
+	}
+	if row.FirstRequestAt == nil || !row.FirstRequestAt.Equal(now) || row.LastRequestAt == nil || !row.LastRequestAt.Equal(now.Add(time.Minute)) {
+		t.Fatalf("accumulated times = %v..%v", row.FirstRequestAt, row.LastRequestAt)
+	}
+	otherKey, err := s.Conversation(ctx, keyTwo, sessionA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if otherKey.Requests != 1 || otherKey.TotalTokens != 5 {
+		t.Fatalf("other key row = %+v", otherKey)
+	}
+	otherSession, err := s.Conversation(ctx, keyOne, sessionB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if otherSession.Requests != 1 || otherSession.TotalTokens != 7 {
+		t.Fatalf("other session row = %+v", otherSession)
+	}
+}
+
+func TestConversationEndedStatusNotRevivedByDelayedEventIntegration(t *testing.T) {
+	s := conversationIntegrationStore(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	keyID := createConversationTestKey(t, s)
+	instance := createConversationTestCore(t, s)
+	session := uuid.NewString()
+	t.Cleanup(func() {
+		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cleanupCancel()
+		_, _ = s.Pool.Exec(cleanupCtx, `delete from conversation_reports where omp_session_id=$1::uuid`, session)
+	})
+	now := time.Now().UTC().Truncate(time.Second)
+	model := "atlas-ended-" + uuid.NewString()[:8]
+	ingest := func(at time.Time, tokens int64) {
+		t.Helper()
+		if _, err := s.IngestUsage(ctx, usage.Batch{Instance: instance, Events: []usage.Event{{
+			EventID: uuid.NewString(), RequestID: uuid.NewString(), OccurredAt: at,
+			DownstreamKeyID: &keyID, PromptCacheKey: &session, ResolvedModel: &model,
+			Outcome: "success", AttemptCount: 1, TotalTokens: &tokens,
+		}}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ingest(now, 5)
+	endedAt := now.Add(time.Minute)
+	lastActivity := now.Add(30 * time.Second)
+	if err := s.SaveConversationReport(ctx, ConversationReport{
+		OmpSessionID: session, Status: "ended", EndedAt: &endedAt, LastActivityAt: &lastActivity,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	ingest(now.Add(30*time.Second), 5)
+	ended, err := s.Conversation(ctx, keyID, session)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ended.Status != "ended" || ended.EndedAt == nil || !ended.EndedAt.Equal(endedAt) || ended.Requests != 2 {
+		t.Fatalf("delayed event revived ended row: %+v", ended)
+	}
+	ingest(now.Add(2*time.Minute), 5)
+	revived, err := s.Conversation(ctx, keyID, session)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if revived.Status != "active" || revived.EndedAt != nil || revived.Requests != 3 {
+		t.Fatalf("new event after ended did not reactivate: %+v", revived)
 	}
 }
 

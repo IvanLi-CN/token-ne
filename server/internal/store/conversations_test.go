@@ -66,6 +66,39 @@ func TestBuildConversationUsageRowsAggregatesSameSession(t *testing.T) {
 	}
 }
 
+func TestBuildConversationUsageRowsMixedCostAndSkipsUnkeyedEvents(t *testing.T) {
+	keyID := "00000000-0000-0000-0000-000000000001"
+	prompt := "0193f0c2-7b1a-7c3e-9f00-000000000006"
+	blank := "   "
+	model := "atlas-1"
+	knownCost := "0.500000"
+	first := time.Date(2026, 12, 21, 10, 0, 0, 0, time.UTC)
+	last := first.Add(time.Minute)
+	rows, keys, err := buildConversationUsageRows([]usage.AcceptedEvent{
+		{Event: usage.Event{DownstreamKeyID: &keyID, PromptCacheKey: &prompt, ResolvedModel: &model, Outcome: "success", OccurredAt: first}, Cost: &knownCost},
+		{Event: usage.Event{DownstreamKeyID: &keyID, PromptCacheKey: &prompt, ResolvedModel: &model, Outcome: "failure", OccurredAt: last}},
+		{Event: usage.Event{DownstreamKeyID: nil, PromptCacheKey: &prompt, Outcome: "success", OccurredAt: last}},
+		{Event: usage.Event{DownstreamKeyID: &keyID, PromptCacheKey: nil, Outcome: "success", OccurredAt: last}},
+		{Event: usage.Event{DownstreamKeyID: &keyID, PromptCacheKey: &blank, Outcome: "success", OccurredAt: last}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 1 || len(keys) != 1 || keys[0] != prompt {
+		t.Fatalf("rows=%d keys=%v, want one row for %s", len(rows), keys, prompt)
+	}
+	row := rows[0]
+	if row.Requests != 2 || row.CostKnownRequests != 1 || row.CostUnknownRequests != 1 {
+		t.Fatalf("counters = %+v", row)
+	}
+	if row.CostUSD == nil || *row.CostUSD != knownCost {
+		t.Fatalf("cost = %v, want %s", row.CostUSD, knownCost)
+	}
+	if !row.FirstOccurredAt.Equal(first) || !row.LastOccurredAt.Equal(last) {
+		t.Fatalf("times = %s..%s, want %s..%s", row.FirstOccurredAt, row.LastOccurredAt, first, last)
+	}
+}
+
 func TestValidateConversationCursorSortBinding(t *testing.T) {
 	last := time.Date(2026, 12, 21, 10, 0, 0, 0, time.UTC)
 	cursor := encodeConversationCursor("last_activity", Conversation{

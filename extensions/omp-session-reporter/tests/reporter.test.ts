@@ -3,6 +3,7 @@ import {
   buildReport,
   createReportQueue,
   normalizeOrigin,
+  sendReport,
   settingsFromRecord,
   type ConversationReportBody,
 } from "../src/reporter";
@@ -30,6 +31,15 @@ describe("settingsFromRecord", () => {
     expect(settings.gatewayUrl).toBe("https://env.example.com");
     expect(settings.systemApiKey).toBe("tn_env");
     expect(normalizeOrigin("file:///tmp")).toBe("");
+  });
+
+  test("prefers valid plugin settings over environment values", () => {
+    const settings = settingsFromRecord(
+      { gateway_url: "https://plugin.example.com", system_api_key: "tn_plugin" },
+      { TOKENNE_URL: "https://env.example.com", TOKENNE_SYSTEM_API_KEY: "tn_env" },
+    );
+    expect(settings.gatewayUrl).toBe("https://plugin.example.com");
+    expect(settings.systemApiKey).toBe("tn_plugin");
   });
 });
 
@@ -95,6 +105,18 @@ describe("buildReport", () => {
     );
     expect(body?.title).toBeUndefined();
     expect(body?.title_source).toBeUndefined();
+  });
+
+  test("strips control characters and truncates long user titles to the server limit", () => {
+    const long = `Fix\u0000 login\n${'x'.repeat(600)}`;
+    const body = buildReport(
+      { sessionId: SESSION, title: long, titleSource: "user", status: "active" },
+      settings,
+    );
+    expect(body?.title?.length).toBe(512);
+    expect(body?.title?.includes("\u0000")).toBe(false);
+    expect(body?.title?.includes("\n")).toBe(false);
+    expect(body?.title?.startsWith("Fix login")).toBe(true);
   });
 
   test("respects the enabled master switch", () => {
@@ -228,5 +250,102 @@ describe("createReportQueue", () => {
       new Promise((_, reject) => setTimeout(() => reject(new Error("flush hung")), 100)),
     ]);
     expect(calls).toBe(1);
+  });
+
+  test("drops a report after three failed attempts and continues with the next", async () => {
+    let calls = 0;
+    const sent: ConversationReportBody[] = [];
+    const queue = createReportQueue({
+      maxPending: 4,
+      retryDelayMs: () => 0,
+      sleep: async () => {},
+      send: async (body) => {
+        calls++;
+        if (body.status === "active") throw new Error("permanent");
+        sent.push(body);
+      },
+    });
+    queue.enqueue({
+      omp_session_id: SESSION,
+      client_name: "omp",
+      client_version: "0.1.0",
+      status: "active",
+    });
+    queue.enqueue({
+      omp_session_id: SESSION,
+      client_name: "omp",
+      client_version: "0.1.0",
+      status: "idle",
+    });
+    await queue.flush();
+    expect(calls).toBe(4);
+    expect(sent.map((item) => item.status)).toEqual(["idle"]);
+    queue.close();
+  });
+});
+
+describe("sendReport", () => {
+  const body: ConversationReportBody = {
+    omp_session_id: SESSION,
+    client_name: "omp",
+    client_version: "0.1.0",
+    status: "active",
+  };
+
+  test("throws on non-2xx responses", async () => {
+    await expect(
+      sendReport(
+        "https://gateway.example.com",
+        "tn_key",
+        body,
+        (async () => new Response(null, { status: 500 })) as typeof fetch,
+      ),
+    ).rejects.toThrow("HTTP 500");
+  });
+
+  test("honors a pre-aborted signal", async () => {
+    const controller = new AbortController();
+    controller.abort();
+    await expect(
+      sendReport(
+        "https://gateway.example.com",
+        "tn_key",
+        body,
+        (async (_input: RequestInfo | URL, init?: RequestInit) => {
+          if (init?.signal?.aborted) {
+            throw new DOMException("The operation was aborted.", "AbortError");
+          }
+          return new Response(null, { status: 202 });
+        }) as typeof fetch,
+        controller.signal,
+      ),
+    ).rejects.toThrow();
+  });
+
+  test("aborts a stalled request at the configured timeout", async () => {
+    const started = Date.now();
+    await expect(
+      sendReport(
+        "https://gateway.example.com",
+        "tn_key",
+        body,
+        ((_input: RequestInfo | URL, init?: RequestInit) =>
+          new Promise<Response>((_resolve, reject) => {
+            const signal = init?.signal;
+            if (signal?.aborted) {
+              reject(new DOMException("The operation was aborted.", "AbortError"));
+              return;
+            }
+            signal?.addEventListener(
+              "abort",
+              () => reject(new DOMException("The operation was aborted.", "AbortError")),
+              { once: true },
+            );
+          })) as typeof fetch,
+        undefined,
+        10,
+      ),
+    ).rejects.toThrow();
+    expect(Date.now() - started).toBeLessThan(500);
   });
 });

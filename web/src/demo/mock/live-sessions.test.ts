@@ -80,4 +80,64 @@ describe("demo persistent sessions", () => {
     );
     expect(payload.conversations[0]?.recent).toBeUndefined();
   });
+
+  test("applies idle and ended thresholds to reported statuses", () => {
+    const omp = {
+      session_id: "0193f0c2-7b1a-7c3e-9f00-000000000006",
+      status: "active" as const,
+    };
+    const idle = persistentSessionsPayload(
+      [
+        conversation({
+          source: "omp",
+          status: "active",
+          status_inferred: false,
+          omp,
+          last_at: "2026-12-21T09:54:00.000Z",
+        }),
+      ],
+      {},
+      CAPTURED,
+    ).conversations[0];
+    expect(idle?.status).toBe("idle");
+    expect(idle?.status_inferred).toBe(false);
+
+    const ended = persistentSessionsPayload(
+      [
+        conversation({
+          source: "omp",
+          status: "active",
+          status_inferred: false,
+          omp,
+          last_at: "2026-12-21T09:29:00.000Z",
+        }),
+      ],
+      {},
+      CAPTURED,
+    ).conversations[0];
+    expect(ended?.status).toBe("ended");
+    expect(ended?.status_inferred).toBe(false);
+
+    const gateway = persistentSessionsPayload(
+      [
+        conversation({
+          source: "gateway",
+          status: "active",
+          status_inferred: false,
+          last_at: "2026-12-21T09:29:00.000Z",
+        }),
+      ],
+      {},
+      CAPTURED,
+    ).conversations[0];
+    expect(gateway?.status).toBe("idle");
+  });
+
+  test("matches free text within each field instead of across concatenated fields", () => {
+    const rows = [conversation({ title: "alpha", cwd: "beta" })];
+    expect(
+      persistentSessionsPayload(rows, { q: "alpha beta" }, CAPTURED).conversations,
+    ).toHaveLength(0);
+    expect(persistentSessionsPayload(rows, { q: "alpha" }, CAPTURED).conversations).toHaveLength(1);
+  });
 });

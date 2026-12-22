@@ -479,6 +479,40 @@ function encodePathSegment(value: string): string {
   return encoded === "." ? "%2E" : encoded === ".." ? "%2E%2E" : encoded;
 }
 
+function GatewayFacts({ conversation }: { conversation: LiveConversation }) {
+  const models = conversation.models ?? [];
+  return (
+    <dl className="live-facts">
+      <div>
+        <dt>网关状态</dt>
+        <dd>
+          {conversation.status
+            ? statusText(conversation.status, conversation.status_inferred === true)
+            : "—"}
+        </dd>
+      </div>
+      <div>
+        <dt>模型</dt>
+        <dd className="live-mono">{models.join("、") || conversation.model || "—"}</dd>
+      </div>
+      <div>
+        <dt>网关累计</dt>
+        <dd>
+          {displayNumber(conversation.requests)} 次请求 · {displayNumber(conversation.total_tokens)}{" "}
+          Token · {displayMoney(conversation.cost_usd)}
+        </dd>
+      </div>
+      <div>
+        <dt>首末调用</dt>
+        <dd className="text-xs">
+          {conversation.first_at ? displayTime(conversation.first_at) : "—"} ～{" "}
+          {conversation.last_at ? displayTime(conversation.last_at) : "—"}
+        </dd>
+      </div>
+    </dl>
+  );
+}
+
 function ConversationOmpBody({
   isLoading,
   error,
@@ -506,17 +540,25 @@ function ConversationOmpBody({
   }
   const omp = conversation?.omp ?? null;
   const unlinked = conversation?.metadata_linkage === "unlinked";
+  const hasGatewayConversation = Boolean(conversation?.session_key || conversation?.key);
   if (!omp) {
-    if (unlinked) {
-      return (
-        <Alert title="元数据未关联" tone="warning">
-          <p>
-            已收到该会话的 OMP 报告，但尚未匹配到网关用量行（会话键可能不同源，或请求尚未到达）。
+    return (
+      <>
+        {unlinked ? (
+          <Alert title="元数据未关联" tone="warning">
+            <p>已收到该会话的 OMP 报告，但尚未匹配到网关用量行；请求可能尚未到达。</p>
+          </Alert>
+        ) : (
+          <p className="muted">
+            该会话没有 OMP 元数据（未安装插件、未收到报告，或显式 prompt_cache_key 与 X-Session-Id
+            不同源）。
           </p>
-        </Alert>
-      );
-    }
-    return <p className="muted">该会话没有关联的 OMP 元数据（未安装插件或会话键不同源）。</p>;
+        )}
+        {hasGatewayConversation && conversation ? (
+          <GatewayFacts conversation={conversation} />
+        ) : null}
+      </>
+    );
   }
   const status = omp.status ?? conversation?.status;
   const reportedAt = omp.plugin_reported_at ?? conversation?.plugin_reported_at;
@@ -524,9 +566,7 @@ function ConversationOmpBody({
     <>
       {unlinked ? (
         <Alert title="元数据未关联" tone="warning">
-          <p>
-            已收到该会话的 OMP 报告，但尚未匹配到网关用量行（会话键可能不同源，或请求尚未到达）。
-          </p>
+          <p>已收到该会话的 OMP 报告，但尚未匹配到网关用量行；请求可能尚未到达。</p>
         </Alert>
       ) : null}
       <dl className="live-facts">

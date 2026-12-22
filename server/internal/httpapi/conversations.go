@@ -259,7 +259,7 @@ func decodeConversationReport(r *http.Request) (store.ConversationReport, error)
 		return out, &store.FieldError{Path: "body", Reason: "must be a JSON object"}
 	}
 	for key := range raw {
-		if conversationContentFields[strings.ToLower(key)] {
+		if conversationContentFields[normalizeMetadataKey(key)] {
 			return out, &store.FieldError{Path: key, Reason: "content fields are not accepted; reports are metadata only"}
 		}
 	}

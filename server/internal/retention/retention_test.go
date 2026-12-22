@@ -28,6 +28,7 @@ type fakeStore struct {
 	conversationCutoffs    []time.Time
 	advanceCalls           int
 	advanceErr             error
+	advanceResult          int64
 	advanceNow             time.Time
 	advanceIdle            time.Duration
 	advanceEnd             time.Duration
@@ -188,7 +189,7 @@ func (f *fakeStore) AdvanceConversationStatuses(_ context.Context, now time.Time
 	f.advanceCalls++
 	f.advanceNow = now
 	f.advanceIdle, f.advanceEnd = idleAfter, endAfter
-	return 0, f.advanceErr
+	return f.advanceResult, f.advanceErr
 }
 
 func (f *fakeStore) BusinessTimezone(context.Context) (string, bool, error) {
@@ -213,7 +214,7 @@ func scheduledTask() store.ScheduledTask {
 
 func TestScheduledRunPrunesAndSchedulesNext(t *testing.T) {
 	task := scheduledTask()
-	fake := &fakeStore{task: task, usage: []int64{1000, 500, 0}, audit: []int64{1000, 0}}
+	fake := &fakeStore{task: task, usage: []int64{1000, 500, 0}, audit: []int64{1000, 0}, conversations: []int64{7, 0}, advanceResult: 3}
 	service := &Service{Store: fake}
 
 	run, err := service.runOnce(context.Background(), "scheduled", store.Audit{}, task)
@@ -238,7 +239,7 @@ func TestScheduledRunPrunesAndSchedulesNext(t *testing.T) {
 	if err := json.Unmarshal(run.Summary, &summary); err != nil {
 		t.Fatal(err)
 	}
-	if summary["usage_events"] != float64(1500) || summary["audit_events"] != float64(1000) || summary["batches"] != float64(3) {
+	if summary["usage_events"] != float64(1500) || summary["audit_events"] != float64(1000) || summary["batches"] != float64(3) || summary["conversations"] != float64(7) || summary["conversations_advanced"] != float64(3) {
 		t.Fatalf("summary = %v", summary)
 	}
 	if !fake.finishArgs.success || !fake.finishArgs.preserveEdited {
@@ -741,5 +742,22 @@ func TestScheduledRunUsesConversationDefaults(t *testing.T) {
 	}
 	if age := time.Since(fake.conversationCutoffs[0]); age < 30*24*time.Hour-time.Minute || age > 30*24*time.Hour+time.Minute {
 		t.Fatalf("default conversation cutoff age = %s, want about 30 days", age)
+	}
+}
+
+func TestRunSchedulerAdvancesConversationStatusesBetweenPruneSlots(t *testing.T) {
+	fake := &fakeStore{advanceResult: 1}
+	service := &Service{Store: fake}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		service.RunScheduler(ctx, 10*time.Millisecond)
+		close(done)
+	}()
+	time.Sleep(60 * time.Millisecond)
+	cancel()
+	<-done
+	if fake.advanceCalls < 2 {
+		t.Fatalf("status advances = %d, want the initial call plus at least one tick", fake.advanceCalls)
 	}
 }

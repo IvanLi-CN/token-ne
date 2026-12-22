@@ -43,7 +43,7 @@ omp plugin link ./extensions/omp-session-reporter
 
 ## 配置
 
-先创建只含 `conversations:write` 的 System API Key，再在 OMP 中设置：
+先创建只含 `conversations:write` 的 System API Key，再在 OMP 中设置。把下面的 `https://token-ne.example.com` 替换为真实控制面 origin；未替换前不要继续配置或导出 Key：
 
 ```bash
 omp plugin config set token-ne-omp-session-reporter gateway_url https://token-ne.example.com
@@ -65,7 +65,7 @@ export TOKENNE_SYSTEM_API_KEY
 
 | 配置项 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
-| `enabled` | boolean | `true` | 总开关；关闭后插件不读取设置、不上报、不启动心跳 |
+| `enabled` | boolean | `true` | 总开关；关闭后不上报、不启动心跳 |
 | `gateway_url` | string | 空 | token-ne 控制面 origin，例如 `https://token-ne.example.com`；未配置则不启用 |
 | `system_api_key` | string（secret） | 空 | 具有 `conversations:write` scope 的 System API Key；未配置则不启用 |
 | `report_title` | boolean | `false` | 是否上报用户显式设置的会话标题；自动生成的标题不会上报 |
@@ -103,7 +103,7 @@ omp plugin doctor
 
 ## 升级与卸载
 
-升级前先更新 `extensions/omp-session-reporter/package.json` 的版本号，然后用户执行：
+升级前先同时更新 `extensions/omp-session-reporter/package.json` 与 `extensions/omp-session-reporter/src/reporter.ts` 的 `PLUGIN_VERSION`，然后用户执行：
 
 ```bash
 omp plugin marketplace update token-ne
@@ -124,7 +124,8 @@ omp plugin uninstall omp-session-reporter@token-ne
 | 上报返回 401/403 | System API Key 无效、已撤销，或缺少 `conversations:write` scope |
 | 上报返回 413/422 | 请求体超过 64 KiB，或包含正文类字段；插件只应发送元数据 |
 | 上报返回 429 | 每个 Key 每分钟最多 120 次；等待窗口重置后重试 |
-| 显示“元数据未关联” | 已收到 OMP 报告，但尚未匹配到网关用量行；检查请求是否已到达，或客户端是否显式发送了与 `X-Session-Id` 不同的 `prompt_cache_key` |
+| 显示“元数据未关联” | 已收到同 `X-Session-Id` 的 OMP 报告，但对应的网关用量行尚未到达；检查请求是否已通过 token-ne |
+| 显示“没有 OMP 元数据” | 未安装插件、未收到报告，或客户端显式发送了与 `X-Session-Id` 不同的 `prompt_cache_key`；后者无法按会话键关联 |
 | 状态一直显示“推断” | 会话只有网关事实，尚未收到插件状态上报；检查插件是否启用并重启会话 |
 
 ## 分发与发布

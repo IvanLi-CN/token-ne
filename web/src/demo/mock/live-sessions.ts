@@ -1,6 +1,7 @@
 import type { LiveConversation, LiveSessionsPayload } from "../../features/live/contract";
 
 const IDLE_AFTER_MS = 5 * 60 * 1000;
+const END_AFTER_MS = 30 * 60 * 1000;
 type SessionSort = "last_activity" | "created_at" | "tokens" | "cost";
 const SESSION_SORTS: readonly SessionSort[] = ["last_activity", "created_at", "tokens", "cost"];
 
@@ -75,11 +76,28 @@ function resolvedStatus(
   if (explicit === "ended" || conversation.ended_at || ompStatus === "ended") {
     return { status: "ended", statusInferred: false };
   }
-  if (explicit && conversation.status_inferred !== true) {
-    return { status: explicit, statusInferred: false };
-  }
-  if (ompStatus === "active" || ompStatus === "idle" || ompStatus === "unknown") {
-    return { status: ompStatus, statusInferred: false };
+  const configured =
+    explicit && conversation.status_inferred !== true
+      ? explicit
+      : ompStatus === "active" || ompStatus === "idle" || ompStatus === "unknown"
+        ? ompStatus
+        : null;
+  if (configured) {
+    if (configured === "unknown") return { status: "unknown", statusInferred: false };
+    const last = Date.parse(conversation.last_at ?? "");
+    const captured = Date.parse(capturedAt);
+    if (Number.isFinite(last) && Number.isFinite(captured)) {
+      const age = captured - last;
+      const pluginReported =
+        conversation.source === "omp" ||
+        Boolean(ompStatus) ||
+        Boolean(conversation.plugin_reported_at);
+      if (pluginReported && age > END_AFTER_MS) {
+        return { status: "ended", statusInferred: false };
+      }
+      if (age > IDLE_AFTER_MS) return { status: "idle", statusInferred: false };
+    }
+    return { status: configured, statusInferred: false };
   }
   return { status: inferredStatus(conversation, capturedAt), statusInferred: true };
 }
@@ -160,17 +178,17 @@ export function persistentSessionsPayload(
       if (!models.some((model) => model === modelFilter)) return false;
     }
     if (query) {
-      const haystack = [
+      const fields = [
         conversation.title,
         conversation.cwd,
         conversation.project_label,
         conversation.session_key,
         conversation.prompt_cache_key,
-      ]
-        .filter((value): value is string => typeof value === "string")
-        .join(" ")
-        .toLowerCase();
-      if (!haystack.includes(query)) return false;
+      ];
+      const matches = fields.some(
+        (value) => typeof value === "string" && value.toLowerCase().includes(query),
+      );
+      if (!matches) return false;
     }
     const last = Date.parse(conversation.last_at ?? "");
     if (Number.isFinite(from) && (!Number.isFinite(last) || last < from)) return false;

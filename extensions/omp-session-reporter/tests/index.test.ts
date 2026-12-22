@@ -38,8 +38,10 @@ function makeCtx(overrides: Record<string, unknown> = {}) {
       intervals.push({ fn, ms });
       return "timer-1";
     },
+    setTimeout: (fn: () => void, ms: number) => setTimeout(fn, ms),
     clearTimer: (handle: unknown) => {
       cleared.push(handle);
+      clearTimeout(handle as ReturnType<typeof setTimeout>);
     },
     ...overrides,
   };
@@ -204,6 +206,7 @@ describe("token-ne OMP extension handlers", () => {
     await invoke("session_switch", ctx);
     await new Promise((resolve) => setTimeout(resolve, 10));
     await invoke("session_branch", ctx);
+    await new Promise((resolve) => setTimeout(resolve, 10));
     await invoke("session_shutdown", ctx);
     const statuses = sent.map((item) => item.body.status);
     expect(statuses.filter((status) => status === "active").length).toBeGreaterThanOrEqual(3);
@@ -277,12 +280,16 @@ describe("token-ne OMP extension handlers", () => {
     const nextCtx = makeCtx({
       sessionManager: { getSessionId: () => nextSession, titleSource: "user" },
     }).ctx;
+    const before = sent.length;
     const switching = invoke("session_switch", nextCtx);
-    await invoke("turn_end", nextCtx);
-    await invoke("agent_end", nextCtx);
+    // Old-session events arriving while the switch is pending must not reach
+    // the old queue even though the old session id still matches sessionId.
+    await invoke("turn_end", ctx);
+    await invoke("agent_end", ctx);
     gate.resolve();
     await switching;
     await invoke("session_shutdown", nextCtx);
+    expect(sent.slice(before).some((item) => item.body.omp_session_id === SESSION)).toBe(false);
     const switched = sent.filter((item) => item.body.omp_session_id === nextSession);
     expect(switched.length).toBeGreaterThanOrEqual(1);
     for (const item of switched) {
@@ -377,7 +384,7 @@ describe("token-ne OMP extension handlers", () => {
 
   test("does not start a heartbeat when shutdown wins a pending activation", async () => {
     const { invoke } = setup();
-    const { ctx } = makeCtx();
+    const { ctx, cleared } = makeCtx();
     await invoke("session_start", ctx);
     const gate = Promise.withResolvers<void>();
     settingsGate = gate.promise;
@@ -392,6 +399,123 @@ describe("token-ne OMP extension handlers", () => {
     gate.resolve();
     await Promise.all([switching, shutdown]);
     expect(next.intervals).toHaveLength(0);
+    expect(cleared).toContain("timer-1");
+  });
+
+  test("defers the switched active report until OMP restores the session context", async () => {
+    const { invoke } = setup();
+    const { ctx } = makeCtx();
+    await invoke("session_start", ctx);
+    const nextSession = "0193f0c2-7b1a-7c3e-9f00-00000000000d";
+    const next = makeCtx({
+      sessionManager: { getSessionId: () => nextSession, titleSource: "user" },
+      model: { id: "old-model", provider: "token-ne" },
+    });
+    const before = sent.length;
+    await invoke("session_switch", next.ctx);
+    expect(
+      sent.slice(before).some((item) => item.body.omp_session_id === nextSession),
+    ).toBe(false);
+    next.ctx.model = { id: "restored-model", provider: "token-ne" };
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    const switched = sent.slice(before).filter((item) => item.body.omp_session_id === nextSession);
+    expect(switched).toHaveLength(1);
+    expect(switched[0]?.body.model).toBe("restored-model");
+    await invoke("session_shutdown", next.ctx);
+  });
+
+  test("defers branch reports the same way as switch", async () => {
+    const { invoke } = setup();
+    const { ctx } = makeCtx();
+    await invoke("session_start", ctx);
+    const nextSession = "0193f0c2-7b1a-7c3e-9f00-00000000000e";
+    const next = makeCtx({
+      sessionManager: { getSessionId: () => nextSession, titleSource: "user" },
+      model: { id: "old-model", provider: "token-ne" },
+    });
+    const before = sent.length;
+    await invoke("session_branch", next.ctx);
+    expect(
+      sent.slice(before).some((item) => item.body.omp_session_id === nextSession),
+    ).toBe(false);
+    next.ctx.model = { id: "restored-model", provider: "token-ne" };
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    const switched = sent.slice(before).filter((item) => item.body.omp_session_id === nextSession);
+    expect(switched).toHaveLength(1);
+    expect(switched[0]?.body.model).toBe("restored-model");
+    await invoke("session_shutdown", next.ctx);
+  });
+
+  test("falls back to environment settings when shutdown settings load exceeds its budget", async () => {
+    const { invoke } = setup();
+    const { ctx } = makeCtx();
+    await invoke("session_start", ctx);
+    process.env.TOKENNE_URL = "https://env.example.com";
+    process.env.TOKENNE_SYSTEM_API_KEY = "tn_env";
+    const gate = Promise.withResolvers<void>();
+    settingsGate = gate.promise;
+    const nextSession = "0193f0c2-7b1a-7c3e-9f00-00000000000f";
+    const nextCtx = makeCtx({
+      sessionManager: { getSessionId: () => nextSession, titleSource: "user" },
+    }).ctx;
+    const switching = invoke("session_switch", nextCtx);
+    const started = Date.now();
+    await invoke("session_shutdown", nextCtx);
+    const elapsed = Date.now() - started;
+    gate.resolve();
+    await switching;
+    expect(elapsed).toBeGreaterThanOrEqual(350);
+    expect(elapsed).toBeLessThan(1000);
+    const ended = sent.filter(
+      (item) => item.body.omp_session_id === nextSession && item.body.status === "ended",
+    );
+    expect(ended).toHaveLength(1);
+    expect(ended[0]?.url).toBe("https://env.example.com/api/conversation-reports");
+    expect(ended[0]?.authorization).toBe("Bearer tn_env");
+  });
+
+  test("bounds the shutdown ended report to its abort budget", async () => {
+    const { invoke } = setup();
+    const { ctx } = makeCtx();
+    await invoke("session_start", ctx);
+    const nextSession = "0193f0c2-7b1a-7c3e-9f00-000000000010";
+    const nextCtx = makeCtx({
+      sessionManager: { getSessionId: () => nextSession, titleSource: "user" },
+    }).ctx;
+    globalThis.fetch = ((_input: RequestInfo | URL, init?: RequestInit) =>
+      new Promise<Response>((_resolve, reject) => {
+        const signal = init?.signal;
+        if (signal?.aborted) {
+          reject(new DOMException("The operation was aborted.", "AbortError"));
+          return;
+        }
+        signal?.addEventListener(
+          "abort",
+          () => reject(new DOMException("The operation was aborted.", "AbortError")),
+          { once: true },
+        );
+      })) as typeof fetch;
+    const started = Date.now();
+    await invoke("session_shutdown", nextCtx);
+    const elapsed = Date.now() - started;
+    expect(elapsed).toBeGreaterThanOrEqual(1400);
+    expect(elapsed).toBeLessThan(2500);
+  });
+
+  test("falls back to session manager cwd and header title source", async () => {
+    const { invoke } = setup();
+    const { ctx } = makeCtx({
+      cwd: undefined,
+      sessionManager: {
+        getSessionId: () => SESSION,
+        getCwd: () => "/work/from-session",
+        getHeader: () => ({ titleSource: "user" }),
+      },
+    });
+    await invoke("session_start", ctx);
+    await invoke("session_shutdown", ctx);
+    expect(sent[0]?.body.cwd).toBe("from-session");
+    expect(sent[0]?.body.title).toBe("Fix login");
   });
 
   test("uses the shutdown session settings when an activation is still pending", async () => {
@@ -448,6 +572,7 @@ describe("token-ne OMP extension handlers", () => {
     }).ctx;
     await invoke("session_switch", nextCtx);
     await invoke("session_switch", ctx);
+    await new Promise((resolve) => setTimeout(resolve, 10));
     const back = sent.filter((item) => item.body.omp_session_id === SESSION);
     expect(back.length).toBeGreaterThanOrEqual(2);
     expect(back[back.length - 1]?.body.started_at).toBe(firstStarted);

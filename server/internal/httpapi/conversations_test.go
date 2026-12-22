@@ -23,6 +23,7 @@ type conversationRepo struct {
 	reports       []store.ConversationReport
 	staged        map[string]bool
 	affinity      map[store.AffinityKey]store.AffinitySnapshotKey
+	lastFilter    store.ConversationFilter
 }
 
 func conversationKeyOf(downstream, session string) string { return downstream + "|" + session }
@@ -105,6 +106,10 @@ func containsString(list []string, want string) bool {
 }
 
 func (r *conversationRepo) Conversations(_ context.Context, f store.ConversationFilter) (store.ConversationPage, error) {
+	r.lastFilter = f
+	if f.Cursor != "" && f.Cursor != "next-cursor" {
+		return store.ConversationPage{}, &store.FieldError{Path: "cursor", Reason: "must be a cursor returned by this endpoint"}
+	}
 	out := []store.Conversation{}
 	for _, conv := range r.conversations {
 		if f.From != nil && (conv.LastActivityAt == nil || conv.LastActivityAt.Before(*f.From)) {
@@ -261,6 +266,41 @@ func TestConversationReportRequiresScopedSystemKeyAndRejectsContent(t *testing.T
 			t.Fatalf("normalized metadata content field %s: %d %s", metadata, w.Code, w.Body.String())
 		}
 	}
+	for _, field := range []string{"response_body", "tool-output", "responseBody", "tool_output"} {
+		body := `{"omp_session_id":"` + session + `","` + field + `":"secret"}`
+		r = httptest.NewRequest("POST", "/api/conversation-reports", strings.NewReader(body))
+		r.Header.Set("Authorization", "Bearer "+key.Plaintext)
+		r.Header.Set("Content-Type", "application/json")
+		w = httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != 422 || !strings.Contains(w.Body.String(), "metadata only") {
+			t.Fatalf("normalized top-level content field %s: %d %s", field, w.Code, w.Body.String())
+		}
+	}
+
+	// Oversized reports are rejected before anything is stored.
+	stored := len(repo.reports)
+	oversized := `{"omp_session_id":"` + session + `","title":"` + strings.Repeat("x", conversationReportBodyLimit) + `"}`
+	r = httptest.NewRequest("POST", "/api/conversation-reports", strings.NewReader(oversized))
+	r.Header.Set("Authorization", "Bearer "+key.Plaintext)
+	r.Header.Set("Content-Type", "application/json")
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	if w.Code != 413 || !strings.Contains(w.Body.String(), "payload_too_large") {
+		t.Fatalf("oversized report: %d %s", w.Code, w.Body.String())
+	}
+	if len(repo.reports) != stored {
+		t.Fatalf("oversized report was stored: %d -> %d", stored, len(repo.reports))
+	}
+
+	// System API Keys cannot read conversation endpoints.
+	r = httptest.NewRequest("GET", "/api/conversations", nil)
+	r.Header.Set("Authorization", "Bearer "+key.Plaintext)
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	if w.Code != 401 {
+		t.Fatalf("system key read conversations: %d %s", w.Code, w.Body.String())
+	}
 
 	// An administrator cookie is not accepted for report ingestion.
 	w = request(h, cfg, cookie, "POST", "/api/conversation-reports", body)
@@ -313,6 +353,34 @@ func TestConversationReportRateLimitWindow(t *testing.T) {
 	}
 	if !a.allowConversationReport("key-1", now.Add(61*time.Second)) {
 		t.Fatal("request rejected after the window reset")
+	}
+}
+
+func TestConversationReportRateLimitHTTP(t *testing.T) {
+	h, cfg, cookie, repo := newConversationHarness(t)
+	key := mustCreateKey(t, h, cfg, cookie, "conversations:write")
+	session := "0193f0c2-7b1a-7c3e-9f00-000000000006"
+	body := `{"omp_session_id":"` + session + `","status":"active"}`
+	post := func() *httptest.ResponseRecorder {
+		r := httptest.NewRequest("POST", "/api/conversation-reports", strings.NewReader(body))
+		r.Header.Set("Authorization", "Bearer "+key)
+		r.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		return w
+	}
+	for i := range conversationReportPerMinute {
+		if w := post(); w.Code != 202 {
+			t.Fatalf("request %d: %d %s", i+1, w.Code, w.Body.String())
+		}
+	}
+	stored := len(repo.reports)
+	w := post()
+	if w.Code != 429 || w.Header().Get("Retry-After") != "60" {
+		t.Fatalf("over-limit report: %d retry-after=%q body=%s", w.Code, w.Header().Get("Retry-After"), w.Body.String())
+	}
+	if len(repo.reports) != stored {
+		t.Fatalf("rate-limited report was stored: %d -> %d", stored, len(repo.reports))
 	}
 }
 
@@ -443,6 +511,17 @@ func TestConversationListFiltersPaginationAndAffinity(t *testing.T) {
 	w = request(h, cfg, cookie, "GET", "/api/conversations?limit=20", "")
 	if w.Code != 200 || !strings.Contains(w.Body.String(), `"has_more":true`) || !strings.Contains(w.Body.String(), `"next_cursor":"next-cursor"`) {
 		t.Fatalf("pagination: %d %s", w.Code, w.Body.String())
+	}
+	w = request(h, cfg, cookie, "GET", "/api/conversations?limit=20&cursor=next-cursor", "")
+	if w.Code != 200 {
+		t.Fatalf("second page: %d %s", w.Code, w.Body.String())
+	}
+	if repo.lastFilter.Cursor != "next-cursor" {
+		t.Fatalf("second page cursor = %q, want next-cursor", repo.lastFilter.Cursor)
+	}
+	w = request(h, cfg, cookie, "GET", "/api/conversations?limit=20&cursor=bad-cursor", "")
+	if w.Code != 422 {
+		t.Fatalf("invalid cursor: %d %s", w.Code, w.Body.String())
 	}
 	w = request(h, cfg, cookie, "GET", "/api/conversations?sort=bad", "")
 	if w.Code != 422 {

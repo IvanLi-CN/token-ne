@@ -104,7 +104,7 @@ func TestSessionsTopicAcceptsCursorAndTrimsFilters(t *testing.T) {
 }
 
 func TestSessionsTopicNormalizesOptionalFiltersAndStatusOrder(t *testing.T) {
-	empty := parseSpec("live.sessions", json.RawMessage(`{"source":" ","model":" ","q":" ","cursor":" ","status":[]}`))
+	empty := parseSpec("live.sessions", json.RawMessage(`{"source":" ","model":" ","q":" ","cursor":" ","status":[" ",""]}`))
 	if empty.paramErr != nil {
 		t.Fatalf("empty optional filters rejected: %+v", empty.paramErr)
 	}
@@ -122,6 +122,13 @@ func TestSessionsTopicNormalizesOptionalFiltersAndStatusOrder(t *testing.T) {
 	}
 	if string(first.canonical) != string(second.canonical) {
 		t.Fatalf("equivalent status filters have different canonical keys: %s vs %s", first.canonical, second.canonical)
+	}
+	mixed := parseSpec("live.sessions", json.RawMessage(`{"status":[" idle ","","active"]}`))
+	if mixed.paramErr != nil {
+		t.Fatalf("status with blanks rejected: %+v", mixed.paramErr)
+	}
+	if string(mixed.canonical) != string(first.canonical) {
+		t.Fatalf("blank status changed canonical key: %s vs %s", mixed.canonical, first.canonical)
 	}
 }
 

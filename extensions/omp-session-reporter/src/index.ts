@@ -38,6 +38,7 @@ type ExtensionApiLike = {
 
 type QueueDestination = { gatewayUrl: string; systemApiKey: string };
 type RetiredQueue = { queue: ReportQueue; destination: QueueDestination; adopted: boolean };
+type PendingInitialReport = { clear: () => void };
 
 async function loadSettings(cwd: string): Promise<ReporterSettings> {
   let record: Record<string, unknown> = {};
@@ -76,6 +77,7 @@ export default function tokenNeSessionReporter(pi: ExtensionApiLike) {
   let switching = false;
   let activation: Promise<void> | null = null;
   let activationGeneration = 0;
+  let pendingInitialReport: PendingInitialReport | null = null;
 
   const sessionIdOf = (ctx: ExtensionContextLike) => ctx.sessionManager?.getSessionId?.() ?? "";
 
@@ -211,6 +213,11 @@ export default function tokenNeSessionReporter(pi: ExtensionApiLike) {
     heartbeat = null;
   };
 
+  const clearPendingInitialReport = () => {
+    pendingInitialReport?.clear();
+    pendingInitialReport = null;
+  };
+
   const startHeartbeat = (ctx: ExtensionContextLike) => {
     stopHeartbeat();
     const handle = ctx.setInterval?.(() => {
@@ -221,8 +228,34 @@ export default function tokenNeSessionReporter(pi: ExtensionApiLike) {
     }
   };
 
-  const activateSession = async (ctx: ExtensionContextLike, generation: number) => {
+  // OMP restores model/thinking/context after session_switch and session_branch
+  // handlers return. Defer the first snapshot to the next macrotask so it
+  // reports the restored session instead of the previous session's metadata.
+  const scheduleInitialReport = (ctx: ExtensionContextLike, generation: number) => {
+    clearPendingInitialReport();
+    const run = () => {
+      pendingInitialReport = null;
+      if (generation !== activationGeneration || switching) return;
+      if (!latestCtx || !matchesActiveSession(latestCtx)) return;
+      report(latestCtx, "active");
+      startHeartbeat(latestCtx);
+    };
+    const handle = ctx.setTimeout?.(run, 0);
+    if (handle !== undefined && handle !== null) {
+      pendingInitialReport = { clear: () => ctx.clearTimer?.(handle) };
+      return;
+    }
+    const fallback = setTimeout(run, 0);
+    pendingInitialReport = { clear: () => clearTimeout(fallback) };
+  };
+
+  const activateSession = async (
+    ctx: ExtensionContextLike,
+    generation: number,
+    deferInitialReport: boolean,
+  ) => {
     if (ctx.agent?.kind === "sub" || generation !== activationGeneration) return;
+    clearPendingInitialReport();
     stopHeartbeat();
     try {
       const nextSettings = await loadSettings(ctx.sessionManager?.getCwd?.() ?? ctx.cwd ?? process.cwd());
@@ -238,19 +271,25 @@ export default function tokenNeSessionReporter(pi: ExtensionApiLike) {
         return;
       }
       ensureQueue(settings);
-      report(ctx, "active");
-      startHeartbeat(ctx);
+      if (deferInitialReport) {
+        scheduleInitialReport(ctx, generation);
+      } else {
+        report(ctx, "active");
+        startHeartbeat(ctx);
+      }
     } finally {
       if (generation === activationGeneration) switching = false;
     }
   };
 
-  const runActivation = (ctx: ExtensionContextLike) => {
+  const runActivation = (ctx: ExtensionContextLike, deferInitialReport = false) => {
     if (ctx.agent?.kind === "sub") return Promise.resolve();
     const generation = ++activationGeneration;
     switching = true;
     const previous = activation ?? Promise.resolve();
-    const promise = previous.catch(() => {}).then(() => activateSession(ctx, generation));
+    const promise = previous
+      .catch(() => {})
+      .then(() => activateSession(ctx, generation, deferInitialReport));
     activation = promise;
     promise.then(
       () => {
@@ -280,11 +319,11 @@ export default function tokenNeSessionReporter(pi: ExtensionApiLike) {
   });
 
   pi.on("session_switch", async (_event, ctx) => {
-    await runActivation(ctx);
+    await runActivation(ctx, true);
   });
 
   pi.on("session_branch", async (_event, ctx) => {
-    await runActivation(ctx);
+    await runActivation(ctx, true);
   });
 
   pi.on("session_shutdown", async (_event, ctx) => {
@@ -292,6 +331,7 @@ export default function tokenNeSessionReporter(pi: ExtensionApiLike) {
     activationGeneration++;
     switching = true;
     stopHeartbeat();
+    clearPendingInitialReport();
     latestCtx = ctx;
     const current = queue;
     queue = null;

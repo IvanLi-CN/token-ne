@@ -22,8 +22,8 @@
 | REQ-CONV-001 | 已实现（待验证） | `server/migrations/00059_conversations.sql` 建 `conversations`（唯一键 `(downstream_key_id, session_key)`）与 `conversation_reports`；`server/internal/store/conversations.go` 读写；无正文列 |
 | REQ-CONV-002 | 已实现（待验证） | `usage_ingest.go` 在摄入事务内调用 `upsertConversationsTx`，仅对 `result.Inserted` 增量累加；重复事件由 `usage_events` 的 `event_id` 去重跳过 |
 | REQ-CONV-003 | 已实现 | `server/internal/httpapi/conversations.go` 的 `reportConversation`：Bearer + `conversations:write`、64 KiB 上限、120 次/分钟限流、内容字段拒绝、最新快照覆盖 |
-| REQ-CONV-004 | 已实现（待验证） | `conversation_reports` 暂存；`SaveConversationReport` 按 `omp_session_id::text = session_key` 合并全部匹配行；`upsertConversationsTx` 对后到的用量行调用 `mergeConversationReportsTx(..., true)` 合并先到报告；报告不创建会话行；列表与详情 API 返回 `metadata_linkage`，暂存报告未命中时 UI 显示「元数据未关联」 |
-| REQ-CONV-005 | 已实现（待验证） | `AdvanceConversationStatuses` 在既有 `retention.prune` 计划任务中推进 active/idle/ended；无插件只产生 active/idle/unknown 推断，详情标 `status_inferred` |
+| REQ-CONV-004 | 已实现（待验证） | `conversation_reports` 暂存；`SaveConversationReport` 按 `omp_session_id::text = session_key` 合并全部匹配行；`upsertConversationsTx` 对后到的用量行调用 `mergeConversationReportsTx(..., true)` 合并先到报告；报告不创建会话行；列表与详情 API 返回 `metadata_linkage`，同键暂存报告未命中时 UI 显示「元数据未关联」，显式键不同源时显示「无 OMP 元数据」 |
+| REQ-CONV-005 | 已实现（待验证） | `AdvanceConversationStatuses` 在 `retention.prune` 与独立状态 tick（≤1 分钟）中推进 active/idle/ended；无插件只产生 active/idle/unknown 推断，详情标 `status_inferred` |
 | REQ-CONV-006 | 已实现 | `GET /api/conversations` 支持 range/status/source/model/q/sort/cursor/limit；`live.sessions` 复用工作集同 tick 亲和快照，工作集外键回退有界查询，不可用为 `null` |
 | REQ-CONV-007 | 已实现 | `GET /api/conversations/{downstream_key_id}/{session_key}`；详情页复用亲和记录接口；`web/src/features/live/conversation-detail.tsx` 新增 OMP 区块 |
 | REQ-CONV-008 | 已实现 | `live.sessions` 话题加入 `topics.go` 与 `payloads_sessions.go`，复用 Live channel 的快照/增量/不可用语义；`live.conversations` 不变 |
@@ -35,7 +35,7 @@
 
 ## Coverage / rollout summary
 
-- 后端：新增迁移、存储层、报告/列表/详情接口、scope 与限流、`live.sessions` 话题、在 `retention.prune` 计划任务内推进状态与保留期清理。
+- 后端：新增迁移、存储层、报告/列表/详情接口、scope 与限流、`live.sessions` 话题、独立状态 tick 与 `retention.prune` 保留期清理。
 - Web：会话页新增持久会话区块（`live.sessions`），详情页新增 OMP 元数据区块；卡片显示 OMP 标记、标题与推断/实测状态。
 - 插件：`token-ne-omp-session-reporter` 通过 OMP 插件设置或 `TOKENNE_URL`/`TOKENNE_SYSTEM_API_KEY` 配置；主会话上报，subagent 跳过。
 - 未在真实 PostgreSQL 上执行迁移与 SQL 集成测试；隔离 OMP 环境已验证 marketplace 安装与插件配置，真实 OMP 会话端到端验证仍待执行。

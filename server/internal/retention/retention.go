@@ -80,15 +80,48 @@ func (s *Service) RunScheduler(ctx context.Context, tick time.Duration) {
 	if tick <= 0 {
 		tick = 30 * time.Second
 	}
+	statusTick := time.Minute
+	if tick < statusTick {
+		statusTick = tick
+	}
 	timer := time.NewTicker(tick)
 	defer timer.Stop()
+	statusTimer := time.NewTicker(statusTick)
+	defer statusTimer.Stop()
+	// Status thresholds are minute-scale; advance them independently of the
+	// ten-minute prune task so active/idle/ended do not lag by a prune slot.
+	s.advanceConversationStatuses(ctx)
 	for {
 		select {
 		case <-ctx.Done():
 			return
+		case <-statusTimer.C:
+			s.advanceConversationStatuses(ctx)
 		case <-timer.C:
 			s.runDue(ctx)
 		}
+	}
+}
+
+func (s *Service) conversationThresholds() (time.Duration, time.Duration) {
+	idleAfter := time.Duration(s.ConversationIdleAfterMinutes) * time.Minute
+	if idleAfter <= 0 {
+		idleAfter = 5 * time.Minute
+	}
+	endAfter := time.Duration(s.ConversationEndAfterMinutes) * time.Minute
+	if endAfter <= 0 {
+		endAfter = 30 * time.Minute
+	}
+	if endAfter <= idleAfter {
+		endAfter = idleAfter + 25*time.Minute
+	}
+	return idleAfter, endAfter
+}
+
+func (s *Service) advanceConversationStatuses(ctx context.Context) {
+	idleAfter, endAfter := s.conversationThresholds()
+	if _, err := s.Store.AdvanceConversationStatuses(ctx, time.Now().UTC(), idleAfter, endAfter); err != nil {
+		slog.Warn("scheduled conversation status advance failed", "error", err)
 	}
 }
 
@@ -163,17 +196,7 @@ func (s *Service) runOnce(ctx context.Context, trigger string, audit store.Audit
 	if rollupErr != nil {
 		firstErr = fmt.Errorf("rollup usage before prune: %w", rollupErr)
 	}
-	idleAfter := time.Duration(s.ConversationIdleAfterMinutes) * time.Minute
-	if idleAfter <= 0 {
-		idleAfter = 5 * time.Minute
-	}
-	endAfter := time.Duration(s.ConversationEndAfterMinutes) * time.Minute
-	if endAfter <= 0 {
-		endAfter = 30 * time.Minute
-	}
-	if endAfter <= idleAfter {
-		endAfter = idleAfter + 25*time.Minute
-	}
+	idleAfter, endAfter := s.conversationThresholds()
 	if task.LastStartedAt != nil {
 		if err := s.renewLease(ctx, TaskKey, Lease, *task.LastStartedAt); err != nil {
 			statusErr = fmt.Errorf("renew lease before conversation statuses: %w", err)

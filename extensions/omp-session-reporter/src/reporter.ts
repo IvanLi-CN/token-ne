@@ -48,6 +48,12 @@ export interface ConversationReportBody {
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const REPORT_METADATA_KEYS = ["context_used", "context_window"] as const;
+const MAX_TITLE_RUNES = 512;
+
+function sanitizeTitle(value: string): string {
+  const cleaned = value.replace(/[\u0000-\u001f\u007f-\u009f]/g, "").trim();
+  return Array.from(cleaned).slice(0, MAX_TITLE_RUNES).join("").trim();
+}
 
 function reportMetadata(value: Record<string, unknown> | undefined): Record<string, unknown> | undefined {
   if (!value) return undefined;
@@ -112,8 +118,11 @@ export function buildReport(snapshot: SessionSnapshot, settings: ReporterSetting
   if (snapshot.agentKind) report.agent_kind = snapshot.agentKind;
   if (snapshot.agentName) report.agent_name = snapshot.agentName;
   if (settings.reportTitle && snapshot.title && snapshot.titleSource === "user") {
-    report.title = snapshot.title;
-    report.title_source = "user";
+    const title = sanitizeTitle(snapshot.title);
+    if (title) {
+      report.title = title;
+      report.title_source = "user";
+    }
   }
   if (settings.reportCwd && snapshot.cwd) {
     const label = basename(snapshot.cwd);
@@ -239,9 +248,16 @@ export function createReportQueue(options: ReportQueueOptions): ReportQueue {
   };
 }
 
-export async function sendReport(origin: string, apiKey: string, body: ConversationReportBody, fetchImpl: typeof fetch = fetch, signal?: AbortSignal): Promise<void> {
+export async function sendReport(
+  origin: string,
+  apiKey: string,
+  body: ConversationReportBody,
+  fetchImpl: typeof fetch = fetch,
+  signal?: AbortSignal,
+  timeoutMs = 5000,
+): Promise<void> {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 5000);
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
   const onAbort = () => controller.abort();
   if (signal?.aborted) controller.abort();
   else signal?.addEventListener("abort", onAbort, { once: true });
