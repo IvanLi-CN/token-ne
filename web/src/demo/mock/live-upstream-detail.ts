@@ -36,6 +36,22 @@ function latestAt(rows: LiveRecord[]): string | null {
   );
 }
 
+/** Earliest of the rows' own calls; `null` when this scope has no call at all. */
+function earliestAt(rows: LiveRecord[]): string | null {
+  return rows.reduce<string | null>(
+    (earliest, row) =>
+      earliest === null || row.occurred_at < earliest ? row.occurred_at : earliest,
+    null,
+  );
+}
+
+function sumKnown(
+  rows: LiveRecord[],
+  value: (row: LiveRecord) => number | null | undefined,
+): number {
+  return rows.reduce((total, row) => total + (value(row) ?? 0), 0);
+}
+
 function metricBlock(rows: LiveRecord[]): UpstreamDetailLatency {
   const readings = (value: (row: LiveRecord) => number | null | undefined) =>
     rows.map(value).filter((item): item is number => item != null);
@@ -150,13 +166,16 @@ export function upstreamDetailPage({
   const capturedAtMs = Date.parse(capturedAt);
   const inWindow = (rows: LiveRecord[]) =>
     metricBlock(
-      rows.filter((record) => capturedAtMs - Date.parse(record.occurred_at) <= FIVE_MINUTES),
+      rows.filter((record) => {
+        const at = Date.parse(record.occurred_at);
+        return !Number.isNaN(at) && at >= capturedAtMs - FIVE_MINUTES && at < capturedAtMs;
+      }),
     );
   const span = demoWindowSpan(window);
   const from = span === null ? Number.NEGATIVE_INFINITY : capturedAtMs - span;
   const inSelectedWindow = (record: LiveRecord) => {
     const at = Date.parse(record.occurred_at);
-    return at >= from && at <= capturedAtMs;
+    return !Number.isNaN(at) && at >= from && at < capturedAtMs;
   };
   const selectedWindow = (rows: LiveRecord[]) => metricBlock(rows.filter(inSelectedWindow));
 
@@ -174,10 +193,18 @@ export function upstreamDetailPage({
       failure_requests: failed,
       total_tokens: sumOrNull(landed.map((record) => record.total_tokens)) ?? 0,
       cached_input_tokens: sumOrNull(landed.map((record) => record.cached_input_tokens)) ?? 0,
+      cached_input_tokens_paired: sumKnown(landed, (record) =>
+        record.input_tokens == null ? null : record.cached_input_tokens,
+      ),
+      input_tokens_paired: sumKnown(landed, (record) =>
+        record.cached_input_tokens == null ? null : record.input_tokens,
+      ),
       cost_usd: sumOrNull(landed.map((record) => record.cost_usd)),
+      cost_known_requests: landed.filter((record) => record.cost_usd != null).length,
       // A row that landed nothing here has no time of its own: the
       // conversation's overall last call may belong to another upstream, and
       // reporting it here would attribute that call to this one (REQ-LIVE-028).
+      first_at: earliestAt(landed),
       last_at: latestAt(landed),
     };
   });
@@ -207,7 +234,14 @@ export function upstreamDetailPage({
         requests: landed.length,
         total_tokens: sumOrNull(landed.map((record) => record.total_tokens)) ?? 0,
         cached_input_tokens: sumOrNull(landed.map((record) => record.cached_input_tokens)) ?? 0,
+        cached_input_tokens_paired: sumKnown(landed, (record) =>
+          record.input_tokens == null ? null : record.cached_input_tokens,
+        ),
+        input_tokens_paired: sumKnown(landed, (record) =>
+          record.cached_input_tokens == null ? null : record.input_tokens,
+        ),
         cost_usd: sumOrNull(landed.map((record) => record.cost_usd)),
+        cost_known_requests: landed.filter((record) => record.cost_usd != null).length,
         last_at: latestAt(landed),
       };
     });
@@ -249,10 +283,12 @@ export function upstreamDetailPage({
     captured_at: capturedAt,
     upstream_id: upstreamId,
     section,
+    window,
     limit,
     next_cursor: next,
     has_more: next !== null,
     truncated: 0,
+    window_truncated: false,
     ...(section === "models" ? { models: pageModels } : { conversations: pageConversations }),
     metrics,
   };

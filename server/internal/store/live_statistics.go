@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/IvanLi-CN/token-ne/server/internal/usage"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -111,6 +112,20 @@ func ResolveLiveWindow(name string, now time.Time) (from, to time.Time, all bool
 	}
 }
 
+// rawBoundaryEnd is the exclusive end of the raw-read interval covering a
+// non-hour-aligned window start. Rollup reads begin at from, so the partial
+// hour containing from is read from raw rows; the raw tail at cutoff is added
+// separately. When cutoff falls inside that partial hour, the two intervals
+// meet at cutoff; when from is hour-aligned, boundaryEnd is from and raw only
+// contributes the tail.
+func rawBoundaryEnd(from, cutoff time.Time) time.Time {
+	end := firstWholeHour(from.UTC())
+	if end.After(cutoff) {
+		return cutoff
+	}
+	return end
+}
+
 // LiveConversationUsage reads the selected window for a bounded set of
 // conversation keys. Complete hours before the rollup cutoff come from
 // usage_conversation_rollup_hourly; the current/dirty tail comes from raw
@@ -122,12 +137,14 @@ func (s *Store) LiveConversationUsage(ctx context.Context, keys []AffinityKey, f
 	}
 	downstream, prompts := affinityKeyArrays(keys)
 	cutoff := s.rollupCutoff(now)
+	boundaryEnd := rawBoundaryEnd(from, cutoff)
 	rows, err := s.Pool.Query(ctx, `
 with keys as (
  select * from unnest($1::uuid[], $2::text[]) as k(downstream_key_id, prompt_cache_key)
 ),
 rollup as (
- select r.downstream_key_id, r.prompt_cache_key,
+ select r.downstream_key_id,
+  btrim(left(regexp_replace(r.prompt_cache_key, '^[[:space:]]+|[[:space:]]+$', '', 'g'), 256)) as prompt_cache_key,
   sum(r.requests)::bigint as requests,
   sum(r.success_requests)::bigint as success_requests,
   sum(r.failure_requests)::bigint as failure_requests,
@@ -144,23 +161,27 @@ rollup as (
   min(r.first_occurred_at) as first_occurred_at,
   max(r.last_occurred_at) as last_occurred_at
  from usage_conversation_rollup_hourly r
- join keys k on k.downstream_key_id = r.downstream_key_id and k.prompt_cache_key = r.prompt_cache_key
- where r.bucket_start >= date_trunc('hour', $3::timestamptz at time zone 'UTC') at time zone 'UTC'
+ join keys k on k.downstream_key_id = r.downstream_key_id
+  and k.prompt_cache_key = btrim(left(regexp_replace(r.prompt_cache_key, '^[[:space:]]+|[[:space:]]+$', '', 'g'), 256))
+ where r.bucket_start >= $3
   and r.bucket_start < $4 and r.bucket_start < $5
  group by 1,2
 ),
 rollup_models as (
- select r.downstream_key_id, r.prompt_cache_key,
+ select r.downstream_key_id,
+  btrim(left(regexp_replace(r.prompt_cache_key, '^[[:space:]]+|[[:space:]]+$', '', 'g'), 256)) as prompt_cache_key,
   coalesce(array_agg(distinct m.model) filter (where m.model is not null), '{}'::text[]) as models
  from usage_conversation_rollup_hourly r
- join keys k on k.downstream_key_id = r.downstream_key_id and k.prompt_cache_key = r.prompt_cache_key
+ join keys k on k.downstream_key_id = r.downstream_key_id
+  and k.prompt_cache_key = btrim(left(regexp_replace(r.prompt_cache_key, '^[[:space:]]+|[[:space:]]+$', '', 'g'), 256))
  left join lateral unnest(r.models) as m(model) on true
- where r.bucket_start >= date_trunc('hour', $3::timestamptz at time zone 'UTC') at time zone 'UTC'
+ where r.bucket_start >= $3
   and r.bucket_start < $4 and r.bucket_start < $5
  group by 1,2
 ),
 raw as (
- select e.downstream_key_id, e.prompt_cache_key,
+ select e.downstream_key_id,
+  btrim(left(regexp_replace(e.prompt_cache_key, '^[[:space:]]+|[[:space:]]+$', '', 'g'), 256)) as prompt_cache_key,
   coalesce(sum(e.request_count),0)::bigint as requests,
   coalesce(sum(e.success_count),0)::bigint as success_requests,
   coalesce(sum(e.failure_count),0)::bigint as failure_requests,
@@ -178,8 +199,10 @@ raw as (
   max(e.occurred_at) as last_occurred_at,
   coalesce(array_agg(distinct coalesce(e.resolved_model, e.requested_model)) filter (where coalesce(e.resolved_model, e.requested_model) is not null), '{}'::text[]) as models
  from usage_events e
- join keys k on k.downstream_key_id = e.downstream_key_id and k.prompt_cache_key = e.prompt_cache_key
- where e.source = 'gateway' and e.occurred_at >= $3 and e.occurred_at < $4 and e.occurred_at >= $5
+ join keys k on k.downstream_key_id = e.downstream_key_id
+  and k.prompt_cache_key = btrim(left(regexp_replace(e.prompt_cache_key, '^[[:space:]]+|[[:space:]]+$', '', 'g'), 256))
+ where e.source = 'gateway' and e.occurred_at >= $3 and e.occurred_at < $4
+  and (e.occurred_at >= $5 or e.occurred_at < least($6, $5))
  group by 1,2
 )
 select coalesce(r.downstream_key_id, w.downstream_key_id)::text,
@@ -203,7 +226,7 @@ select coalesce(r.downstream_key_id, w.downstream_key_id)::text,
 from rollup r
 full outer join raw w on r.downstream_key_id = w.downstream_key_id and r.prompt_cache_key = w.prompt_cache_key
 left join rollup_models rm on rm.downstream_key_id = r.downstream_key_id and rm.prompt_cache_key = r.prompt_cache_key`,
-		downstream, prompts, from, to, cutoff)
+		downstream, prompts, from, to, cutoff, boundaryEnd)
 	if err != nil {
 		return nil, err
 	}
@@ -240,11 +263,16 @@ with keys as (
 ),
 ranked as (
  select `+requestColumns+`,
-  row_number() over (partition by u.downstream_key_id, u.prompt_cache_key order by u.occurred_at desc, u.event_id desc) as rn
+  row_number() over (
+   partition by u.downstream_key_id,
+    btrim(left(regexp_replace(u.prompt_cache_key, '^[[:space:]]+|[[:space:]]+$', '', 'g'), 256))
+   order by u.occurred_at desc, u.event_id desc
+  ) as rn
  from usage_events u
  left join upstreams up on up.id = u.upstream_id
  left join downstream_api_keys k on k.id = u.downstream_key_id
- join keys kk on kk.downstream_key_id = u.downstream_key_id and kk.prompt_cache_key = u.prompt_cache_key
+ join keys kk on kk.downstream_key_id = u.downstream_key_id
+  and kk.prompt_cache_key = btrim(left(regexp_replace(u.prompt_cache_key, '^[[:space:]]+|[[:space:]]+$', '', 'g'), 256))
  where u.source = 'gateway' and u.occurred_at >= $3 and u.occurred_at < $4
 )
 select * from ranked where rn <= $5
@@ -264,7 +292,11 @@ order by downstream_key_id, prompt_cache_key, occurred_at desc, event_id desc`,
 		if v.DownstreamKeyID == nil || v.PromptCacheKey == nil {
 			continue
 		}
-		key := AffinityKey{DownstreamKeyID: *v.DownstreamKeyID, PromptCacheKey: *v.PromptCacheKey}
+		prompt := usage.NormalizePromptCacheKey(v.PromptCacheKey)
+		if prompt == nil {
+			continue
+		}
+		key := AffinityKey{DownstreamKeyID: *v.DownstreamKeyID, PromptCacheKey: *prompt}
 		out[key] = append(out[key], v)
 	}
 	return out, rows.Err()
@@ -294,6 +326,7 @@ type UpstreamUsageWindow struct {
 // the upstream rollup plus the raw tail. It is one scan for all cards.
 func (s *Store) LiveUpstreamUsageWindow(ctx context.Context, from, to, now time.Time) (map[string]UpstreamUsageWindow, error) {
 	cutoff := s.rollupCutoff(now)
+	boundaryEnd := rawBoundaryEnd(from, cutoff)
 	rows, err := s.Pool.Query(ctx, `
 with rollup as (
  select upstream_id,
@@ -313,7 +346,7 @@ with rollup as (
   max(last_occurred_at) as last_occurred_at
  from usage_upstream_rollup_hourly
  where upstream_id is not null
-  and bucket_start >= date_trunc('hour', $1::timestamptz at time zone 'UTC') at time zone 'UTC'
+  and bucket_start >= $1
   and bucket_start < $2 and bucket_start < $3
  group by upstream_id
 ),
@@ -335,7 +368,8 @@ raw as (
   max(e.occurred_at) as last_occurred_at
  from usage_events e
  where e.source = 'gateway' and e.upstream_id is not null
-  and e.occurred_at >= $1 and e.occurred_at < $2 and e.occurred_at >= $3
+  and e.occurred_at >= $1 and e.occurred_at < $2
+  and (e.occurred_at >= $3 or e.occurred_at < least($4, $3))
  group by upstream_id
 )
 select coalesce(r.upstream_id, w.upstream_id)::text,
@@ -355,7 +389,7 @@ select coalesce(r.upstream_id, w.upstream_id)::text,
  greatest(r.last_occurred_at, w.last_occurred_at)
 from rollup r
 full outer join raw w on r.upstream_id = w.upstream_id`,
-		from, to, cutoff)
+		from, to, cutoff, boundaryEnd)
 	if err != nil {
 		return nil, err
 	}
@@ -432,6 +466,7 @@ type UpstreamConversationRow struct {
 // carry the last key of the previous page.
 func (s *Store) LiveUpstreamConversationPage(ctx context.Context, upstreamID string, from, to, now time.Time, afterDownstream, afterPrompt string, limit int) ([]UpstreamConversationRow, bool, error) {
 	cutoff := s.rollupCutoff(now)
+	boundaryEnd := rawBoundaryEnd(from, cutoff)
 	rows, err := s.Pool.Query(ctx, `
 with rollup as (
  select r.downstream_key_id, r.prompt_cache_key,
@@ -448,7 +483,7 @@ with rollup as (
   max(r.last_occurred_at) as last_occurred_at
  from usage_conversation_rollup_hourly r
  where r.upstream_id = $1::uuid
-  and r.bucket_start >= date_trunc('hour', $2::timestamptz at time zone 'UTC') at time zone 'UTC'
+  and r.bucket_start >= $2
   and r.bucket_start < $3 and r.bucket_start < $4
  group by 1,2
 ),
@@ -458,7 +493,7 @@ rollup_models as (
  from usage_conversation_rollup_hourly r
  left join lateral unnest(r.models) as m(model) on true
  where r.upstream_id = $1::uuid
-  and r.bucket_start >= date_trunc('hour', $2::timestamptz at time zone 'UTC') at time zone 'UTC'
+  and r.bucket_start >= $2
   and r.bucket_start < $3 and r.bucket_start < $4
  group by 1,2
 ),
@@ -478,7 +513,8 @@ raw as (
   coalesce(array_agg(distinct coalesce(e.resolved_model, e.requested_model)) filter (where coalesce(e.resolved_model, e.requested_model) is not null), '{}'::text[]) as models
  from usage_events e
  where e.source = 'gateway' and e.upstream_id = $1::uuid
-  and e.occurred_at >= $2 and e.occurred_at < $3 and e.occurred_at >= $4
+  and e.occurred_at >= $2 and e.occurred_at < $3
+  and (e.occurred_at >= $4 or e.occurred_at < least($8, $4))
   and e.downstream_key_id is not null and e.prompt_cache_key is not null
  group by 1,2
 ),
@@ -508,7 +544,7 @@ select downstream_key_id, prompt_cache_key, models, requests, success_requests, 
 from combined
 where ($5::uuid is null or (downstream_key_id::uuid, prompt_cache_key) > ($5::uuid, $6::text))
 order by downstream_key_id, prompt_cache_key
-limit $7`, upstreamID, from, to, cutoff, nullableUUID(afterDownstream), afterPrompt, limit+1)
+limit $7`, upstreamID, from, to, cutoff, nullableUUID(afterDownstream), afterPrompt, limit+1, boundaryEnd)
 	if err != nil {
 		return nil, false, err
 	}
@@ -549,6 +585,7 @@ type UpstreamModelRow struct {
 
 func (s *Store) LiveUpstreamModelPage(ctx context.Context, upstreamID string, from, to, now time.Time, afterModel string, limit int) ([]UpstreamModelRow, bool, error) {
 	cutoff := s.rollupCutoff(now)
+	boundaryEnd := rawBoundaryEnd(from, cutoff)
 	rows, err := s.Pool.Query(ctx, `
 with rollup as (
  select model,
@@ -563,7 +600,7 @@ with rollup as (
   max(last_occurred_at) as last_occurred_at
  from usage_model_rollup_hourly
  where upstream_id = $1::uuid
-  and bucket_start >= date_trunc('hour', $2::timestamptz at time zone 'UTC') at time zone 'UTC'
+  and bucket_start >= $2
   and bucket_start < $3 and bucket_start < $4
  group by model
 ),
@@ -580,7 +617,8 @@ raw as (
   max(e.occurred_at) as last_occurred_at
  from usage_events e
  where e.source = 'gateway' and e.upstream_id = $1::uuid
-  and e.occurred_at >= $2 and e.occurred_at < $3 and e.occurred_at >= $4
+  and e.occurred_at >= $2 and e.occurred_at < $3
+  and (e.occurred_at >= $4 or e.occurred_at < least($7, $4))
   and coalesce(e.resolved_model, e.requested_model) is not null
  group by 1
 ),
@@ -603,7 +641,7 @@ select model, requests, total_tokens, cached_input_tokens, cached_input_tokens_p
 from combined
 where ($5::text = '' or model > $5::text)
 order by model
-limit $6`, upstreamID, from, to, cutoff, afterModel, limit+1)
+limit $6`, upstreamID, from, to, cutoff, afterModel, limit+1, boundaryEnd)
 	if err != nil {
 		return nil, false, err
 	}
@@ -685,6 +723,7 @@ group by 1,2`, upstreamID, downstream, prompts, now.Add(-5*time.Minute), now)
 	}
 	rows.Close()
 	cutoff := s.rollupCutoff(now)
+	boundaryEnd := rawBoundaryEnd(from, cutoff)
 	histRows, err := s.Pool.Query(ctx, `
 with keys as (select * from unnest($5::uuid[], $6::text[]) as k(d, p))
 select kind, downstream_key_id::text, prompt_cache_key, bucket, sum(n)::bigint from (
@@ -693,7 +732,7 @@ select kind, downstream_key_id::text, prompt_cache_key, bucket, sum(n)::bigint f
  cross join lateral unnest(r.duration_hist) with ordinality as u(n, ordinality)
  join keys k on r.downstream_key_id = k.d and r.prompt_cache_key = k.p
  where r.upstream_id = $1::uuid
-  and r.bucket_start >= date_trunc('hour', $2::timestamptz at time zone 'UTC') at time zone 'UTC'
+  and r.bucket_start >= $2
   and r.bucket_start < $3 and r.bucket_start < $4
  union all
  select 1, r.downstream_key_id, r.prompt_cache_key, (u.ordinality - 1)::int, u.n::bigint
@@ -701,7 +740,7 @@ select kind, downstream_key_id::text, prompt_cache_key, bucket, sum(n)::bigint f
  cross join lateral unnest(r.ttft_hist) with ordinality as u(n, ordinality)
  join keys k on r.downstream_key_id = k.d and r.prompt_cache_key = k.p
  where r.upstream_id = $1::uuid
-  and r.bucket_start >= date_trunc('hour', $2::timestamptz at time zone 'UTC') at time zone 'UTC'
+  and r.bucket_start >= $2
   and r.bucket_start < $3 and r.bucket_start < $4
  union all
  select 2, r.downstream_key_id, r.prompt_cache_key, (u.ordinality - 1)::int, u.n::bigint
@@ -709,32 +748,35 @@ select kind, downstream_key_id::text, prompt_cache_key, bucket, sum(n)::bigint f
  cross join lateral unnest(r.ttfb_hist) with ordinality as u(n, ordinality)
  join keys k on r.downstream_key_id = k.d and r.prompt_cache_key = k.p
  where r.upstream_id = $1::uuid
-  and r.bucket_start >= date_trunc('hour', $2::timestamptz at time zone 'UTC') at time zone 'UTC'
+  and r.bucket_start >= $2
   and r.bucket_start < $3 and r.bucket_start < $4
  union all
  select 0, e.downstream_key_id, e.prompt_cache_key, width_bucket(e.duration_ms, `+latencyThresholdsSQL+`)::int, count(*)::bigint
  from usage_events e join keys k on e.downstream_key_id = k.d and e.prompt_cache_key = k.p
  where e.source = 'gateway' and e.upstream_id = $1::uuid
-  and e.occurred_at >= $2 and e.occurred_at < $3 and e.occurred_at >= $4 and e.duration_ms is not null
+  and e.occurred_at >= $2 and e.occurred_at < $3
+  and (e.occurred_at >= $4 or e.occurred_at < least($7, $4)) and e.duration_ms is not null
  group by 1,2,3,4
  union all
  select 1, e.downstream_key_id, e.prompt_cache_key, width_bucket(e.ttft_ms, `+latencyThresholdsSQL+`)::int, count(*)::bigint
  from usage_events e join keys k on e.downstream_key_id = k.d and e.prompt_cache_key = k.p
  where e.source = 'gateway' and e.upstream_id = $1::uuid
-  and e.occurred_at >= $2 and e.occurred_at < $3 and e.occurred_at >= $4 and e.ttft_ms is not null
+  and e.occurred_at >= $2 and e.occurred_at < $3
+  and (e.occurred_at >= $4 or e.occurred_at < least($7, $4)) and e.ttft_ms is not null
  group by 1,2,3,4
  union all
  select 2, e.downstream_key_id, e.prompt_cache_key, width_bucket(e.attempt_ttfb_ms, `+latencyThresholdsSQL+`)::int, count(*)::bigint
  from usage_events e join keys k on e.downstream_key_id = k.d and e.prompt_cache_key = k.p
  where e.source = 'gateway' and e.upstream_id = $1::uuid
-  and e.occurred_at >= $2 and e.occurred_at < $3 and e.occurred_at >= $4 and e.attempt_ttfb_ms is not null
+  and e.occurred_at >= $2 and e.occurred_at < $3
+  and (e.occurred_at >= $4 or e.occurred_at < least($7, $4)) and e.attempt_ttfb_ms is not null
  group by 1,2,3,4
  union all
  select 3, r.downstream_key_id, r.prompt_cache_key, 0, coalesce(sum(r.duration_sum_ms),0)::bigint
  from usage_conversation_rollup_hourly r
  join keys k on r.downstream_key_id = k.d and r.prompt_cache_key = k.p
  where r.upstream_id = $1::uuid
-  and r.bucket_start >= date_trunc('hour', $2::timestamptz at time zone 'UTC') at time zone 'UTC'
+  and r.bucket_start >= $2
   and r.bucket_start < $3 and r.bucket_start < $4
  group by 1,2,3
  union all
@@ -742,7 +784,7 @@ select kind, downstream_key_id::text, prompt_cache_key, bucket, sum(n)::bigint f
  from usage_conversation_rollup_hourly r
  join keys k on r.downstream_key_id = k.d and r.prompt_cache_key = k.p
  where r.upstream_id = $1::uuid
-  and r.bucket_start >= date_trunc('hour', $2::timestamptz at time zone 'UTC') at time zone 'UTC'
+  and r.bucket_start >= $2
   and r.bucket_start < $3 and r.bucket_start < $4
  group by 1,2,3
  union all
@@ -750,28 +792,31 @@ select kind, downstream_key_id::text, prompt_cache_key, bucket, sum(n)::bigint f
  from usage_conversation_rollup_hourly r
  join keys k on r.downstream_key_id = k.d and r.prompt_cache_key = k.p
  where r.upstream_id = $1::uuid
-  and r.bucket_start >= date_trunc('hour', $2::timestamptz at time zone 'UTC') at time zone 'UTC'
+  and r.bucket_start >= $2
   and r.bucket_start < $3 and r.bucket_start < $4
  group by 1,2,3
  union all
  select 3, e.downstream_key_id, e.prompt_cache_key, 0, coalesce(sum(e.duration_ms),0)::bigint
  from usage_events e join keys k on e.downstream_key_id = k.d and e.prompt_cache_key = k.p
  where e.source = 'gateway' and e.upstream_id = $1::uuid
-  and e.occurred_at >= $2 and e.occurred_at < $3 and e.occurred_at >= $4
+  and e.occurred_at >= $2 and e.occurred_at < $3
+  and (e.occurred_at >= $4 or e.occurred_at < least($7, $4))
  group by 1,2,3
  union all
  select 4, e.downstream_key_id, e.prompt_cache_key, 0, coalesce(sum(e.ttft_ms),0)::bigint
  from usage_events e join keys k on e.downstream_key_id = k.d and e.prompt_cache_key = k.p
  where e.source = 'gateway' and e.upstream_id = $1::uuid
-  and e.occurred_at >= $2 and e.occurred_at < $3 and e.occurred_at >= $4
+  and e.occurred_at >= $2 and e.occurred_at < $3
+  and (e.occurred_at >= $4 or e.occurred_at < least($7, $4))
  group by 1,2,3
  union all
  select 5, e.downstream_key_id, e.prompt_cache_key, 0, coalesce(sum(e.attempt_ttfb_ms),0)::bigint
  from usage_events e join keys k on e.downstream_key_id = k.d and e.prompt_cache_key = k.p
  where e.source = 'gateway' and e.upstream_id = $1::uuid
-  and e.occurred_at >= $2 and e.occurred_at < $3 and e.occurred_at >= $4
+  and e.occurred_at >= $2 and e.occurred_at < $3
+  and (e.occurred_at >= $4 or e.occurred_at < least($7, $4))
  group by 1,2,3
-) h group by 1,2,3,4`, upstreamID, from, to, cutoff, downstream, prompts)
+) h group by 1,2,3,4`, upstreamID, from, to, cutoff, downstream, prompts, boundaryEnd)
 	if err != nil {
 		return nil, err
 	}
@@ -893,86 +938,93 @@ group by 1`, upstreamID, models, now.Add(-5*time.Minute), now)
 	}
 	rows.Close()
 	cutoff := s.rollupCutoff(now)
+	boundaryEnd := rawBoundaryEnd(from, cutoff)
 	histRows, err := s.Pool.Query(ctx, `
 select kind, model, bucket, sum(n)::bigint from (
  select 0 as kind, r.model, (u.ordinality - 1)::int as bucket, u.n::bigint as n
  from usage_model_rollup_hourly r
  cross join lateral unnest(r.duration_hist) with ordinality as u(n, ordinality)
  where r.upstream_id = $1::uuid and r.model = any($5::text[])
-  and r.bucket_start >= date_trunc('hour', $2::timestamptz at time zone 'UTC') at time zone 'UTC'
+  and r.bucket_start >= $2
   and r.bucket_start < $3 and r.bucket_start < $4
  union all
  select 1, r.model, (u.ordinality - 1)::int, u.n::bigint
  from usage_model_rollup_hourly r
  cross join lateral unnest(r.ttft_hist) with ordinality as u(n, ordinality)
  where r.upstream_id = $1::uuid and r.model = any($5::text[])
-  and r.bucket_start >= date_trunc('hour', $2::timestamptz at time zone 'UTC') at time zone 'UTC'
+  and r.bucket_start >= $2
   and r.bucket_start < $3 and r.bucket_start < $4
  union all
  select 2, r.model, (u.ordinality - 1)::int, u.n::bigint
  from usage_model_rollup_hourly r
  cross join lateral unnest(r.ttfb_hist) with ordinality as u(n, ordinality)
  where r.upstream_id = $1::uuid and r.model = any($5::text[])
-  and r.bucket_start >= date_trunc('hour', $2::timestamptz at time zone 'UTC') at time zone 'UTC'
+  and r.bucket_start >= $2
   and r.bucket_start < $3 and r.bucket_start < $4
  union all
  select 0, coalesce(e.resolved_model, e.requested_model), width_bucket(e.duration_ms, `+latencyThresholdsSQL+`)::int, count(*)::bigint
  from usage_events e
  where e.source = 'gateway' and e.upstream_id = $1::uuid and coalesce(e.resolved_model, e.requested_model) = any($5::text[])
-  and e.occurred_at >= $2 and e.occurred_at < $3 and e.occurred_at >= $4 and e.duration_ms is not null
+  and e.occurred_at >= $2 and e.occurred_at < $3
+  and (e.occurred_at >= $4 or e.occurred_at < least($6, $4)) and e.duration_ms is not null
  group by 1,2,3
  union all
  select 1, coalesce(e.resolved_model, e.requested_model), width_bucket(e.ttft_ms, `+latencyThresholdsSQL+`)::int, count(*)::bigint
  from usage_events e
  where e.source = 'gateway' and e.upstream_id = $1::uuid and coalesce(e.resolved_model, e.requested_model) = any($5::text[])
-  and e.occurred_at >= $2 and e.occurred_at < $3 and e.occurred_at >= $4 and e.ttft_ms is not null
+  and e.occurred_at >= $2 and e.occurred_at < $3
+  and (e.occurred_at >= $4 or e.occurred_at < least($6, $4)) and e.ttft_ms is not null
  group by 1,2,3
  union all
  select 2, coalesce(e.resolved_model, e.requested_model), width_bucket(e.attempt_ttfb_ms, `+latencyThresholdsSQL+`)::int, count(*)::bigint
  from usage_events e
  where e.source = 'gateway' and e.upstream_id = $1::uuid and coalesce(e.resolved_model, e.requested_model) = any($5::text[])
-  and e.occurred_at >= $2 and e.occurred_at < $3 and e.occurred_at >= $4 and e.attempt_ttfb_ms is not null
+  and e.occurred_at >= $2 and e.occurred_at < $3
+  and (e.occurred_at >= $4 or e.occurred_at < least($6, $4)) and e.attempt_ttfb_ms is not null
  group by 1,2,3
  union all
  select 3, r.model, 0, coalesce(sum(r.duration_sum_ms),0)::bigint
  from usage_model_rollup_hourly r
  where r.upstream_id = $1::uuid and r.model = any($5::text[])
-  and r.bucket_start >= date_trunc('hour', $2::timestamptz at time zone 'UTC') at time zone 'UTC'
+  and r.bucket_start >= $2
   and r.bucket_start < $3 and r.bucket_start < $4
  group by 1,2,3
  union all
  select 4, r.model, 0, coalesce(sum(r.ttft_sum_ms),0)::bigint
  from usage_model_rollup_hourly r
  where r.upstream_id = $1::uuid and r.model = any($5::text[])
-  and r.bucket_start >= date_trunc('hour', $2::timestamptz at time zone 'UTC') at time zone 'UTC'
+  and r.bucket_start >= $2
   and r.bucket_start < $3 and r.bucket_start < $4
  group by 1,2,3
  union all
  select 5, r.model, 0, coalesce(sum(r.ttfb_sum_ms),0)::bigint
  from usage_model_rollup_hourly r
  where r.upstream_id = $1::uuid and r.model = any($5::text[])
-  and r.bucket_start >= date_trunc('hour', $2::timestamptz at time zone 'UTC') at time zone 'UTC'
+  and r.bucket_start >= $2
   and r.bucket_start < $3 and r.bucket_start < $4
  group by 1,2,3
  union all
  select 3, coalesce(e.resolved_model, e.requested_model), 0, coalesce(sum(e.duration_ms),0)::bigint
  from usage_events e
  where e.source = 'gateway' and e.upstream_id = $1::uuid and coalesce(e.resolved_model, e.requested_model) = any($5::text[])
-  and e.occurred_at >= $2 and e.occurred_at < $3 and e.occurred_at >= $4
+  and e.occurred_at >= $2 and e.occurred_at < $3
+  and (e.occurred_at >= $4 or e.occurred_at < least($6, $4))
  group by 1,2,3
  union all
  select 4, coalesce(e.resolved_model, e.requested_model), 0, coalesce(sum(e.ttft_ms),0)::bigint
  from usage_events e
  where e.source = 'gateway' and e.upstream_id = $1::uuid and coalesce(e.resolved_model, e.requested_model) = any($5::text[])
-  and e.occurred_at >= $2 and e.occurred_at < $3 and e.occurred_at >= $4
+  and e.occurred_at >= $2 and e.occurred_at < $3
+  and (e.occurred_at >= $4 or e.occurred_at < least($6, $4))
  group by 1,2,3
  union all
  select 5, coalesce(e.resolved_model, e.requested_model), 0, coalesce(sum(e.attempt_ttfb_ms),0)::bigint
  from usage_events e
  where e.source = 'gateway' and e.upstream_id = $1::uuid and coalesce(e.resolved_model, e.requested_model) = any($5::text[])
-  and e.occurred_at >= $2 and e.occurred_at < $3 and e.occurred_at >= $4
+  and e.occurred_at >= $2 and e.occurred_at < $3
+  and (e.occurred_at >= $4 or e.occurred_at < least($6, $4))
  group by 1,2,3
-) h group by 1,2,3`, upstreamID, from, to, cutoff, models)
+) h group by 1,2,3`, upstreamID, from, to, cutoff, models, boundaryEnd)
 	if err != nil {
 		return nil, err
 	}

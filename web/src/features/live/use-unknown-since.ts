@@ -17,13 +17,14 @@ export function useUnknownSince(
   fallbackRecords: readonly ActiveRecord[] = [],
 ): UnknownTracker {
   const state = useLive();
+  const observedAt = Date.now();
   const ref = useRef<Map<string, number>>(new Map());
   const map = ref.current;
   const present = new Set<string>();
   for (const record of records) {
     present.add(record.request_id);
     if (record.unknown) {
-      if (!map.has(record.request_id)) map.set(record.request_id, state.now);
+      if (!map.has(record.request_id)) map.set(record.request_id, observedAt);
     } else {
       map.delete(record.request_id);
     }
@@ -32,7 +33,7 @@ export function useUnknownSince(
     if (present.has(record.request_id)) continue;
     present.add(record.request_id);
     if (record.unknown) {
-      if (!map.has(record.request_id)) map.set(record.request_id, state.now);
+      if (!map.has(record.request_id)) map.set(record.request_id, observedAt);
     } else {
       map.delete(record.request_id);
     }
@@ -40,7 +41,7 @@ export function useUnknownSince(
   for (const id of [...map.keys()]) {
     if (!present.has(id)) map.delete(id);
   }
-  return { now: state.now, since: ref.current };
+  return { now: Math.max(state.now, observedAt), since: ref.current };
 }
 
 export function inflightStatus(

@@ -875,7 +875,14 @@ function UpstreamDetailSections({
               加载更早
             </Button>
             <span className="muted text-xs">{nextCursor ? "游标加载更早的行" : "已到最早"}</span>
-            <Link to={upstreamDetailPath(upstreamId, "records")} state={location.state}>
+            <Link
+              to={{
+                pathname: upstreamDetailPath(upstreamId, "records"),
+                search: location.search,
+                hash: location.hash,
+              }}
+              state={location.state}
+            >
               查看该上游的记录
             </Link>
           </div>

@@ -610,6 +610,15 @@ paths:
       operationId: getConversationAffinity
       security:
         - cookieAuth: []
+      parameters:
+        - name: window
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [5m, 1h, 24h, 48h, 1w, all]
+            default: all
+          description: 会话统计窗口；缺省 all。
       responses:
         "200":
           description: 亲和绑定；功能关闭时仍可只读
@@ -10334,6 +10343,30 @@ components:
         bindings:
           type: array
           items: { $ref: "#/components/schemas/ConversationAffinityBinding" }
+        usage:
+          $ref: "#/components/schemas/ConversationAffinityUsage"
+    ConversationAffinityUsage:
+      type: object
+      properties:
+        window: { type: string, enum: [5m, 1h, 24h, 48h, 1w, all] }
+        requests: { type: integer, minimum: 0 }
+        success_requests: { type: integer, minimum: 0 }
+        failure_requests: { type: integer, minimum: 0 }
+        total_tokens: { type: integer, minimum: 0 }
+        input_tokens: { type: integer, minimum: 0 }
+        cached_input_tokens: { type: integer, minimum: 0 }
+        cached_input_tokens_paired: { type: integer, minimum: 0 }
+        input_tokens_paired: { type: integer, minimum: 0 }
+        cache_write_tokens: { type: integer, minimum: 0 }
+        output_tokens: { type: integer, minimum: 0 }
+        reasoning_tokens: { type: integer, minimum: 0 }
+        cost_usd: { type: [number, "null"] }
+        cost_known_requests: { type: integer, minimum: 0 }
+        first_at: { type: [string, "null"], format: date-time }
+        last_at: { type: [string, "null"], format: date-time }
+        models:
+          type: array
+          items: { type: string }
     ConversationRequestRecords:
       type: object
       required: [records, next_cursor]

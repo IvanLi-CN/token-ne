@@ -263,7 +263,7 @@ function WorkingSetSection({
     <LiveSection
       id="conversation-working-set"
       title="工作集状态"
-      description="工作集只覆盖在途请求与最近 5 分钟完成事件；离开窗口后本页只保留历史调用。"
+      description="工作集只覆盖在途请求与最近 5 分钟完成事件；离开窗口后仍可查看所选窗口统计与历史调用。"
       controls={
         <div className="flex flex-wrap items-center gap-2">
           <WindowSelector label="会话统计窗口" value={window} onChange={onWindow} />

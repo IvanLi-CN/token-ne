@@ -291,7 +291,7 @@ export function basePayloads(): Partial<Record<LiveTopicName, unknown>> {
       metric: "requests",
       window: "24h",
       interval: "1h",
-      points: Array.from({ length: 25 }, (_, index) => ({
+      points: Array.from({ length: 24 }, (_, index) => ({
         bucket: new Date(now - (24 - index) * 60 * 60_000).toISOString(),
         requests: 10 + (index % 7),
         total_tokens: 4_200 + index,

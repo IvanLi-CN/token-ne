@@ -44,9 +44,9 @@ export function demoWindowScale(window: string): number {
 
 export function inDemoWindow(at: string, now: number, window: string): boolean {
   const span = demoWindowSpan(window);
-  if (span === null) return true;
   const parsed = Date.parse(at);
-  return !Number.isNaN(parsed) && parsed >= now - span && parsed <= now;
+  if (Number.isNaN(parsed) || parsed >= now) return false;
+  return span === null || parsed >= now - span;
 }
 
 export interface DemoTimeseriesPoint {

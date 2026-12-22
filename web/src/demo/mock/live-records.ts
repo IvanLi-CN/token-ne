@@ -126,7 +126,10 @@ export function demoLiveRecords(
       // events shared one id and the scoped-history merge collapsed them. The
       // pool still supplies the pooled row's field values, never its identity.
       request_id: fixtureId("live-request", recordId),
-      occurred_at: request?.occurred_at ?? iso(now - index * 6_000),
+      occurred_at:
+        preset && preset !== "empty"
+          ? iso(now - index * 6_000)
+          : (request?.occurred_at ?? iso(now - index * 6_000)),
       endpoint: request?.endpoint ?? "/v1/chat/completions",
       requested_model: request?.requested_model ?? model,
       resolved_model: request?.resolved_model ?? model,

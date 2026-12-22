@@ -370,7 +370,7 @@ describe("conversation detail page", () => {
     expect(screen.queryByText("工作集会话列表")).toBeNull();
   });
 
-  it("excludes unknown active rows from the scoped in-flight count", async () => {
+  it("merges matching active rows while excluding unknown ones from the scoped count", async () => {
     const live = mockLive((spec) => {
       if (spec.name === "live.active")
         return {
@@ -385,6 +385,14 @@ describe("conversation detail page", () => {
               phase: "requesting",
               started_at: new Date().toISOString(),
               unknown: true,
+            },
+            {
+              request_id: "req-active",
+              instance_id: "demo-core-1",
+              downstream_key_id: DOWNSTREAM_KEY_ID,
+              prompt_cache_key: PROMPT_CACHE_KEY,
+              phase: "responding",
+              started_at: new Date().toISOString(),
             },
           ],
         };
@@ -409,7 +417,8 @@ describe("conversation detail page", () => {
       history: () => Response.json({ records: [], next_cursor: null }),
     });
     renderConversation(RECORDS_PATH, live);
-    expect(await screen.findByText(/历史 0 · 尾部 0 · 在途 0/)).toBeTruthy();
+    expect(await screen.findByText(/历史 0 · 尾部 0 · 在途 1/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: /查看在途请求 req-active/ })).toBeTruthy();
   });
 
   it("renders the unavailable state when the affinity detail 404s the key", async () => {

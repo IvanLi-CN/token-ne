@@ -279,7 +279,7 @@ observe 必须按 `(instance_id, request_id)` 幂等：重复上报返回第一�
 
 ### 4.1 `GET /api/affinity-bindings/{downstream_key_id}/{encodedPromptCacheKey}`
 
-`encodedPromptCacheKey` 为 URL 编码的原始值。响应：
+`encodedPromptCacheKey` 为 URL 编码的原始值。可选查询参数 `window=5m|1h|24h|48h|1w|all`（缺省 `all`）控制响应中的 `usage` 统计窗口。响应：
 
 ```json
 {
@@ -303,11 +303,30 @@ observe 必须按 `(instance_id, request_id)` 幂等：重复上报返回第一�
       "updated_at": "date-time",
       "last_used_at": "date-time"
     }
-  ]
+  ],
+  "usage": {
+    "window": "all",
+    "requests": 12,
+    "success_requests": 11,
+    "failure_requests": 1,
+    "total_tokens": 12345,
+    "input_tokens": 8000,
+    "cached_input_tokens": 4000,
+    "cached_input_tokens_paired": 4000,
+    "input_tokens_paired": 8000,
+    "cache_write_tokens": 200,
+    "output_tokens": 4145,
+    "reasoning_tokens": 0,
+    "cost_usd": 0.12,
+    "cost_known_requests": 12,
+    "first_at": "date-time",
+    "last_at": "date-time",
+    "models": ["model-a"]
+  }
 }
 ```
 
-`fallback` 可为 `null`；`bindings` 为空数组时不得省略。响应不回显原始 `prompt_cache_key`；页面已从自己的 URL 持有该值，不需要服务端重复返回。
+`fallback` 可为 `null`；`bindings` 为空数组时不得省略。`usage` 是所选窗口的会话统计（完整小时读 rollup，当前/脏小时与窗口起点边界小时读原始事件），可为 `null` 或省略；响应不回显原始 `prompt_cache_key`；页面已从自己的 URL 持有该值，不需要服务端重复返回。
 
 功能关闭时该 GET 仍可返回既有绑定用于只读查看；4.2–4.4 的写操作必须返回 `403 feature_disabled`。
 

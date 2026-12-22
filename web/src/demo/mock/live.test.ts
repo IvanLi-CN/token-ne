@@ -350,19 +350,27 @@ describe("demo live channel", () => {
     const conversations24 = collectOne({
       name: "live.conversations",
       params: { limit: 20, window: "24h" },
-    }) as { conversations: Array<{ requests: number; recent: unknown[] }> };
+    }) as {
+      conversations: Array<{ key: string; requests: number; first_at?: string; last_at?: string }>;
+    };
     const conversations5 = collectOne({
       name: "live.conversations",
       params: { limit: 20, window: "5m" },
-    }) as { conversations: Array<{ requests: number; recent: unknown[] }> };
+    }) as {
+      conversations: Array<{ key: string; requests: number; first_at?: string; last_at?: string }>;
+    };
     expect(conversations24.conversations.length).toBeGreaterThan(0);
     expect(
       conversations24.conversations.reduce((sum, row) => sum + row.requests, 0),
     ).toBeGreaterThanOrEqual(
       conversations5.conversations.reduce((sum, row) => sum + row.requests, 0),
     );
+    expect(conversations5.conversations.map((row) => row.key).sort()).toEqual(
+      conversations24.conversations.map((row) => row.key).sort(),
+    );
     for (const row of [...conversations24.conversations, ...conversations5.conversations]) {
-      expect(row.requests).toBeGreaterThan(0);
+      expect(row.first_at).toEqual(expect.any(String));
+      expect(row.last_at).toEqual(expect.any(String));
     }
 
     const upstreams24 = collectOne({ name: "live.upstreams", params: { window: "24h" } }) as {

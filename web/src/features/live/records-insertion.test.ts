@@ -35,6 +35,10 @@ function inflight(id: string, at: number): StreamRow {
   };
 }
 
+function eventId(row: StreamRow): string | null {
+  return row.kind === "terminal" ? row.record.event_id : null;
+}
+
 const AT = 1_000_000;
 
 describe("record insertion damping", () => {
@@ -99,5 +103,39 @@ describe("record insertion damping", () => {
     const state = adoptAllRows([terminal("a", AT), terminal("b", AT)], AT);
     const plan = planInsertion(state, [terminal("a", AT + 1)], AT + INSERT_GAP_MS);
     expect(plan.state.displayed.map((row) => row.identity)).toEqual(["a"]);
+  });
+
+  it("keeps multiple terminal rows sharing a request_id", () => {
+    const first = terminal("x", AT);
+    const second = terminal("x", AT + 100);
+    second.key = "terminal:event-x-2";
+    second.record = { ...second.record, event_id: "event-x-2" };
+    const state: InsertionState = {
+      displayed: [inflight("x", AT)],
+      pending: [],
+      lastReleasedAt: AT,
+      pendingSince: null,
+      initialized: true,
+    };
+
+    let plan = planInsertion(state, [first, second], AT + 100);
+    expect(plan.state.displayed.map(eventId)).toEqual(["event-x"]);
+    expect(plan.state.pending.map(eventId)).toEqual(["event-x-2"]);
+
+    plan = planInsertion(plan.state, [first, second], AT + 100 + INSERT_GAP_MS);
+    expect(plan.state.displayed.map(eventId)).toEqual(["event-x", "event-x-2"]);
+    expect(plan.state.pending).toHaveLength(0);
+  });
+
+  it("does not repaint a leaving terminal row with another event of the same request_id", () => {
+    const first = terminal("x", AT);
+    const second = terminal("x", AT + 100);
+    second.key = "terminal:event-x-2";
+    second.record = { ...second.record, event_id: "event-x-2" };
+    const state = adoptAllRows([first], AT);
+
+    const plan = planInsertion(state, [second], AT + INSERT_GAP_MS);
+    expect(plan.state.displayed.map(eventId)).toEqual(["event-x-2"]);
+    expect(plan.state.displayed.map((row) => row.key)).toEqual(["terminal:event-x-2"]);
   });
 });

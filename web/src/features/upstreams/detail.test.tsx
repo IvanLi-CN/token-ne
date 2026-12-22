@@ -363,6 +363,11 @@ describe("upstream detail page", () => {
         expect.objectContaining({ section: "models", window: "1w" }),
       ),
     );
+    fireEvent.click(screen.getByRole("link", { name: "查看该上游的记录" }));
+    await waitFor(() =>
+      expect(router.state.location.pathname).toBe("/upstreams/demo-scene-upstream-1/records"),
+    );
+    expect(new URLSearchParams(router.state.location.search).get("window")).toBe("1w");
   });
 
   it("redirects a bare detail URL to the conversations tab and keeps its query", async () => {

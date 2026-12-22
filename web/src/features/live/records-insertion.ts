@@ -62,33 +62,40 @@ export function adoptAllRows(rows: readonly StreamRow[], at: number): InsertionS
  */
 function reconcile(state: InsertionState, rows: readonly StreamRow[], at: number): InsertionState {
   const byKey = new Map(rows.map((row) => [row.key, row]));
-  const byIdentity = new Map<string, StreamRow>();
+  const byIdentity = new Map<string, StreamRow[]>();
   for (const row of rows) {
-    if (!byIdentity.has(row.identity)) byIdentity.set(row.identity, row);
+    const group = byIdentity.get(row.identity);
+    if (group) group.push(row);
+    else byIdentity.set(row.identity, [row]);
   }
   const displayed: StreamRow[] = [];
-  const displayedIdentities = new Set<string>();
+  const consumedKeys = new Set<string>();
   for (const row of state.displayed) {
     const same = byKey.get(row.key);
     if (same) {
       displayed.push(same);
-      displayedIdentities.add(same.identity);
+      consumedKeys.add(same.key);
       continue;
     }
     // In-flight -> terminal is an in-place update: keep the displayed row's
     // key, position and DOM, and only swap its content to the terminal row.
-    const replacement = byIdentity.get(row.identity);
+    // Only in-flight rows may be replaced; a terminal row leaving the window
+    // must not be repainted with another event sharing its request_id.
+    const candidates = byIdentity.get(row.identity) ?? [];
+    const replacement =
+      row.kind === "inflight"
+        ? candidates.find((candidate) => !consumedKeys.has(candidate.key))
+        : candidates.find(
+            (candidate) =>
+              candidate.kind === "terminal" && candidate.record.event_id === row.record.event_id,
+          );
     if (replacement) {
       displayed.push({ ...replacement, key: row.key });
-      displayedIdentities.add(row.identity);
-      continue;
+      consumedKeys.add(replacement.key);
     }
-    if (byIdentity.has(row.identity)) displayed.push(row);
   }
   const displayedKeys = new Set(displayed.map((row) => row.key));
-  const pending = rows.filter(
-    (row) => !displayedKeys.has(row.key) && !displayedIdentities.has(row.identity),
-  );
+  const pending = rows.filter((row) => !displayedKeys.has(row.key) && !consumedKeys.has(row.key));
   return {
     ...state,
     displayed,
@@ -111,7 +118,7 @@ function releaseOne(state: InsertionState, rows: readonly StreamRow[], at: numbe
   if (!next) return state;
   const rankOf = rankMap(rows);
   const target = rankOf(next);
-  const displayed = state.displayed.filter((row) => row.identity !== next.identity);
+  const displayed = state.displayed.filter((row) => row.key !== next.key);
   let index = displayed.length;
   for (let i = 0; i < displayed.length; i += 1) {
     if (rankOf(displayed[i]) > target) {

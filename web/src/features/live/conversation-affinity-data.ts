@@ -139,7 +139,10 @@ export function useConversationAffinity({
     enabled: open && key !== null,
     retry: false,
     staleTime: 5_000,
-    refetchInterval,
+    refetchInterval: (query) =>
+      query.state.error instanceof ApiError && query.state.error.status === 404
+        ? false
+        : refetchInterval,
   });
   useAffinitySelection(detail.data, options, setSelected);
 

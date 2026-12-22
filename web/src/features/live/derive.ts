@@ -99,7 +99,7 @@ export function activityBuckets(
   const stride = preserveDelivered ? fallbackStride : seriesStride(points, fallbackStride);
   const inWindow = points.filter((point) => {
     const at = Date.parse(point.bucket);
-    return at + stride > from && at <= to;
+    return at + stride > from && at < to;
   });
   if (inWindow.length === 0) {
     return {
