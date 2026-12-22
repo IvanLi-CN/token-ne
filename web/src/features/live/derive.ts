@@ -103,6 +103,8 @@ export function activityBuckets(
   const inWindow = ordered.filter((point, index) => {
     const at = Date.parse(point.bucket);
     return at + stride > from && at < to;
+    const nextAt = index + 1 < ordered.length ? Date.parse(ordered[index + 1].bucket) : Number.NaN;
+    const end = preserveDelivered && Number.isFinite(nextAt) && nextAt > at ? nextAt : at + stride;
   });
   if (inWindow.length === 0) {
     return {

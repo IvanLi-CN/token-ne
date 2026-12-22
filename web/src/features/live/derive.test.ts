@@ -88,4 +88,5 @@ describe("activityBuckets", () => {
     expect(result.points.map((point) => point.bucket)).toEqual(points.map((point) => point.bucket));
     expect(result.points.map((point) => point.requests)).toEqual([1, 2]);
   });
+    expect(result.points.map((point) => point.bucket)).toEqual(points.map((point) => point.bucket));
 });

@@ -306,12 +306,15 @@ export function ScopedRecords({
     // trigger instead of dropping it on the table host.
     if (selected?.kind === "terminal") {
       const replacement = scrollHostRef.current?.querySelector<HTMLButtonElement>(
-        `button[aria-label="查看实时记录 ${selected.record.event_id}"]`,
       );
       if (replacement) {
         trigger.current = replacement;
         replacement.focus();
       }
+      replacement =
+        scrollHostRef.current?.querySelector<HTMLButtonElement>(
+          `button[aria-label="查看实时记录 ${selected.record.event_id}"]`,
+        ) ?? null;
     } else if (selected?.kind === "inflight") {
       const terminal = terminalRows.find(
         (record) => record.request_id === selected.record.request_id,
@@ -323,6 +326,10 @@ export function ScopedRecords({
       if (replacement) {
         trigger.current = replacement;
         replacement.focus();
+        replacement =
+          scrollHostRef.current?.querySelector<HTMLButtonElement>(
+            `button[aria-label="查看实时记录 ${terminal.event_id}"]`,
+          ) ?? null;
       }
     }
     if (replacement) {
