@@ -66,6 +66,7 @@ describe("activityBuckets", () => {
       Date.parse(bucket(0)),
       Date.parse(bucket(0)) + 24 * 60 * MINUTE,
       24 * 60 * MINUTE,
+      true,
     );
     expect(result.stride).toBe(24 * 60 * MINUTE);
     expect(result.points[0]?.requests).toBe(12);

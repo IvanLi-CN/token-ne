@@ -405,6 +405,9 @@ export function ConversationCard({
   const activeTopic = useLiveTopic("live.active");
   const activeRecords = activeTopic.payload?.records ?? [];
   const tracker = useUnknownSince(activeRecords);
+  const conversationPrompt = conversation.prompt_cache_key;
+  const hasConversationPrompt =
+    typeof conversationPrompt === "string" && conversationPrompt.length > 0;
   const matchesActive = (record: ActiveRecord) =>
     hasConversationPrompt &&
     record.prompt_cache_key === conversationPrompt &&

@@ -90,7 +90,7 @@ export function makeConversations(
       cost_known_requests: costKnownRequests,
       first_at: oldest?.occurred_at ?? fallbackFirst,
       last_at: newest?.occurred_at ?? fallbackLast,
-      recent: stats.slice(0, 4),
+      recent: stats.slice(0, 3),
       sparkline: [],
     });
   }
