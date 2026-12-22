@@ -42,6 +42,7 @@ export function makeConversations(
     const oldest = stats[stats.length - 1];
     const success = stats.filter((row) => row.outcome === "success");
     const total = stats.reduce((sum, row) => sum + (row.total_tokens ?? 0), 0);
+    const costKnownRequests = stats.filter((row) => row.cost_usd != null).length;
     const activeTimes = active
       .map((record) => Date.parse(record.started_at ?? ""))
       .filter((at) => !Number.isNaN(at));
@@ -81,8 +82,8 @@ export function makeConversations(
       cache_write_tokens: Math.round(total * 0.05),
       output_tokens: Math.round(total * 0.4),
       reasoning_tokens: 0,
-      cost_usd: stats.length === 0 ? null : total * 0.0000021,
-      cost_known_requests: stats.filter((row) => row.cost_usd != null).length,
+      cost_usd: costKnownRequests === 0 ? null : total * 0.0000021,
+      cost_known_requests: costKnownRequests,
       first_at: oldest?.occurred_at ?? fallbackFirst,
       last_at: newest?.occurred_at ?? fallbackLast,
       recent: stats.slice(0, 4),

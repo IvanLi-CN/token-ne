@@ -62,6 +62,8 @@ export function demoLiveRecords(
   // A record's affinity facts are read from its conversation's plan, so the
   // plan is computed once per prompt key instead of once per record.
   const plans = new Map<string, DemoAffinityPlan>();
+  if (!state.liveRecordTimes) state.liveRecordTimes = new Map();
+  const recordTimes = state.liveRecordTimes;
   const planFor = (prompt: string): DemoAffinityPlan => {
     const cached = plans.get(prompt);
     if (cached) return cached;
@@ -71,6 +73,8 @@ export function demoLiveRecords(
   };
   return Array.from({ length: count }, (_, index) => {
     const recordId = startId + index;
+    const occurredAt = recordTimes.get(recordId) ?? iso(now - index * 6_000);
+    recordTimes.set(recordId, occurredAt);
     const outcome = outcomes[index % outcomes.length];
     const model = models[index % models.length];
     // Key every per-event choice off the global `recordId`, never the batch
@@ -126,10 +130,7 @@ export function demoLiveRecords(
       // events shared one id and the scoped-history merge collapsed them. The
       // pool still supplies the pooled row's field values, never its identity.
       request_id: fixtureId("live-request", recordId),
-      occurred_at:
-        preset && preset !== "empty"
-          ? iso(now - index * 6_000)
-          : (request?.occurred_at ?? iso(now - index * 6_000)),
+      occurred_at: occurredAt,
       endpoint: request?.endpoint ?? "/v1/chat/completions",
       requested_model: request?.requested_model ?? model,
       resolved_model: request?.resolved_model ?? model,

@@ -48,7 +48,7 @@
 | REQ-LIVE-032 | 已实现 | `records-insertion.ts` 以 300ms 间隔逐条放行新终态行，积压超过 10 条或最旧待放行行等待 1s 时一次性补齐；在途转终态按 `request_id` 原地更新同一行（保持行 key 与位置，不播放入场动效），终态到达后不因 received time 毫秒差跳位；无匹配在途行的终态行仍以 `terminal:<event_id>` 进入。`panels-records.tsx` 用 WAAPI FLIP 播放入场与下移，页面滚动补偿、筛选/条数/仅终态切换、暂停恢复、重连快照与 `prefers-reduced-motion` 下瞬时采纳。`DataTable` 的 `stableColumns` 测量表头与可见行内容宽度，变宽立即生效、变窄延迟 1.5s 并以 180ms 过渡完成；状态/来源/TTFT/Token/费用列有宽度下限，总和超出容器时整表横向滚动且不再使用 sticky 操作列，避免压缩或覆盖内容。`engine.ts` 改为墙钟对齐的 500ms 渲染节拍，SSE 帧只更新 payload、不推进 `now`。`records-insertion.test.ts`、`records-stream.test.ts`、`engine.test.ts`、`panels-records.test.tsx` 覆盖；demo `fast`/`slow` preset 与在途生命周期见 `web/src/demo/mock/live.ts`。 |
 | REQ-LIVE-033 | 已实现 | 会话/上游卡片合并全部在途行与所选窗口终态行；详情 scoped 尾部合并全部在途行与固定实时尾部（`live.records`）及游标历史；均只按调用开始时间倒序，无在途优先/预留槽；在途不占终态上限；`unknown` 前 1s 显示等待终态并保留最后阶段。`useUnknownSince`、`mergeCallRows`、`mergeStreamRows` 与相关测试覆盖。 |
 | REQ-LIVE-034 | 已实现 | 窗口选择器支持 `5m/1h/24h/48h/1w/All`；实时工作区全局默认 24h，会话详情默认 All，上游卡片/详情默认 24h；KPI/活动/会话/路由/拒绝/上游详情跟随；在途、5m 读数、工作集成员、模型/错误、固定热图（`live.heatmap`）、实时记录与当前态不变；上游详情成员中的所选窗口部分随选择器变化。 |
-| REQ-LIVE-035 | 已实现 | 新增 `usage_conversation_rollup_hourly`、`usage_upstream_rollup_hourly`、`usage_model_rollup_hourly` 与 duration/TTFT/TTFB 直方图；`LiveConversationUsage`、`LiveUpstreamUsageWindow`、`LiveUpstreamConversationPage`、`LiveUpstreamModelPage`、`LiveUpstreamConversationLatency`、`LiveUpstreamModelLatency` 与 `LiveTimeseriesRollup` 在完整小时/脏小时/5m/All 分界读取；KPI 与活动图使用 rollup-backed 查询；升级回填时切过小时的维度表与网络字节列从存活原始片段回填一次。 |
+| REQ-LIVE-035 | 已实现 | 新增 `usage_conversation_rollup_hourly`、`usage_upstream_rollup_hourly`、`usage_model_rollup_hourly` 与 duration/TTFT/TTFB 直方图；`LiveConversationUsage`、`LiveUpstreamUsageWindow`、`LiveUpstreamConversationPage`、`LiveUpstreamModelPage`、`LiveUpstreamConversationLatency`、`LiveUpstreamModelLatency` 与 `LiveTimeseriesRollup` 在 `RollupCutoff`/5m/All 分界读取，脏小时由回填重算；KPI 与活动图使用 rollup-backed 查询；升级回填时切过小时的维度表与网络字节列从存活原始片段回填一次。 |
 
 - Requirement coverage: 2026-12-21 规范扩展已落地，REQ-LIVE-033/034/035 已实现；既有部分实现项（REQ-LIVE-004/013/026/027/029/030 等）见上表与 Remaining Gaps；0 阻塞。
 
@@ -56,7 +56,7 @@
 
 - REQ-LIVE-033：会话/上游卡片合并全部在途行与所选窗口终态行；详情 scoped 尾部合并全部在途行与固定实时尾部（`live.records`）及游标历史；均只按调用开始时间倒序，无在途优先/预留槽；在途不占终态上限；`unknown` 前 1s 显示等待终态并保留最后阶段。
 - REQ-LIVE-034：统一窗口选择器与各界面默认值；KPI/活动/会话卡片/路由/拒绝跟随；在途、5m 实时读数、工作集成员、亲和摘要、模型/错误、热图、实时记录与当前态不变；KPI 前一等长窗口对比、`All` 无基线；活动自动分桶；上游详情矩阵 5m + 所选窗口。
-- REQ-LIVE-035：读取 usage-rollup 新增的会话/上游/模型小时汇总与直方图；完整小时 rollup、当前/脏小时与 5m raw、`All` 全部 rollup + 当前 raw；保留期跟随 `USAGE_ROLLUP_RETENTION_DAYS`；逐条终态调用仍受原始保留期限制。
+- REQ-LIVE-035：读取 usage-rollup 新增的会话/上游/模型小时汇总与直方图；早于 `RollupCutoff` 的小时读 rollup（起点早于分界时从起点所在小时开始），分界及之后的小时与 5m 读 raw，`All` 读全部保留 rollup + 分界后的 raw；脏小时由回填重算；保留期跟随 `USAGE_ROLLUP_RETENTION_DAYS`；逐条终态调用仍受原始保留期限制。
 - 变更项：REQ-LIVE-006 上游详情成员随窗口；REQ-LIVE-007 KPI 窗口与 rollup；REQ-LIVE-008 活动窗口与热图固定；REQ-LIVE-010 会话卡片统计/调用记录；REQ-LIVE-011/012 固定 5m；REQ-LIVE-013 路由窗口；REQ-LIVE-017 亲和 2s 与 core 上报 0.5s；REQ-LIVE-021 rollup 例外；REQ-LIVE-025 上游卡片；REQ-LIVE-026 亲和发布窗口 2s；REQ-LIVE-027 详情窗口统计与在途尾部；REQ-LIVE-028 上游详情窗口/矩阵/缓存率；REQ-LIVE-031/032 在途转终态原地更新与等待终态。
 - 实现后需刷新 `SPEC.md` 的 Visual Evidence：现有 KPI/卡片/窗口截图描述的是 2026-12-21 规范扩展前的界面。
 - Verification commands（2026-12-21 规范扩展实现后）：
@@ -68,7 +68,7 @@
   - 真实 PostgreSQL（agent-vm）：`go test ./internal/store -run Integration -count=1` 通过，覆盖迁移、`RollupUsage`、会话/上游/模型 rollup 读面、直方图、切过小时维度/字节回填与 `LiveTimeseriesRollup`。
   - `cd web && bun run build` — 通过；`bun run build:demo` 未重跑，界面视觉证据需在部署或 demo 构建上刷新。
 - Rollout facts:
-  - 新增迁移 `server/migrations/00060_usage_rollup_dimensions.sql`（会话/上游/模型小时汇总与直方图）与 `00061_usage_rollup_network_bytes.sql`（rollup 网络字节），两者重置回填游标；`RollupUsage` 同步重建三张维度表，保留期清理同步删除。
+  - 新增迁移 `server/migrations/00060_usage_rollup_dimensions.sql`（会话/上游/模型小时汇总与直方图）与 `00061_usage_rollup_network_bytes.sql`（rollup 网络字节），两者将回填游标指向现存最早保留网关小时；`RollupUsage` 同步重建三张维度表，保留期清理同步删除。
   - 迁移 `server/migrations/00020_usage_prompt_cache_key.sql` 仅新增可空 `usage_events.prompt_cache_key`；`usage_events.affinity_*` 列与亲和相关表由 conversation-affinity 迁移单独引入，不属于本主题。
   - `/api/events` 由 `httpapi.LiveRegistrar` 挂载；`live.NewHub` 随进程启动，无独立存储。
   - `/api/overview` 新增可空 `avg_ttft_ms` 与 `avg_attempts`，`openapi.yaml` 与 `docs/api.md` 已同步。

@@ -131,10 +131,14 @@ func (f *fakeQueries) LiveConversationUsage(_ context.Context, keys []store.Affi
 			continue
 		}
 		prompt, ok := normalizedPromptKey(e.PromptCacheKey)
-		if !ok || e.DownstreamKeyID == nil {
+		if !ok {
 			continue
 		}
-		key := store.AffinityKey{DownstreamKeyID: *e.DownstreamKeyID, PromptCacheKey: prompt}
+		downstream := ""
+		if e.DownstreamKeyID != nil {
+			downstream = *e.DownstreamKeyID
+		}
+		key := store.AffinityKey{DownstreamKeyID: downstream, PromptCacheKey: prompt}
 		if !wanted[key] {
 			continue
 		}
@@ -184,10 +188,14 @@ func (f *fakeQueries) LiveConversationRecent(_ context.Context, keys []store.Aff
 			continue
 		}
 		prompt, ok := normalizedPromptKey(e.PromptCacheKey)
-		if !ok || e.DownstreamKeyID == nil {
+		if !ok {
 			continue
 		}
-		key := store.AffinityKey{DownstreamKeyID: *e.DownstreamKeyID, PromptCacheKey: prompt}
+		downstream := ""
+		if e.DownstreamKeyID != nil {
+			downstream = *e.DownstreamKeyID
+		}
+		key := store.AffinityKey{DownstreamKeyID: downstream, PromptCacheKey: prompt}
 		if !wanted[key] {
 			continue
 		}
@@ -269,7 +277,11 @@ func (f *fakeQueries) LiveUpstreamConversationLatency(_ context.Context, upstrea
 	f.mu.Unlock()
 	out := map[store.AffinityKey]store.UpstreamLatencyPair{}
 	for _, u := range f.conversationUsage {
-		key := store.AffinityKey{DownstreamKeyID: u.DownstreamKeyID, PromptCacheKey: u.PromptCacheKey}
+		prompt := u.PromptCacheKey
+		if normalized, ok := normalizedPromptKey(&prompt); ok {
+			prompt = normalized
+		}
+		key := store.AffinityKey{DownstreamKeyID: u.DownstreamKeyID, PromptCacheKey: prompt}
 		out[key] = store.UpstreamLatencyPair{M5: u.M5, Window: u.Today}
 	}
 	return out, f.err
@@ -531,6 +543,31 @@ func TestAllWindowTimeseriesCompactionReportsEffectiveInterval(t *testing.T) {
 	}
 	if out.Interval != "3d" {
 		t.Fatalf("compacted interval = %q, want 3d", out.Interval)
+	}
+}
+
+func TestHeatmapTimeseriesPreservesRawBuckets(t *testing.T) {
+	now := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
+	from := now.Add(-7 * 24 * time.Hour)
+	count := maxSeriesPoints * 2
+	series := make([]store.LiveSeriesPoint, 0, count)
+	for i := range count {
+		series = append(series, store.LiveSeriesPoint{
+			Bucket:      from.Add(time.Duration(i) * 5 * time.Minute),
+			UsageTotals: store.UsageTotals{Requests: 1},
+		})
+	}
+	f := &fakeQueries{series: series}
+	h := NewHub(Options{Queries: f, Now: func() time.Time { return now }})
+	payload, err := h.buildTimeseries(context.Background(), TimeseriesParams{
+		Metric: "requests", Interval: "5m", From: &from, To: &now, Heatmap: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := payload.(TimeseriesPayload)
+	if len(out.Points) != count || out.Interval != "5m" {
+		t.Fatalf("heatmap points=%d interval=%q, want %d raw 5m buckets", len(out.Points), out.Interval, count)
 	}
 }
 
@@ -2793,7 +2830,7 @@ func TestUpstreamDetailNormalizesConversationPromptKeys(t *testing.T) {
 	if row.Requests != 2 || row.LastAt == nil || !row.LastAt.Equal(lastAt) {
 		t.Fatalf("normalized conversation counters = %+v", row)
 	}
-	if !reflect.DeepEqual(f.detailKeys, []store.AffinityKey{{DownstreamKeyID: "d1", PromptCacheKey: "  p1  "}}) {
+	if !reflect.DeepEqual(f.detailKeys, []store.AffinityKey{{DownstreamKeyID: "d1", PromptCacheKey: "p1"}}) {
 		t.Fatalf("latency keys = %+v", f.detailKeys)
 	}
 	if len(out.Metrics) != 1 || out.Metrics[0].Scope != "conversation" || out.Metrics[0].Key != row.Key {

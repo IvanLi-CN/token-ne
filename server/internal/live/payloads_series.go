@@ -65,7 +65,9 @@ func (h *Hub) buildTimeseries(ctx context.Context, p TimeseriesParams) (any, err
 			CostUSD: v.CostUSD, UploadBytes: v.UploadBytes, DownloadBytes: v.DownloadBytes,
 		})
 	}
-	out.Points, out.Interval = compactSeries(out.Points, maxSeriesPoints, out.Interval)
+	if !p.Heatmap {
+		out.Points, out.Interval = compactSeries(out.Points, maxSeriesPoints, out.Interval)
+	}
 	return out, nil
 }
 

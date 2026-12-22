@@ -333,7 +333,7 @@ describe("upstream card usage", () => {
     const rows = document.querySelectorAll(".live-upstream-call");
     expect(rows).toHaveLength(4);
     expect(rows[0]?.classList.contains("is-inflight")).toBe(false);
-    expect(document.body.textContent?.split(requestId)).toHaveLength(1);
+    expect(screen.queryByText(requestId)).toBeNull();
   });
 
   it("marks in-flight counts as partial when the active snapshot overflowed", async () => {

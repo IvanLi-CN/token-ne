@@ -128,7 +128,41 @@ values($1::uuid,$2,$3,'test','test',$4::uuid,$5::uuid,'/v1/chat/completions',$6,
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := usage[AffinityKey{DownstreamKeyID: keyID, PromptCacheKey: prompt}].Requests; got != 2 {
-		t.Fatalf("boundary-hour requests = %d, want 2 (raw boundary + raw cutoff tail, not rollup boundary hour)", got)
+	if got := usage[AffinityKey{DownstreamKeyID: keyID, PromptCacheKey: prompt}].Requests; got != 101 {
+		t.Fatalf("boundary-hour requests = %d, want 101 (rollup boundary hour + raw cutoff tail)", got)
+	}
+}
+
+func TestLiveConversationUsagePromptOnlyIntegration(t *testing.T) {
+	s, _, modelID, upstream := affinityIntegrationStore(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	prompt := "prompt-only-" + uuid.NewString()[:8]
+	id := uuid.NewString()
+	if _, err := s.Pool.Exec(ctx, `insert into usage_events(event_id,request_id,occurred_at,core_version,core_instance,downstream_key_id,upstream_id,endpoint,requested_model,resolved_model,prompt_cache_key,stream,outcome,request_count,success_count,failure_count,total_tokens)
+values($1::uuid,$2,$3,'test','test',null,$4::uuid,'/v1/chat/completions',$5,$5,$6,false,'success',1,1,0,10)`,
+		id, "prompt-only-"+uuid.NewString()[:8], now.Add(-time.Minute), upstream, modelID, prompt); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cleanupCancel()
+		_, _ = s.Pool.Exec(cleanupCtx, `delete from usage_events where event_id=$1::uuid`, id)
+	})
+	key := AffinityKey{DownstreamKeyID: "", PromptCacheKey: prompt}
+	usage, err := s.LiveConversationUsage(ctx, []AffinityKey{key}, now.Add(-5*time.Minute), now, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := usage[key].Requests; got != 1 {
+		t.Fatalf("prompt-only requests = %d, want 1", got)
+	}
+	recent, err := s.LiveConversationRecent(ctx, []AffinityKey{key}, now.Add(-5*time.Minute), now, now, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := len(recent[key]); got != 1 {
+		t.Fatalf("prompt-only recent rows = %d, want 1", got)
 	}
 }

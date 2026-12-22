@@ -11,7 +11,7 @@
 |REQ-ROLLUP-003|已实现|整小时删除重建（被清理切过的小时按存活行数判定后跳过）、`usage_rollup_progress` 游标、`usage_rollup_dirty_hours` 迟到重算、导入小时由 `ops/sql/usage-history-dedupe/05-build-import-rollups.sql` 离线构建|
 |REQ-ROLLUP-004|已实现|`RollupBeforePrune` 先于任何 `PruneUsage`、`api retention prune` 走同一入口、失败即停止、汇总保留清理只删网关小时|
 |REQ-ROLLUP-005|已实现|`RollupCutoff` 对所有来源统一分界（5m 守卫按 `RawCutoff` 取分钟级原始线）、`include_rollup` 读面、`/api/usage/rollups` 长期查询、`USAGE_ROLLUP_RETENTION_DAYS`|
-|REQ-ROLLUP-006|已实现|`00060_usage_rollup_dimensions.sql` 新增 `usage_conversation_rollup_hourly`、`usage_upstream_rollup_hourly`、`usage_model_rollup_hourly` 与 duration/TTFT/TTFB 直方图，并重置回填游标；`rollupConversationUsage`/`rollupUpstreamUsage`/`rollupModelUsage` 复用整小时重建与迟到重算；`00061_usage_rollup_network_bytes.sql` 为现有小时汇总补网络字节并重置游标。|
+|REQ-ROLLUP-006|已实现|`00060_usage_rollup_dimensions.sql` 新增 `usage_conversation_rollup_hourly`、`usage_upstream_rollup_hourly`、`usage_model_rollup_hourly` 与 duration/TTFT/TTFB 直方图，并将回填游标指向现存最早保留网关小时；`rollupConversationUsage`/`rollupUpstreamUsage`/`rollupModelUsage` 复用整小时重建与迟到重算；`00061_usage_rollup_network_bytes.sql` 为现有小时汇总补网络字节并将游标指向现存最早保留网关小时。|
 
 ## 已实现
 
@@ -40,7 +40,7 @@
 
 ## 已知边界
 
-- 2026-12-21 规范扩展（REQ-ROLLUP-006）已实现；迁移重置回填游标，升级后需运行一次保留期/汇总任务（或 `api rollup`）重建保留窗口；已被原始清理切过的完整 `usage_rollup_hourly` 桶仍保持原值，但新建维度表与新增网络字节列会从存活原始片段回填一次（维度表仅在该小时为空时回填，后续不再覆盖）。
+- 2026-12-21 规范扩展（REQ-ROLLUP-006）已实现；迁移将回填游标指向现存最早保留网关小时，升级后需运行一次保留期/汇总任务（或 `api rollup`）重建保留窗口；已被原始清理切过的完整 `usage_rollup_hourly` 桶仍保持原值，但新建维度表与新增网络字节列会从存活原始片段回填一次（维度表仅在该小时为空时回填，后续不再覆盖）。
 - 延迟分位数是直方图估算值，按桶上界返回，精度受固定对数桶限制。
 - 被清理切过的小时只增不减：桶内请求数大于存活行数时永不重建。生产路径上唯一会减少某小时行数的是清理本身（重算与归属纠正只改列，不改 `occurred_at`），所以这个取舍不会隐藏真实变更。
 - 5m 趋势没有汇总表示；早于原始保留期的 5m + `include_rollup` 请求返回 `400`，短期区间仍读原始事件。来源对比与思考等级区保持各自现有读面。
@@ -54,4 +54,4 @@
 
 - PostgreSQL 19.0（`postgres:19.0-alpine`）上以 CI 相同的 `TEST_DATABASE_URL` 执行 `go test -p 1 -count=1 ./...`，全部包通过。
 - 集成用例覆盖断点游标、迟到小时标记、延迟直方图合并、1h/1d 趋势、来源过滤与汇总保留清理。
-- 2026-12-21 审查修复：新增多模型会话 rollup 不重复计数集成用例与切过小时的维度/字节回填集成用例；迁移 `00060`/`00061` 重置回填游标；`api retention prune`/`api rollup` 升级后重建保留窗口。
+- 2026-12-21 审查修复：新增多模型会话 rollup 不重复计数集成用例与切过小时的维度/字节回填集成用例；迁移 `00060`/`00061` 将回填游标指向现存最早保留网关小时；`api retention prune`/`api rollup` 升级后重建保留窗口。

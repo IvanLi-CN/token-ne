@@ -846,17 +846,12 @@ export function createDemoLiveTransport(runtime: DemoRuntime): OpenLiveStream {
         const count = preset === "empty" ? 0 : rates.recordsBurst;
         const records = demoLiveRecords(runtime.state, at, count, recordSequence, preset);
         recordSequence += count;
-        // A tail row is what just happened. The generator borrows the pooled
-        // request's own time, and that pool's newest sample is older than the
-        // working set's five-minute window, so every window the live views cut
-        // would stay empty. The tick names the event's own instant instead.
-        const stamped = records.map((record) => ({ ...record, occurred_at: iso(at) }));
-        if (stamped.length > 0) {
-          fixture.records = [...stamped, ...fixture.records].slice(0, 200);
+        if (records.length > 0) {
+          fixture.records = [...records, ...fixture.records].slice(0, 200);
         }
         frame("live.records", "live", {
-          records: stamped,
-          next_cursor: stamped.length > 0 ? fixtureId("live-cursor", stamped.length) : null,
+          records,
+          next_cursor: records.length > 0 ? fixtureId("live-cursor", records.length) : null,
         } satisfies LiveRecordsPayload);
         schedule(recordsTick, rates.recordsMs);
       };
@@ -891,7 +886,13 @@ export function createDemoLiveTransport(runtime: DemoRuntime): OpenLiveStream {
         const limitedLimit = typeof conversationLimit === "number" ? conversationLimit : 20;
         const conversations = empty
           ? []
-          : makeConversations(fixture.records, at, runtime.state, conversationWindow);
+          : makeConversations(
+              fixture.records,
+              at,
+              runtime.state,
+              conversationWindow,
+              fixture.active.records,
+            );
         frame("live.conversations", "live", {
           conversations: conversations.slice(0, limitedLimit),
           has_more: conversations.length > limitedLimit,

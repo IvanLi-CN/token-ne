@@ -194,16 +194,33 @@ export function updateFrozenStream(
   current: readonly StreamRow[],
   options: FrozenUpdateOptions = {},
 ): PausedStream {
-  const byIdentity = new Map<string, StreamRow>();
+  const byKey = new Map<string, StreamRow>();
+  const byIdentity = new Map<string, StreamRow[]>();
   for (const row of current) {
-    if (!byIdentity.has(row.identity)) byIdentity.set(row.identity, row);
+    byKey.set(row.key, row);
+    const group = byIdentity.get(row.identity);
+    if (group) group.push(row);
+    else byIdentity.set(row.identity, [row]);
   }
   const rows: StreamRow[] = [];
+  const consumedKeys = new Set<string>();
   for (const key of frozen.order) {
     const previous = frozen.rows.get(key);
     if (!previous) continue;
-    const next = byIdentity.get(previous.identity);
+    let next = byKey.get(key);
+    if (!next) {
+      const candidates = byIdentity.get(previous.identity) ?? [];
+      next =
+        previous.kind === "inflight"
+          ? candidates.find((candidate) => !consumedKeys.has(candidate.key))
+          : candidates.find(
+              (candidate) =>
+                candidate.kind === "terminal" &&
+                candidate.record.event_id === previous.record.event_id,
+            );
+    }
     if (next) {
+      consumedKeys.add(next.key);
       const promoted = { ...next, key: previous.key };
       rows.push(promoted);
       // Persist the promoted row: a later tick may no longer carry the

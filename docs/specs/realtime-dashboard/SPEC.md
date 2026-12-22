@@ -105,7 +105,7 @@
 - 每个 KPI MUST 提供与前一等长窗口的比较；`All` 无历史基线时 MUST 显示“基线未知”，基线无数据时 MUST 显示占位符，MUST NOT 显示 0% 或伪造增长。
 - 未知成本 MUST 显示为“—”并附未知请求计数，MUST NOT 折算为 0；未知延迟或 TTFT 同理。
 - 时间范围 MUST 支持 `5m`、`1h`、`24h`、`48h`、`1w`、`All`，由 **Live window selector** 控制，实时工作区默认 `24h`；切换窗口 MUST 同步 KPI 与活动图。长窗口与 `All` MUST 使用用量 rollup 读取，MUST NOT 扫描全部原始事件。
-- 1d 序列与热图按部署业务时区切分；滚动窗口相对当前时刻。`live.summary` MUST 返回生效的 IANA `timezone` 与窗口边界，前端 MUST NOT 自行计算日界。
+- 1d 序列按部署业务时区切分；滚动窗口相对当前时刻。`live.summary` MUST 返回生效的 IANA `timezone` 与窗口边界，前端 MUST NOT 自行计算日界。热图使用独立固定时间序列，不受业务时区日界影响。
 - 费用与 Token KPI MUST 提供构成 tooltip：缓存读、缓存写、文本输入、文本输出、推理、音频与按模型构成；tooltip 的未知值 MUST 与主读数一致。
 - Inputs: 用量 rollup 与原始用量聚合、60 秒滚动窗口、基线窗口、**Live window selector**。
 - Outputs: 可核对的首屏 KPI 与比较值。
@@ -332,7 +332,7 @@
 - 上游详情 MUST 提供独立 **Live window selector**，默认 `24h`；切换窗口 MUST 更新表格成员、行统计与指标矩阵的“所选窗口”列。
 - 对话/模型行的聚合与指标 MUST 只统计实际落到该上游的调用（`usage_events.upstream_id = :id`），MUST NOT 统计该会话切换到其他上游的调用；绑定到该上游但本窗口没有实际调用的会话 MAY 出现，指标 MUST 显示 0 或“—”，MUST NOT 伪造用量。`touched_requests` 是只读请求计数，可包含在本上游尝试后转出的请求；它 MUST NOT 计入 `requests`、Token、费用或延迟聚合，MUST NOT 改变落地口径。
 - 对话/模型行 MUST 展示所选窗口的请求数（对话行含成功/失败）、Token 总量与 **Cache hit rate**（paired 口径，未知 `—`）、成本与最近调用；对话行 MAY 展示所选窗口首末调用。
-- 每个对话/模型 MUST 展示固定 5m 列与所选窗口列的平均值/P95（TTFT、上游 TTFB、总耗时）；`m5`/`5m` 指标读取原始事件；所选窗口由完整小时用量 rollup 直方图合并当前/脏小时与边界原始行计算，`All` 也精确；指标矩阵 MUST 保留固定 5m 列，原 `today` 列改为“所选窗口”列；选 `5m` 时只显示一列。
+- 每个对话/模型 MUST 展示固定 5m 列与所选窗口列的平均值/P95（TTFT、上游 TTFB、总耗时）；`m5`/`5m` 指标读取原始事件；所选窗口由早于 `RollupCutoff` 的小时用量 rollup 直方图与保留分界后的原始行合并计算（起点早于分界时从起点所在小时开始），`All` 也精确；指标矩阵 MUST 保留固定 5m 列，原 `today` 列改为“所选窗口”列；选 `5m` 时只显示一列。
 - 指标布局 MUST 主次分明：总耗时为主，TTFT 次之，上游 TTFB 为辅；MUST NOT 用同权重的大数字堆叠。
 - 记录区 MUST 提供该上游的 scoped 历史 + 实时尾部记录，时间倒序，首屏 50 条，游标加载更早；实时尾部 MUST 合并 `live.active` 的在途行并按 REQ-LIVE-033 排序，在途行不占终态上限；MUST 复用实时记录的列表行与详情抽屉。
 - 当 `routing.route_trace` 启用时，上游详情 MUST 提供独立的“路由轨迹”区，支持“终态在此 / 经过此上游”两个 URL 可寻址口径；经过口径按请求去重并带 `attempts_here`/`attempts_total`/`relation`；路由轨迹区与记录区的历史部分 MUST 保持终态口径，实时尾部按 REQ-LIVE-033 合并在途行；对话/模型聚合仍只统计实际落到该上游的调用。契约见 [`../route-trace/SPEC.md`](../route-trace/SPEC.md)。
@@ -416,7 +416,7 @@
 
 ### REQ-LIVE-035
 
-- 会话、上游与模型的统计 MUST 由 usage-rollup 主题定义的 gateway 小时汇总读取：完整小时读汇总，当前/脏小时与 `5m` 读原始事件，`All` 读全部汇总加当前/脏小时原始事件；保留期 MUST 跟随 `USAGE_ROLLUP_RETENTION_DAYS`（默认永久）。
+- 会话、上游与模型的统计 MUST 由 usage-rollup 主题定义的 gateway 小时汇总读取：早于 `RollupCutoff` 的小时读汇总（窗口起点早于分界时从起点所在小时开始），保留分界及之后的小时与 `5m` 读原始事件，`All` 读全部保留汇总加保留分界后的原始事件；脏小时由回填重算；保留期 MUST 跟随 `USAGE_ROLLUP_RETENTION_DAYS`（默认永久）。
 - 汇总 MUST 包含会话（`(downstream_key_id, prompt_cache_key, upstream_id)`，`upstream_id` 可空）、上游与模型（`(upstream_id, model)`）三个维度，保存请求/成功/失败、Token 与 paired 计数、成本、首末时间与 duration/TTFT/TTFB 固定对数桶直方图；百分位 MUST 按最近秩从合并直方图计算，`All` 延迟 MUST 精确到桶上界。
 - 会话卡片、会话详情、上游卡片、上游详情表格与指标矩阵 MUST 读取这些汇总；KPI 与活动 MUST 使用既有 `usage_rollup_hourly` 与全局延迟直方图；5m 读数 MUST 继续读原始事件。
 - 导入历史 MUST 不进入 gateway 汇总；会话汇总 MUST 不包含无 `prompt_cache_key` 的请求；逐条终态调用 MUST 仍来自原始 `usage_events`，超过原始保留期后无法逐条显示。

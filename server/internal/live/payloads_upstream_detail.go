@@ -228,8 +228,7 @@ func (h *Hub) buildUpstreamDetailConversations(ctx context.Context, p UpstreamDe
 		return err
 	}
 	out.WindowTruncated = out.WindowTruncated || moreWindow
-	normalizedRows := make([]store.UpstreamConversationRow, 0, len(rows))
-	rawPromptByKey := make(map[string]string, len(rows))
+	byKey := make(map[string]store.UpstreamConversationRow, len(rows))
 	for _, row := range rows {
 		if row.DownstreamKeyID == "" {
 			continue
@@ -240,20 +239,19 @@ func (h *Hub) buildUpstreamDetailConversations(ctx context.Context, p UpstreamDe
 			continue
 		}
 		row.PromptCacheKey = prompt
-		normalizedRows = append(normalizedRows, row)
-		rawPromptByKey[conversationDisplayKey(row.DownstreamKeyID, prompt)] = rawPrompt
-	}
-	rows = normalizedRows
-	byKey := make(map[string]store.UpstreamConversationRow, len(rows))
-	for _, row := range rows {
-		byKey[conversationDisplayKey(row.DownstreamKeyID, row.PromptCacheKey)] = row
+		displayKey := conversationDisplayKey(row.DownstreamKeyID, prompt)
+		if existing, ok := byKey[displayKey]; ok {
+			existing = mergeUpstreamConversationRow(existing, row)
+			byKey[displayKey] = existing
+		} else {
+			byKey[displayKey] = row
+		}
 	}
 	memberByKey := make(map[string]upstreamDetailMember, len(snapshot)+len(rows))
 	for _, member := range snapshot {
 		memberByKey[member.key] = member
 	}
-	for _, row := range rows {
-		key := conversationDisplayKey(row.DownstreamKeyID, row.PromptCacheKey)
+	for key, row := range byKey {
 		member := memberByKey[key]
 		member.key, member.downstream, member.prompt = key, row.DownstreamKeyID, row.PromptCacheKey
 		if len(member.models) == 0 {
@@ -310,11 +308,7 @@ func (h *Hub) buildUpstreamDetailConversations(ctx context.Context, p UpstreamDe
 			conversation.LastAt = row.LastOccurredAt
 		}
 		out.Conversations = append(out.Conversations, conversation)
-		rawPrompt := prompt
-		if raw, ok := rawPromptByKey[member.key]; ok {
-			rawPrompt = raw
-		}
-		key := store.AffinityKey{DownstreamKeyID: downstream, PromptCacheKey: rawPrompt}
+		key := store.AffinityKey{DownstreamKeyID: downstream, PromptCacheKey: prompt}
 		keys = append(keys, key)
 		keyByDisplay[member.key] = key
 	}
@@ -334,6 +328,60 @@ func (h *Hub) buildUpstreamDetailConversations(ctx context.Context, p UpstreamDe
 		})
 	}
 	return nil
+}
+
+func mergeUpstreamConversationRow(a, b store.UpstreamConversationRow) store.UpstreamConversationRow {
+	a.Models = mergeStrings(a.Models, b.Models)
+	a.Requests += b.Requests
+	a.SuccessRequests += b.SuccessRequests
+	a.FailureRequests += b.FailureRequests
+	a.TotalTokens += b.TotalTokens
+	a.CachedInputTokens += b.CachedInputTokens
+	a.CachedInputTokensPaired += b.CachedInputTokensPaired
+	a.InputTokensPaired += b.InputTokensPaired
+	a.CostKnownRequests += b.CostKnownRequests
+	if b.CostUSD != nil {
+		if a.CostUSD == nil {
+			a.CostUSD = new(float64)
+		}
+		*a.CostUSD += *b.CostUSD
+	}
+	a.FirstOccurredAt = earlierTime(a.FirstOccurredAt, b.FirstOccurredAt)
+	a.LastOccurredAt = laterTime(a.LastOccurredAt, b.LastOccurredAt)
+	return a
+}
+
+func mergeStrings(a, b []string) []string {
+	if len(b) == 0 {
+		return a
+	}
+	set := make(map[string]struct{}, len(a)+len(b))
+	for _, value := range a {
+		set[value] = struct{}{}
+	}
+	for _, value := range b {
+		set[value] = struct{}{}
+	}
+	out := make([]string, 0, len(set))
+	for value := range set {
+		out = append(out, value)
+	}
+	sort.Strings(out)
+	return out
+}
+
+func earlierTime(a, b *time.Time) *time.Time {
+	if a == nil || (b != nil && b.Before(*a)) {
+		return b
+	}
+	return a
+}
+
+func laterTime(a, b *time.Time) *time.Time {
+	if a == nil || (b != nil && b.After(*a)) {
+		return b
+	}
+	return a
 }
 
 func (h *Hub) buildUpstreamDetailModels(ctx context.Context, p UpstreamDetailParams, r windowRange, now time.Time, snapshotModels []string, out *UpstreamDetailPayload) error {

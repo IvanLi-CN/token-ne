@@ -189,6 +189,7 @@ type TimeseriesParams struct {
 	From     *time.Time `json:"from,omitempty"`
 	To       *time.Time `json:"to,omitempty"`
 	Window   string     `json:"window,omitempty"`
+	Heatmap  bool       `json:"-"`
 }
 
 // heatmapParams is deliberately separate from TimeseriesParams: a heatmap
@@ -426,7 +427,7 @@ func parseHeatmapParams(raw json.RawMessage) (any, *Unavailable) {
 	if p.To != nil && p.To.Sub(*p.From) > 31*24*time.Hour {
 		return nil, invalidParams("heatmap window must not exceed 31 days")
 	}
-	return TimeseriesParams{Metric: p.Metric, Interval: p.Interval, From: p.From, To: p.To}, nil
+	return TimeseriesParams{Metric: p.Metric, Interval: p.Interval, From: p.From, To: p.To, Heatmap: true}, nil
 }
 
 func parseUpstreamDetailParams(raw json.RawMessage) (any, *Unavailable) {

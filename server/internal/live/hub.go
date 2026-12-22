@@ -331,7 +331,30 @@ func (h *Hub) ensureTopic(ctx context.Context, s spec) (*topicState, *Unavailabl
 
 	now := h.now()
 	h.buildNow = now
-	payload, uerr := h.build(ctx, s, h.Active())
+	active := h.Active()
+	payload, uerr := h.build(ctx, s, active)
+	if isAffinityTopic(s.Name) {
+		// Rebuild every other subscribed affinity topic under the same pinned
+		// clock so a newly subscribed topic cannot publish a newer captured_at
+		// than its siblings and make the client hide affinity for a tick.
+		h.mu.Lock()
+		others := make([]*topicState, 0, len(h.topics))
+		for otherKey, other := range h.topics {
+			if otherKey == key || other == st || other.subs == 0 || !other.built || !isAffinityTopic(other.spec.Name) {
+				continue
+			}
+			others = append(others, other)
+		}
+		h.mu.Unlock()
+		for _, other := range others {
+			otherPayload, otherErr := h.build(ctx, other.spec, active)
+			h.mu.Lock()
+			if current := h.topics[other.key]; current == other {
+				h.publish(other, otherPayload, otherErr, now)
+			}
+			h.mu.Unlock()
+		}
+	}
 	h.buildNow = time.Time{}
 	h.mu.Lock()
 	defer h.mu.Unlock()

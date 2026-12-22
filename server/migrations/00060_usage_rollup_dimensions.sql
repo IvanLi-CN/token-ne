@@ -142,8 +142,18 @@ create index usage_model_rollup_hourly_upstream_time on usage_model_rollup_hourl
 -- New dimension tables start empty. Reset the durable backfill watermark so the
 -- next retention/rollup pass rebuilds the retained raw window into them instead
 -- of advancing from the old progress row and leaving historical hours missing.
+-- New dimension tables start empty. Point the durable backfill watermark at the
+-- earliest gateway hour still present in raw usage_events, so the next
+-- retention/rollup pass rebuilds every retained hour instead of starting at
+-- the current cutoff and leaving older retained hours missing.
 update usage_rollup_progress
-set resume_from = null, covered_through = null, updated_at = now()
+set resume_from = (
+      select date_trunc('hour', min(occurred_at) at time zone 'UTC') at time zone 'UTC'
+      from usage_events
+      where source = 'gateway'
+    ),
+    covered_through = null,
+    updated_at = now()
 where id = true;
 
 -- +goose Down

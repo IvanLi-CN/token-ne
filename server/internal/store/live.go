@@ -273,6 +273,12 @@ func (s *Store) LiveTimeseriesRollup(ctx context.Context, r UsageRange, interval
 	if interval == "1d" && r.From.After(time.Unix(0, 0).UTC()) {
 		return fillLiveDayBuckets(points, r)
 	}
+	if interval == "1d" && len(points) > 0 {
+		// All has no fixed lower bound; fill idle days from the first observed
+		// local day through the window end so sparse history keeps its grid.
+		r.From = points[0].Bucket
+		return fillLiveDayBuckets(points, r)
+	}
 	return points, nil
 }
 

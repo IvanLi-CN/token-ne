@@ -339,10 +339,14 @@ func (h *Hub) buildConversations(ctx context.Context, p ConversationsParams, act
 	}
 	keys := make([]store.AffinityKey, 0, len(members))
 	for _, m := range members {
-		if m.downstream == nil || m.prompt == nil {
+		if m.prompt == nil {
 			continue
 		}
-		keys = append(keys, store.AffinityKey{DownstreamKeyID: *m.downstream, PromptCacheKey: *m.prompt})
+		downstream := ""
+		if m.downstream != nil {
+			downstream = *m.downstream
+		}
+		keys = append(keys, store.AffinityKey{DownstreamKeyID: downstream, PromptCacheKey: *m.prompt})
 	}
 	stats, err := h.q.LiveConversationUsage(ctx, keys, r.From, r.To, now)
 	if err != nil {
@@ -360,16 +364,19 @@ func (h *Hub) buildConversations(ctx context.Context, p ConversationsParams, act
 	rows := make([]row, 0, len(members))
 	for key, m := range members {
 		var u store.ConversationUsage
-		if m.downstream != nil && m.prompt != nil {
-			u = stats[store.AffinityKey{DownstreamKeyID: *m.downstream, PromptCacheKey: *m.prompt}]
+		var recent []store.RequestSummary
+		if m.prompt != nil {
+			downstream := ""
+			if m.downstream != nil {
+				downstream = *m.downstream
+			}
+			lookup := store.AffinityKey{DownstreamKeyID: downstream, PromptCacheKey: *m.prompt}
+			u = stats[lookup]
+			recent = recentByKey[lookup]
 		}
 		models := u.Models
 		if models == nil {
 			models = []string{}
-		}
-		var recent []store.RequestSummary
-		if m.downstream != nil && m.prompt != nil {
-			recent = recentByKey[store.AffinityKey{DownstreamKeyID: *m.downstream, PromptCacheKey: *m.prompt}]
 		}
 		if recent == nil {
 			recent = []store.RequestSummary{}
@@ -381,21 +388,17 @@ func (h *Hub) buildConversations(ctx context.Context, p ConversationsParams, act
 		if u.LastOccurredAt != nil {
 			lastAt = *u.LastOccurredAt
 		}
-		// A conversation with no selected-window usage (for example an
-		// in-flight-only conversation or one without a downstream key) falls
-		// back to the working-set timestamps so first_at/last_at stay real.
-		if firstAt.IsZero() {
-			for _, at := range []time.Time{m.firstEvent, m.firstActive, m.lastActive} {
-				if !at.IsZero() && (firstAt.IsZero() || at.Before(firstAt)) {
-					firstAt = at
-				}
+		// Include the working-set timestamps even when the selected window has
+		// usage, so active-only or prompt-only conversations keep real bounds.
+		for _, at := range []time.Time{m.firstEvent, m.lastEvent, m.firstActive, m.lastActive} {
+			if at.IsZero() {
+				continue
 			}
-		}
-		if lastAt.IsZero() {
-			for _, at := range []time.Time{m.lastEvent, m.lastActive, m.firstActive} {
-				if at.After(lastAt) {
-					lastAt = at
-				}
+			if firstAt.IsZero() || at.Before(firstAt) {
+				firstAt = at
+			}
+			if at.After(lastAt) {
+				lastAt = at
 			}
 		}
 		sortLast := lastAt

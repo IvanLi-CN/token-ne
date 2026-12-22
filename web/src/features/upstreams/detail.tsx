@@ -430,13 +430,13 @@ export default function UpstreamDetailPage() {
   const [listLimit, setListLimit] = useState<20 | 50 | 100>(20);
   const [recordsLimit, setRecordsLimit] = useState<20 | 50 | 100>(50);
   const [searchParams, setSearchParams] = useSearchParams();
-  const window = readLiveWindow(searchParams, "window", "24h");
+  const window = readLiveWindow(searchParams, "upstream_detail_window", "24h");
   const setWindow = (next: LiveWindow) => {
     setSearchParams(
       (current) => {
         const params = new URLSearchParams(current);
-        if (next === "24h") params.delete("window");
-        else params.set("window", next);
+        if (next === "24h") params.delete("upstream_detail_window");
+        else params.set("upstream_detail_window", next);
         return params;
       },
       { replace: true },

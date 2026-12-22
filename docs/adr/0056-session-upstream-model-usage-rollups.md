@@ -1,6 +1,6 @@
 # 会话、上游与模型用量采用小时汇总与直方图
 
-实时界面需要把会话、上游和模型的请求数、Token、成本与延迟分位数延伸到原始 `usage_events` 保留期之外（默认 30 天），而现有 `usage_rollup_hourly` 缺少 `prompt_cache_key`，延迟直方图也只按 `source` 汇总，不按上游或模型拆分。决定在用量 rollup 域新增三张 gateway 小时汇总表：`usage_conversation_rollup_hourly`（键含可空 `upstream_id`，按 `nulls not distinct` 唯一）、`usage_upstream_rollup_hourly` 与 `usage_model_rollup_hourly`，保存请求/成功/失败计数、Token 与 paired 计数、成本、首末时间与 duration/TTFT/TTFB 三个固定对数桶直方图；完整小时读汇总，当前/脏小时、窗口起点所在的非整点边界小时与 `5m` 读原始行，`All` 读全部汇总加当前/脏小时原始行；保留期跟随 `USAGE_ROLLUP_RETENTION_DAYS`（默认永久），回填现有保留期内的网关数据。长窗口与 `All` 的实时统计读取这些汇总；`5m`、当前/脏小时与逐条终态调用仍读取原始 `usage_events`；在途状态不写入数据库，逐条终态调用仍受原始保留期限制。
+实时界面需要把会话、上游和模型的请求数、Token、成本与延迟分位数延伸到原始 `usage_events` 保留期之外（默认 30 天），而现有 `usage_rollup_hourly` 缺少 `prompt_cache_key`，延迟直方图也只按 `source` 汇总，不按上游或模型拆分。决定在用量 rollup 域新增三张 gateway 小时汇总表：`usage_conversation_rollup_hourly`（键含可空 `upstream_id`，按 `nulls not distinct` 唯一）、`usage_upstream_rollup_hourly` 与 `usage_model_rollup_hourly`，保存请求/成功/失败计数、Token 与 paired 计数、成本、首末时间与 duration/TTFT/TTFB 三个固定对数桶直方图；早于保留分界 `RollupCutoff` 的小时读汇总（窗口起点早于分界时从起点所在小时开始），保留分界及之后的小时与 `5m` 读原始行，`All` 读全部保留汇总加保留分界后的原始行；脏小时由回填重算；保留期跟随 `USAGE_ROLLUP_RETENTION_DAYS`（默认永久），回填现有保留期内的网关数据。长窗口与 `All` 的实时统计读取这些汇总；`5m`、保留分界及之后的小时与逐条终态调用仍读取原始 `usage_events`；在途状态不写入数据库，逐条终态调用仍受原始保留期限制。
 
 ## Considered Options
 
