@@ -138,4 +138,30 @@ describe("record insertion damping", () => {
     expect(plan.state.displayed.map(eventId)).toEqual(["event-x-2"]);
     expect(plan.state.displayed.map((row) => row.key)).toEqual(["terminal:event-x-2"]);
   });
+
+  it("keeps a newer terminal event ahead of an earlier in-place promoted row", () => {
+    const first = terminal("x", AT);
+    const second = terminal("x", AT + 100);
+    second.key = "terminal:event-x-2";
+    second.record = { ...second.record, event_id: "event-x-2" };
+    let plan = planInsertion(
+      {
+        displayed: [inflight("x", AT)],
+        pending: [],
+        lastReleasedAt: AT,
+        pendingSince: null,
+        initialized: true,
+      },
+      [first],
+      AT + 50,
+    );
+    expect(plan.state.displayed.map(eventId)).toEqual(["event-x"]);
+
+    plan = planInsertion(plan.state, [second, first], AT + 100);
+    expect(plan.state.displayed.map(eventId)).toEqual(["event-x"]);
+    expect(plan.state.pending.map(eventId)).toEqual(["event-x-2"]);
+
+    plan = planInsertion(plan.state, [second, first], AT + 100 + INSERT_GAP_MS);
+    expect(plan.state.displayed.map(eventId)).toEqual(["event-x-2", "event-x"]);
+  });
 });

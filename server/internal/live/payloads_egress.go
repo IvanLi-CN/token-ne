@@ -410,7 +410,7 @@ func (h *Hub) buildUpstreams(ctx context.Context, p UpstreamsParams, active Acti
 		}
 		recentByID[*e.UpstreamID] = append(recentByID[*e.UpstreamID], upstreamRecentInvocation(e))
 	}
-	out := UpstreamsPayload{Window: p.Window, Upstreams: make([]UpstreamCard, 0, len(upstreams))}
+	out := UpstreamsPayload{Window: r.Name, Upstreams: make([]UpstreamCard, 0, len(upstreams))}
 	out.InflightOverflow = active.Overflow
 	for _, u := range upstreams {
 		stat := byID[u.ID]

@@ -395,6 +395,32 @@ describe("demo live channel", () => {
     expect(series5.points).toHaveLength(6);
   });
 
+  it("keeps window metadata on live conversation and upstream ticks", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-21T12:00:00Z"));
+    const runtime = createDemoRuntime("live", "active");
+    const { frames, handle } = collect(runtime, [
+      { name: "live.conversations", params: { limit: 20, window: "1h" } },
+      { name: "live.upstreams", params: { window: "48h" } },
+    ]);
+    vi.advanceTimersByTime(50);
+    vi.advanceTimersByTime(5_000);
+    handle.close();
+    const windowOf = (frame: LiveFrame | undefined): string | undefined => {
+      const payload = frame?.payload;
+      if (!payload || typeof payload !== "object" || !("window" in payload)) return undefined;
+      return typeof payload.window === "string" ? payload.window : undefined;
+    };
+    const conversations = frames.filter(
+      (frame) => frame.topic === "live.conversations" && frame.type === "live",
+    );
+    const upstreams = frames.filter(
+      (frame) => frame.topic === "live.upstreams" && frame.type === "live",
+    );
+    expect(windowOf(conversations.at(-1))).toBe("1h");
+    expect(windowOf(upstreams.at(-1))).toBe("48h");
+  });
+
   it("keeps demo summary totals monotonic across windows", () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-12-21T12:00:00Z"));

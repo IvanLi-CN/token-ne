@@ -106,11 +106,19 @@ function reconcile(state: InsertionState, rows: readonly StreamRow[], at: number
 
 function rankMap(rows: readonly StreamRow[]): (row: StreamRow) => number {
   const byKey = new Map(rows.map((row, index) => [row.key, index]));
+  const byEventId = new Map<string, number>();
   const byIdentity = new Map<string, number>();
   rows.forEach((row, index) => {
+    if (row.kind === "terminal" && !byEventId.has(row.record.event_id)) {
+      byEventId.set(row.record.event_id, index);
+    }
     if (!byIdentity.has(row.identity)) byIdentity.set(row.identity, index);
   });
-  return (row) => byKey.get(row.key) ?? byIdentity.get(row.identity) ?? Number.MAX_SAFE_INTEGER;
+  return (row) =>
+    byKey.get(row.key) ??
+    (row.kind === "terminal" ? byEventId.get(row.record.event_id) : undefined) ??
+    byIdentity.get(row.identity) ??
+    Number.MAX_SAFE_INTEGER;
 }
 
 function releaseOne(state: InsertionState, rows: readonly StreamRow[], at: number): InsertionState {

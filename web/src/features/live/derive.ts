@@ -96,8 +96,11 @@ export function activityBuckets(
   fallbackStride = 5 * MINUTE,
   preserveDelivered = false,
 ): ActivityBucket {
-  const stride = preserveDelivered ? fallbackStride : seriesStride(points, fallbackStride);
-  const inWindow = points.filter((point) => {
+  const ordered = [...points].sort(
+    (left, right) => Date.parse(left.bucket) - Date.parse(right.bucket),
+  );
+  const stride = preserveDelivered ? fallbackStride : seriesStride(ordered, fallbackStride);
+  const inWindow = ordered.filter((point, index) => {
     const at = Date.parse(point.bucket);
     return at + stride > from && at < to;
   });

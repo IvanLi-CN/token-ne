@@ -224,7 +224,7 @@ func (f *fakeQueries) LiveUpstreamConversationPage(_ context.Context, upstreamID
 	rows := make([]store.UpstreamConversationRow, 0, len(f.conversationUsage))
 	for _, u := range f.conversationUsage {
 		key := "ck:" + u.DownstreamKeyID + ":" + u.PromptCacheKey
-		if afterDownstream != "" && key <= "ck:"+afterDownstream+":"+afterPrompt {
+		if (afterDownstream != "" || afterPrompt != "") && key <= "ck:"+afterDownstream+":"+afterPrompt {
 			continue
 		}
 		rows = append(rows, store.UpstreamConversationRow{
@@ -452,7 +452,7 @@ func TestConversationMembershipAllowsMissingDownstreamKey(t *testing.T) {
 	h := NewHub(Options{Queries: f, Now: func() time.Time { return now }})
 	active := ActivePayload{Records: []cores.ActiveRecord{{
 		RequestID: "req-active", InstanceID: "core", PromptCacheKey: &prompt, DownstreamKeyID: nil,
-		StartedAt: now.Add(-time.Second), Phase: "requesting",
+		StartedAt: now.Add(-10 * time.Minute), Phase: "requesting",
 	}}}
 	payload, err := h.buildConversations(context.Background(), ConversationsParams{Limit: 50, Sort: "last_invocation"}, active)
 	if err != nil {
@@ -466,8 +466,8 @@ func TestConversationMembershipAllowsMissingDownstreamKey(t *testing.T) {
 	if c.DownstreamKeyID != nil || c.PromptCacheKey == nil || *c.PromptCacheKey != prompt {
 		t.Fatalf("prompt-only conversation = %+v", c)
 	}
-	if !c.FirstAt.Equal(now.Add(-2*time.Second)) || !c.LastAt.Equal(now.Add(-time.Second)) {
-		t.Fatalf("prompt-only first/last = %s/%s, want event/active times", c.FirstAt, c.LastAt)
+	if !c.FirstAt.Equal(now.Add(-2*time.Second)) || !c.LastAt.Equal(now.Add(-2*time.Second)) {
+		t.Fatalf("prompt-only first/last = %s/%s, want terminal event times", c.FirstAt, c.LastAt)
 	}
 }
 

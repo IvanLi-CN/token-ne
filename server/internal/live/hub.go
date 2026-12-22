@@ -332,7 +332,11 @@ func (h *Hub) ensureTopic(ctx context.Context, s spec) (*topicState, *Unavailabl
 	now := h.now()
 	h.buildNow = now
 	active := h.Active()
-	payload, uerr := h.build(ctx, s, active)
+	// Publishing a rebuilt topic must not depend on the new subscriber's
+	// request lifetime: a canceled subscribe must not poison sibling or
+	// existing subscribers with an unavailable frame.
+	buildCtx := context.WithoutCancel(ctx)
+	payload, uerr := h.build(buildCtx, s, active)
 	if isAffinityTopic(s.Name) {
 		// Rebuild every other subscribed affinity topic under the same pinned
 		// clock so a newly subscribed topic cannot publish a newer captured_at
@@ -347,7 +351,7 @@ func (h *Hub) ensureTopic(ctx context.Context, s spec) (*topicState, *Unavailabl
 		}
 		h.mu.Unlock()
 		for _, other := range others {
-			otherPayload, otherErr := h.build(ctx, other.spec, active)
+			otherPayload, otherErr := h.build(buildCtx, other.spec, active)
 			h.mu.Lock()
 			if current := h.topics[other.key]; current == other {
 				h.publish(other, otherPayload, otherErr, now)

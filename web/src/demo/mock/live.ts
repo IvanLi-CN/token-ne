@@ -896,6 +896,7 @@ export function createDemoLiveTransport(runtime: DemoRuntime): OpenLiveStream {
         frame("live.conversations", "live", {
           conversations: conversations.slice(0, limitedLimit),
           has_more: conversations.length > limitedLimit,
+          window: conversationWindow,
           captured_at: iso(at),
         });
         const sessionsTopic = options.topics.find((topic) => topic.name === "live.sessions");
@@ -945,6 +946,7 @@ export function createDemoLiveTransport(runtime: DemoRuntime): OpenLiveStream {
             makeUpstreams(runtime.state, at, preset, upstreamWindow),
             conversations,
           ),
+          window: upstreamWindow,
           captured_at: iso(at),
         });
         // A detail page's 5-minute window has to age with the tick: answering

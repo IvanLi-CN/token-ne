@@ -302,9 +302,9 @@ export function basePayloads(): Partial<Record<LiveTopicName, unknown>> {
     },
     "live.heatmap": {
       metric: "requests",
-      interval: "10m",
-      points: Array.from({ length: 7 * 24 * 6 }, (_, index) => ({
-        bucket: new Date(now - (7 * 24 * 6 - index) * 10 * 60_000).toISOString(),
+      interval: "5m",
+      points: Array.from({ length: 7 * 24 * 12 }, (_, index) => ({
+        bucket: new Date(now - (7 * 24 * 12 - index) * 5 * 60_000).toISOString(),
         requests: 10 + (index % 7),
         total_tokens: 4_200 + index,
         cost_usd: 0.01,

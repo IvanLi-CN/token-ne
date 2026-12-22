@@ -119,7 +119,7 @@ function membersOf(
   // when it actually landed calls on this upstream.
   for (const record of records) {
     if (record.upstream_id !== upstreamId || !inSelectedWindow(record)) continue;
-    if (!record.downstream_key_id || !record.prompt_cache_key) continue;
+    if (!record.prompt_cache_key) continue;
     const key = conversationKeyOf(record);
     if (byKey.has(key)) continue;
     const landed = records.filter(
@@ -127,7 +127,7 @@ function membersOf(
     );
     byKey.set(key, {
       key,
-      downstream_key_id: record.downstream_key_id,
+      downstream_key_id: record.downstream_key_id ?? null,
       prompt_cache_key: record.prompt_cache_key,
       models: [...new Set(landed.filter(inSelectedWindow).map(modelNameOf))].sort(),
       landed,

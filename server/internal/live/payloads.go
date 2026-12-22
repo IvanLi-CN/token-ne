@@ -384,23 +384,21 @@ func (h *Hub) buildConversations(ctx context.Context, p ConversationsParams, act
 		var firstAt, lastAt time.Time
 		if u.FirstOccurredAt != nil {
 			firstAt = *u.FirstOccurredAt
+		} else if !m.firstActive.IsZero() {
+			firstAt = m.firstActive
+		} else {
+			firstAt = m.firstEvent
 		}
 		if u.LastOccurredAt != nil {
 			lastAt = *u.LastOccurredAt
+		} else if !m.lastActive.IsZero() {
+			lastAt = m.lastActive
+		} else {
+			lastAt = m.lastEvent
 		}
-		// Include the working-set timestamps even when the selected window has
-		// usage, so active-only or prompt-only conversations keep real bounds.
-		for _, at := range []time.Time{m.firstEvent, m.lastEvent, m.firstActive, m.lastActive} {
-			if at.IsZero() {
-				continue
-			}
-			if firstAt.IsZero() || at.Before(firstAt) {
-				firstAt = at
-			}
-			if at.After(lastAt) {
-				lastAt = at
-			}
-		}
+		// first_at/last_at are the selected window's terminal bounds; active
+		// started_at is only a fallback when the window has no terminal rows.
+		// Recent-call sorting still sees in-flight activity below.
 		sortLast := lastAt
 		if m.lastActive.After(sortLast) {
 			sortLast = m.lastActive
@@ -454,7 +452,7 @@ func (h *Hub) buildConversations(ctx context.Context, p ConversationsParams, act
 		list[i] = rows[i].Conversation
 	}
 	out := ConversationsPayload{
-		CapturedAt: captured, Window: p.Window, Conversations: list, HasMore: len(list) > p.Limit,
+		CapturedAt: captured, Window: r.Name, Conversations: list, HasMore: len(list) > p.Limit,
 		WorkingSetTruncated: truncated,
 	}
 	if len(list) > p.Limit {

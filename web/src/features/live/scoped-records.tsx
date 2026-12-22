@@ -81,6 +81,8 @@ function scopedInflightCell(
       return record.resolved_model ?? "—";
     case "upstream":
       return record.upstream_id ?? "—";
+    case "upstream_model":
+      return record.upstream_model ?? "—";
     case "status":
       return (
         <StatusBadge tone={record.unknown ? "warning" : "neutral"}>
@@ -298,6 +300,7 @@ export function ScopedRecords({
       target.focus();
       return;
     }
+    let replacement: HTMLButtonElement | null = null;
     // An in-flight row that became terminal changes its row key and DOM. When
     // the drawer opens that terminal detail, restore focus to the replacement
     // trigger instead of dropping it on the table host.
@@ -322,6 +325,12 @@ export function ScopedRecords({
         replacement.focus();
       }
     }
+    if (replacement) {
+      trigger.current = replacement;
+      replacement.focus();
+      return;
+    }
+    scrollHostRef.current?.focus();
   };
   const openTerminalForRequest = (record: LiveRecord) => {
     setSelected(terminalRow(record));
@@ -376,7 +385,7 @@ export function ScopedRecords({
               实时尾部只保留最近 {LIVE_TAIL_CAP} 条终态事件，可能不完整；更早的调用以历史记录为准。
             </p>
           ) : null}
-          <div ref={scrollHostRef}>
+          <div ref={scrollHostRef} tabIndex={-1}>
             <DataTable
               caption={title}
               captionHidden

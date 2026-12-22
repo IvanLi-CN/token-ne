@@ -33,11 +33,11 @@ _Avoid_: Account mapping, user sync
 _Avoid_: Environment config, config file
 
 **Business timezone** (业务时区):
-部署级唯一、决定 1d 分桶、固定热图日界与计划任务挂钟时间的 IANA 地区；与 `TZ` 提供的进程时区相区分。
+部署级唯一、决定 1d 分桶与计划任务挂钟时间的 IANA 地区；与 `TZ` 提供的进程时区相区分。
 _Avoid_: User timezone, server timezone, local time
 
 **KPI day boundary** (KPI 日界):
-业务时区的本地 00:00；仅用于 1d 分桶与固定热图，滚动窗口不使用该边界。
+业务时区的本地 00:00；仅用于 1d 分桶，滚动窗口与固定热图不使用该边界。
 _Avoid_: UTC day, 浏览器午夜
 
 **Feature** (功能):

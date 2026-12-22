@@ -235,6 +235,23 @@ describe("demo upstream detail aggregate", () => {
     expect(models.models?.map((row) => row.model)).toContain("demo-model-landed");
   });
 
+  it("includes a landed conversation whose downstream key is null", () => {
+    const record = liveRecord(1, {
+      downstream_key_id: null,
+      prompt_cache_key: "demo-null-downstream",
+    });
+    const payload = upstreamDetailPage({
+      params: { upstream_id: UPSTREAM, section: "conversations", limit: 20 },
+      records: [record],
+      conversations: [],
+      capturedAt: CAPTURED_AT,
+    });
+    const row = payload.conversations?.find((entry) => entry.key === "none|demo-null-downstream");
+    expect(row).toBeDefined();
+    expect(row?.downstream_key_id).toBeNull();
+    expect(row?.requests).toBe(1);
+  });
+
   it("uses the selected window for row totals and window metrics", () => {
     const recent = liveRecord(1, { ttft_ms: 100, duration_ms: 500 });
     const older = liveRecord(2, {

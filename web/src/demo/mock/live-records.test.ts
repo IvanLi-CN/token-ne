@@ -38,6 +38,14 @@ describe("demo live record identity", () => {
       expect(single.prompt_cache_key).toBe(stored.prompt_cache_key);
     }
   });
+
+  it("uses the pooled request occurred_at for a generated record", () => {
+    const state = createDemoState("live");
+    const request = state.requests[0];
+    expect(request).toBeDefined();
+    const [record] = demoLiveRecords(state, NOW, 1, 0);
+    expect(record.occurred_at).toBe(request?.occurred_at);
+  });
 });
 
 describe("demo live record egress pools", () => {

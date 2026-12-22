@@ -73,7 +73,14 @@ export function demoLiveRecords(
   };
   return Array.from({ length: count }, (_, index) => {
     const recordId = startId + index;
-    const occurredAt = recordTimes.get(recordId) ?? iso(now - index * 6_000);
+    const request = state.requests.length
+      ? state.requests[recordId % state.requests.length]
+      : undefined;
+    const occurredAt =
+      recordTimes.get(recordId) ??
+      (preset && preset !== "empty"
+        ? iso(now - index * 6_000)
+        : (request?.occurred_at ?? iso(now - index * 6_000)));
     recordTimes.set(recordId, occurredAt);
     const outcome = outcomes[index % outcomes.length];
     const model = models[index % models.length];
@@ -83,9 +90,6 @@ export function demoLiveRecords(
     // name a different upstream than the same event's stored history row.
     const upstream = upstreams[recordId % Math.max(1, upstreams.length)];
     const key = keys[recordId % Math.max(1, keys.length)];
-    const request = state.requests.length
-      ? state.requests[recordId % state.requests.length]
-      : undefined;
     const succeeded = request ? request.outcome === "success" : outcome === "success";
     const tokens = request
       ? (request.total_tokens ?? null)
