@@ -1,8 +1,8 @@
 package store
 
 import (
-	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"os"
 	"strings"
@@ -34,9 +34,10 @@ func createConversationTestKey(t *testing.T, s *Store) string {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	keyID := uuid.NewString()
+	hash := sha256.Sum256([]byte(keyID))
 	_, err := s.SaveKey(ctx, Key{
 		ID: keyID, Name: "conv-" + keyID[:8], Prefix: "conv", Enabled: true,
-		Allowed: []string{"*"}, MaxInflight: 64, Hash: bytes.Repeat([]byte{0x5a}, 32),
+		Allowed: []string{"*"}, MaxInflight: 64, Hash: hash[:],
 	}, true, Audit{Actor: "test", Action: "key.create", Payload: []byte(`{}`)})
 	if err != nil {
 		t.Fatal(err)
