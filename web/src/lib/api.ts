@@ -892,6 +892,27 @@ export interface ConversationAffinityDetail {
   epoch: number;
   fallback: ConversationAffinityFallback | null;
   bindings: ConversationAffinityBinding[];
+  usage?: ConversationAffinityUsage;
+}
+
+export interface ConversationAffinityUsage {
+  window: string;
+  requests: number;
+  success_requests: number;
+  failure_requests: number;
+  total_tokens: number;
+  input_tokens: number;
+  cached_input_tokens: number;
+  cached_input_tokens_paired: number;
+  input_tokens_paired: number;
+  cache_write_tokens: number;
+  output_tokens: number;
+  reasoning_tokens: number;
+  cost_usd: number | null;
+  cost_known_requests: number;
+  first_at: string | null;
+  last_at: string | null;
+  models: string[];
 }
 
 function affinityPath(key: ConversationAffinityKey, suffix = "") {
@@ -915,8 +936,10 @@ export const conversationAffinityApi = {
     if (cursor) params.set("cursor", cursor);
     return `${affinityPath(key, "/requests")}?${params}` as `/${string}`;
   },
-  get: (key: ConversationAffinityKey, signal?: AbortSignal) =>
-    apiRequest<ConversationAffinityDetail>(affinityPath(key), { signal }),
+  get: (key: ConversationAffinityKey, window?: string, signal?: AbortSignal) => {
+    const suffix = window ? `?window=${encodeURIComponent(window)}` : "";
+    return apiRequest<ConversationAffinityDetail>(`${affinityPath(key)}${suffix}`, { signal });
+  },
   bind: (key: ConversationAffinityKey, upstreamId: string) =>
     apiRequest<ConversationAffinityDetail>(affinityPath(key, "/fallback"), {
       method: "PUT",

@@ -35,6 +35,10 @@ function inflight(id: string, at: number): StreamRow {
   };
 }
 
+function eventId(row: StreamRow): string | null {
+  return row.kind === "terminal" ? row.record.event_id : null;
+}
+
 const AT = 1_000_000;
 
 describe("record insertion damping", () => {
@@ -77,7 +81,7 @@ describe("record insertion damping", () => {
     expect(flushed.state.displayed).toHaveLength(8);
   });
 
-  it("keeps an in-flight row in place until its terminal replacement is released", () => {
+  it("updates an in-flight row to terminal in place without entrance damping", () => {
     const before = inflight("x", AT);
     const after = terminal("x", AT + 500);
     const state: InsertionState = {
@@ -88,19 +92,76 @@ describe("record insertion damping", () => {
       initialized: true,
     };
 
-    const waiting = planInsertion(state, [after], AT + 100);
-    expect(waiting.released).toBe(false);
-    expect(waiting.state.displayed[0]?.key).toBe(before.key);
-    expect(waiting.state.pending[0]?.key).toBe(after.key);
-
-    const released = planInsertion(waiting.state, [after], AT + INSERT_GAP_MS);
-    expect(released.released).toBe(true);
-    expect(released.state.displayed[0]?.key).toBe(after.key);
+    const updated = planInsertion(state, [after], AT + 100);
+    expect(updated.released).toBe(false);
+    expect(updated.state.displayed[0]?.key).toBe(before.key);
+    expect(updated.state.displayed[0]?.kind).toBe("terminal");
+    expect(updated.state.pending).toHaveLength(0);
   });
 
   it("drops a displayed row that vanished from the merged stream", () => {
     const state = adoptAllRows([terminal("a", AT), terminal("b", AT)], AT);
     const plan = planInsertion(state, [terminal("a", AT + 1)], AT + INSERT_GAP_MS);
     expect(plan.state.displayed.map((row) => row.identity)).toEqual(["a"]);
+  });
+
+  it("keeps multiple terminal rows sharing a request_id", () => {
+    const first = terminal("x", AT);
+    const second = terminal("x", AT + 100);
+    second.key = "terminal:event-x-2";
+    second.record = { ...second.record, event_id: "event-x-2" };
+    const state: InsertionState = {
+      displayed: [inflight("x", AT)],
+      pending: [],
+      lastReleasedAt: AT,
+      pendingSince: null,
+      initialized: true,
+    };
+
+    let plan = planInsertion(state, [first, second], AT + 100);
+    expect(plan.state.displayed.map(eventId)).toEqual(["event-x"]);
+    expect(plan.state.pending.map(eventId)).toEqual(["event-x-2"]);
+
+    plan = planInsertion(plan.state, [first, second], AT + 100 + INSERT_GAP_MS);
+    expect(plan.state.displayed.map(eventId)).toEqual(["event-x", "event-x-2"]);
+    expect(plan.state.pending).toHaveLength(0);
+  });
+
+  it("does not repaint a leaving terminal row with another event of the same request_id", () => {
+    const first = terminal("x", AT);
+    const second = terminal("x", AT + 100);
+    second.key = "terminal:event-x-2";
+    second.record = { ...second.record, event_id: "event-x-2" };
+    const state = adoptAllRows([first], AT);
+
+    const plan = planInsertion(state, [second], AT + INSERT_GAP_MS);
+    expect(plan.state.displayed.map(eventId)).toEqual(["event-x-2"]);
+    expect(plan.state.displayed.map((row) => row.key)).toEqual(["terminal:event-x-2"]);
+  });
+
+  it("keeps a newer terminal event ahead of an earlier in-place promoted row", () => {
+    const first = terminal("x", AT);
+    const second = terminal("x", AT + 100);
+    second.key = "terminal:event-x-2";
+    second.record = { ...second.record, event_id: "event-x-2" };
+    let plan = planInsertion(
+      {
+        displayed: [inflight("x", AT)],
+        pending: [],
+        lastReleasedAt: AT,
+        pendingSince: null,
+        initialized: true,
+      },
+      [first],
+      AT + 50,
+    );
+    expect(plan.state.displayed.map(eventId)).toEqual(["event-x"]);
+
+    plan = planInsertion(plan.state, [second, first], AT + 100);
+    expect(plan.state.displayed.map(eventId)).toEqual(["event-x"]);
+    expect(plan.state.pending.map(eventId)).toEqual(["event-x-2"]);
+
+    plan = planInsertion(plan.state, [second, first], AT + 100 + INSERT_GAP_MS);
+    expect(plan.state.displayed.map(eventId)).toEqual(["event-x-2", "event-x"]);
   });
 });

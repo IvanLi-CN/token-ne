@@ -52,7 +52,7 @@ type EgressPayload struct {
 }
 
 func (h *Hub) buildEgress(ctx context.Context) (any, error) {
-	now := h.now()
+	now := h.buildTime(ctx)
 	profiles, err := h.q.EgressProxies(ctx)
 	if err != nil {
 		return nil, err
@@ -205,25 +205,28 @@ type UpstreamEgressMember struct {
 	Effective    bool    `json:"effective"`
 }
 
-// UpstreamUsage is the card's usage block: business-day totals for the KPI
+// UpstreamUsage is the card's usage block: selected-window totals for the KPI
 // tiles and the five-minute figures its header rates read. A nil CostUSD means
 // no priced call in the window; a nil latency figure means no sample, and both
 // render unknown rather than zero.
 type UpstreamUsage struct {
-	Requests          int64    `json:"requests"`
-	Success           int64    `json:"success"`
-	Failure           int64    `json:"failure"`
-	TotalTokens       int64    `json:"total_tokens"`
-	InputTokens       int64    `json:"input_tokens"`
-	CachedInputTokens int64    `json:"cached_input_tokens"`
-	OutputTokens      int64    `json:"output_tokens"`
-	CostUSD           *float64 `json:"cost_usd"`
-	FailureCostUSD    *float64 `json:"failure_cost_usd"`
-	M5Requests        int64    `json:"m5_requests"`
-	M5TotalTokens     int64    `json:"m5_total_tokens"`
-	M5CostUSD         *float64 `json:"m5_cost_usd"`
-	TTFTAvgMS         *float64 `json:"ttft_avg_ms"`
-	TTFBAvgMS         *float64 `json:"ttfb_avg_ms"`
+	Requests                int64    `json:"requests"`
+	Success                 int64    `json:"success"`
+	Failure                 int64    `json:"failure"`
+	TotalTokens             int64    `json:"total_tokens"`
+	InputTokens             int64    `json:"input_tokens"`
+	CachedInputTokens       int64    `json:"cached_input_tokens"`
+	CachedInputTokensPaired int64    `json:"cached_input_tokens_paired"`
+	InputTokensPaired       int64    `json:"input_tokens_paired"`
+	OutputTokens            int64    `json:"output_tokens"`
+	CostUSD                 *float64 `json:"cost_usd"`
+	CostKnownRequests       int64    `json:"cost_known_requests"`
+	FailureCostUSD          *float64 `json:"failure_cost_usd"`
+	M5Requests              int64    `json:"m5_requests"`
+	M5TotalTokens           int64    `json:"m5_total_tokens"`
+	M5CostUSD               *float64 `json:"m5_cost_usd"`
+	TTFTAvgMS               *float64 `json:"ttft_avg_ms"`
+	TTFBAvgMS               *float64 `json:"ttfb_avg_ms"`
 }
 
 // UpstreamInflight counts this tick's in-flight records per phase. A record the
@@ -292,7 +295,7 @@ type UpstreamCard struct {
 	Windows               UpstreamWindows          `json:"windows"`
 	LastError             *string                  `json:"last_error"`
 	LastTest              *ProbeView               `json:"last_test"`
-	// Usage and Recent age with the request, not with the tick: today's totals
+	// Usage and Recent age with the request, not with the tick: selected-window totals
 	// and the five-minute recent calls. Nil usage and a nil recent slice both
 	// mean unavailable, never zero.
 	Usage    *UpstreamUsage             `json:"usage"`
@@ -302,6 +305,7 @@ type UpstreamCard struct {
 
 type UpstreamsPayload struct {
 	CapturedAt time.Time      `json:"captured_at"`
+	Window     string         `json:"window"`
 	Upstreams  []UpstreamCard `json:"upstreams"`
 	// InflightOverflow counts active records this tick's bounded snapshot
 	// omitted (core displacement plus hub truncation). The per-card in-flight
@@ -329,8 +333,9 @@ const maxUpstreamRecent = 4
 // buildUpstreams renders the working-set upstream view from this tick's
 // affinity snapshot — the same instance live.conversations reads — so a
 // conversation that is only in flight still counts for its upstream.
-func (h *Hub) buildUpstreams(ctx context.Context, active ActivePayload) (any, error) {
-	now := h.now()
+func (h *Hub) buildUpstreams(ctx context.Context, p UpstreamsParams, active ActivePayload) (any, error) {
+	now := h.buildTime(ctx)
+	r := resolveWindow(p.Window, now)
 	snap := h.affinitySnapshotFor(ctx, now, active)
 	counts := snap.upstreamCounts()
 	upstreams, err := h.q.Upstreams(ctx)
@@ -345,18 +350,15 @@ func (h *Hub) buildUpstreams(ctx context.Context, active ActivePayload) (any, er
 	if err != nil {
 		return nil, err
 	}
-	_, loc, err := h.opts.Zone(ctx)
+	windowUsage, err := h.q.LiveUpstreamUsageWindow(ctx, r.From, r.To, now)
 	if err != nil {
 		return nil, err
 	}
-	// Today is cut in the deployment business timezone, exactly like the KPI
-	// summary day and the upstream-detail page.
-	dayStart, _ := summaryWindow("today", now, loc)
-	usage, err := h.q.LiveUpstreamUsage(ctx, now, dayStart)
+	m5Usage, err := h.q.LiveUpstreamLatency5m(ctx, now)
 	if err != nil {
 		return nil, err
 	}
-	recent, err := h.q.LiveUpstreamRecent(ctx, now.Add(-5*time.Minute), now, maxUpstreamRecent)
+	recent, err := h.q.LiveUpstreamRecent(ctx, r.From, now, maxUpstreamRecent)
 	if err != nil {
 		return nil, err
 	}
@@ -401,10 +403,6 @@ func (h *Hub) buildUpstreams(ctx context.Context, active ActivePayload) (any, er
 	for _, s := range stats {
 		byID[s.UpstreamID] = s
 	}
-	usageByID := map[string]store.LiveUpstreamUsage{}
-	for _, u := range usage {
-		usageByID[u.UpstreamID] = u
-	}
 	recentByID := map[string][]UpstreamRecentInvocation{}
 	for _, e := range recent {
 		if e.UpstreamID == nil {
@@ -412,7 +410,7 @@ func (h *Hub) buildUpstreams(ctx context.Context, active ActivePayload) (any, er
 		}
 		recentByID[*e.UpstreamID] = append(recentByID[*e.UpstreamID], upstreamRecentInvocation(e))
 	}
-	out := UpstreamsPayload{Upstreams: make([]UpstreamCard, 0, len(upstreams))}
+	out := UpstreamsPayload{Window: r.Name, Upstreams: make([]UpstreamCard, 0, len(upstreams))}
 	out.InflightOverflow = active.Overflow
 	for _, u := range upstreams {
 		stat := byID[u.ID]
@@ -463,7 +461,7 @@ func (h *Hub) buildUpstreams(ctx context.Context, active ActivePayload) (any, er
 			},
 			LastError: stat.LastError,
 			LastTest:  h.probe("upstream", u.ID),
-			Usage:     upstreamUsageCard(usageByID, u.ID),
+			Usage:     upstreamUsageCard(windowUsage, m5Usage, u.ID),
 			Inflight:  inflight[u.ID],
 			Recent:    recentByID[u.ID],
 		})
@@ -529,18 +527,20 @@ func lastCardWith(cards []UpstreamCard, keep func(*UpstreamCard) bool) int {
 
 // upstreamUsageCard adapts one aggregate row to the card's usage block; an
 // upstream with no terminal call at all has no block and reads as unknown.
-func upstreamUsageCard(byID map[string]store.LiveUpstreamUsage, id string) *UpstreamUsage {
-	u, ok := byID[id]
+func upstreamUsageCard(window map[string]store.UpstreamUsageWindow, m5 map[string]store.UpstreamLatency5m, id string) *UpstreamUsage {
+	u, ok := window[id]
 	if !ok {
 		return nil
 	}
+	m := m5[id]
 	return &UpstreamUsage{
 		Requests: u.Requests, Success: u.SuccessRequests, Failure: u.FailureRequests,
 		TotalTokens: u.TotalTokens, InputTokens: u.InputTokens,
-		CachedInputTokens: u.CachedInputTokens, OutputTokens: u.OutputTokens,
-		CostUSD: u.CostUSD, FailureCostUSD: u.FailureCostUSD,
-		M5Requests: u.M5Requests, M5TotalTokens: u.M5TotalTokens, M5CostUSD: u.M5CostUSD,
-		TTFTAvgMS: u.M5.TTFTAvgMS, TTFBAvgMS: u.M5.TTFBAvgMS,
+		CachedInputTokens: u.CachedInputTokens, CachedInputTokensPaired: u.CachedInputTokensPaired,
+		InputTokensPaired: u.InputTokensPaired, OutputTokens: u.OutputTokens,
+		CostUSD: u.CostUSD, CostKnownRequests: u.CostKnownRequests, FailureCostUSD: u.FailureCostUSD,
+		M5Requests: m.Requests, M5TotalTokens: m.TotalTokens, M5CostUSD: m.CostUSD,
+		TTFTAvgMS: m.TTFTAvgMS, TTFBAvgMS: m.TTFBAvgMS,
 	}
 }
 
@@ -651,7 +651,7 @@ func reportedState(i store.LiveInstance, reported map[string]ActiveInstance) str
 }
 
 func (h *Hub) buildSystem(ctx context.Context, active ActivePayload) (any, error) {
-	now := h.now()
+	now := h.buildTime(ctx)
 	instances, err := h.q.LiveInstances(ctx)
 	if err != nil {
 		return nil, err

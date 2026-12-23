@@ -24,6 +24,7 @@ import {
 } from "./format";
 import { CachedSnapshotNote, LiveSection, TopicGate } from "./ui";
 import { UpstreamLabel, upstreamLabel } from "./upstream-label";
+import type { LiveWindow } from "./window-selector";
 
 export type ErrorScope = "service" | "client" | "abort" | "all";
 
@@ -153,13 +154,7 @@ export function ErrorsSection({
   );
 }
 
-export function RejectionsSection({
-  window,
-  enabled,
-}: {
-  window: "15m" | "1h" | "6h" | "24h";
-  enabled: boolean;
-}) {
+export function RejectionsSection({ window, enabled }: { window: LiveWindow; enabled: boolean }) {
   const rejections = useQuery({
     queryKey: ["route-rejections", window],
     queryFn: ({ signal }) => routeTraceApi.rejections(window, signal),
@@ -280,11 +275,12 @@ function CandidateList({ decision }: { decision: RoutingDecision }) {
   );
 }
 
-const routingWindows = {
-  "15m": 15 * 60_000,
+const routingWindows: Record<Exclude<LiveWindow, "all">, number> = {
+  "5m": 5 * 60_000,
   "1h": 60 * 60_000,
-  "6h": 6 * 60 * 60_000,
   "24h": 24 * 60 * 60_000,
+  "48h": 48 * 60 * 60_000,
+  "1w": 7 * 24 * 60 * 60_000,
 };
 
 function RoutingLanes({
@@ -295,12 +291,18 @@ function RoutingLanes({
 }: {
   lanes: RoutingLane[];
   decisions: RoutingDecision[];
-  window: "15m" | "1h" | "6h" | "24h";
+  window: LiveWindow;
   now: number;
 }) {
   if (lanes.length === 0) return null;
-  const duration = routingWindows[window];
-  const start = now - duration;
+  const times = [
+    ...decisions.map((row) => Date.parse(row.at)),
+    ...lanes.map((lane) => Date.parse(lane.first_at)),
+    now,
+  ].filter((value) => Number.isFinite(value));
+  const earliest = Math.min(...times);
+  const duration = window === "all" ? Math.max(1, now - earliest) : routingWindows[window];
+  const start = window === "all" ? earliest : now - duration;
   return (
     <div className="live-timeline mb-4">
       <h3 className="text-sm font-semibold">模型 / 上游泳道</h3>
@@ -355,13 +357,7 @@ function RoutingLanes({
   );
 }
 
-export function RoutingSection({
-  window,
-  onWindow,
-}: {
-  window: "15m" | "1h" | "6h" | "24h";
-  onWindow: (next: "15m" | "1h" | "6h" | "24h") => void;
-}) {
+export function RoutingSection({ window }: { window: LiveWindow }) {
   const state = useLive();
   const topic = useLiveTopic("live.routing");
   const routeTraceEnabled = useFeature("routing.route_trace")?.value !== false;
@@ -419,18 +415,6 @@ export function RoutingSection({
         description="有记录快照时使用决策时候选顺序；重算时按上游 ID 与上游模型 ID 稳定升序；这里不包含账号池、权重或健康评分。"
         controls={
           <div className="flex flex-wrap items-center gap-2">
-            <SegmentedSwitch label="路由窗口" className="segmented-switch">
-              {(["15m", "1h", "6h", "24h"] as const).map((value) => (
-                <button
-                  key={value}
-                  type="button"
-                  aria-pressed={window === value}
-                  onClick={() => onWindow(value)}
-                >
-                  {value}
-                </button>
-              ))}
-            </SegmentedSwitch>
             <CachedSnapshotNote view={topic} state={state} />
           </div>
         }

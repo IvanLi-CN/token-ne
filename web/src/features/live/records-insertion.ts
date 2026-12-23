@@ -62,18 +62,40 @@ export function adoptAllRows(rows: readonly StreamRow[], at: number): InsertionS
  */
 function reconcile(state: InsertionState, rows: readonly StreamRow[], at: number): InsertionState {
   const byKey = new Map(rows.map((row) => [row.key, row]));
-  const identities = new Set(rows.map((row) => row.identity));
+  const byIdentity = new Map<string, StreamRow[]>();
+  for (const row of rows) {
+    const group = byIdentity.get(row.identity);
+    if (group) group.push(row);
+    else byIdentity.set(row.identity, [row]);
+  }
   const displayed: StreamRow[] = [];
+  const consumedKeys = new Set<string>();
   for (const row of state.displayed) {
     const same = byKey.get(row.key);
     if (same) {
       displayed.push(same);
+      consumedKeys.add(same.key);
       continue;
     }
-    if (identities.has(row.identity)) displayed.push(row);
+    // In-flight -> terminal is an in-place update: keep the displayed row's
+    // key, position and DOM, and only swap its content to the terminal row.
+    // Only in-flight rows may be replaced; a terminal row leaving the window
+    // must not be repainted with another event sharing its request_id.
+    const candidates = byIdentity.get(row.identity) ?? [];
+    const replacement =
+      row.kind === "inflight"
+        ? candidates.find((candidate) => !consumedKeys.has(candidate.key))
+        : candidates.find(
+            (candidate) =>
+              candidate.kind === "terminal" && candidate.record.event_id === row.record.event_id,
+          );
+    if (replacement) {
+      displayed.push({ ...replacement, key: row.key });
+      consumedKeys.add(replacement.key);
+    }
   }
   const displayedKeys = new Set(displayed.map((row) => row.key));
-  const pending = rows.filter((row) => !displayedKeys.has(row.key));
+  const pending = rows.filter((row) => !displayedKeys.has(row.key) && !consumedKeys.has(row.key));
   return {
     ...state,
     displayed,
@@ -84,11 +106,19 @@ function reconcile(state: InsertionState, rows: readonly StreamRow[], at: number
 
 function rankMap(rows: readonly StreamRow[]): (row: StreamRow) => number {
   const byKey = new Map(rows.map((row, index) => [row.key, index]));
+  const byEventId = new Map<string, number>();
   const byIdentity = new Map<string, number>();
   rows.forEach((row, index) => {
+    if (row.kind === "terminal" && !byEventId.has(row.record.event_id)) {
+      byEventId.set(row.record.event_id, index);
+    }
     if (!byIdentity.has(row.identity)) byIdentity.set(row.identity, index);
   });
-  return (row) => byKey.get(row.key) ?? byIdentity.get(row.identity) ?? Number.MAX_SAFE_INTEGER;
+  return (row) =>
+    byKey.get(row.key) ??
+    (row.kind === "terminal" ? byEventId.get(row.record.event_id) : undefined) ??
+    byIdentity.get(row.identity) ??
+    Number.MAX_SAFE_INTEGER;
 }
 
 function releaseOne(state: InsertionState, rows: readonly StreamRow[], at: number): InsertionState {
@@ -96,7 +126,7 @@ function releaseOne(state: InsertionState, rows: readonly StreamRow[], at: numbe
   if (!next) return state;
   const rankOf = rankMap(rows);
   const target = rankOf(next);
-  const displayed = state.displayed.filter((row) => row.identity !== next.identity);
+  const displayed = state.displayed.filter((row) => row.key !== next.key);
   let index = displayed.length;
   for (let i = 0; i < displayed.length; i += 1) {
     if (rankOf(displayed[i]) > target) {

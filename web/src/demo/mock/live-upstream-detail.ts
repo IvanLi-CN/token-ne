@@ -10,6 +10,7 @@ import type {
 } from "../../features/live/contract";
 import { fixtureId } from "./fixture-kit";
 import type { DemoRecord } from "./live-records";
+import { demoWindowSpan } from "./live-window";
 import { percentile } from "./usage";
 
 const FIVE_MINUTES = 5 * 60_000;
@@ -33,6 +34,22 @@ function latestAt(rows: LiveRecord[]): string | null {
     (latest, row) => (latest === null || row.occurred_at > latest ? row.occurred_at : latest),
     null,
   );
+}
+
+/** Earliest of the rows' own calls; `null` when this scope has no call at all. */
+function earliestAt(rows: LiveRecord[]): string | null {
+  return rows.reduce<string | null>(
+    (earliest, row) =>
+      earliest === null || row.occurred_at < earliest ? row.occurred_at : earliest,
+    null,
+  );
+}
+
+function sumKnown(
+  rows: LiveRecord[],
+  value: (row: LiveRecord) => number | null | undefined,
+): number {
+  return rows.reduce((total, row) => total + (value(row) ?? 0), 0);
 }
 
 function metricBlock(rows: LiveRecord[]): UpstreamDetailLatency {
@@ -61,7 +78,9 @@ function conversationKeyOf(record: LiveRecord): string {
 }
 
 interface Member {
-  conversation: LiveConversation;
+  key: string;
+  downstream_key_id: string | null;
+  prompt_cache_key: string | null;
   /** Every model of the conversation, whatever upstream each one served. */
   models: string[];
   /** Calls that actually landed on this upstream, never the conversation total. */
@@ -72,21 +91,49 @@ function membersOf(
   conversations: LiveConversation[],
   records: LiveRecord[],
   upstreamId: string,
+  inSelectedWindow: (record: LiveRecord) => boolean,
 ): Member[] {
-  return conversations
-    .filter((conversation) =>
-      (conversation.affinity ?? []).some((entry) => entry.effective_upstream_id === upstreamId),
-    )
-    .map((conversation) => {
-      const landed = records.filter(
-        (record) =>
-          record.upstream_id === upstreamId && conversationKeyOf(record) === conversation.key,
-      );
-      // The server reads a member's models from the tick's affinity snapshot,
-      // so a model that served another upstream is still part of the row.
-      const models = [...new Set((conversation.affinity ?? []).map((entry) => entry.model))].sort();
-      return { conversation, models, landed };
+  const byKey = new Map<string, Member>();
+  for (const conversation of conversations) {
+    if (
+      !(conversation.affinity ?? []).some((entry) => entry.effective_upstream_id === upstreamId)
+    ) {
+      continue;
+    }
+    const landed = records.filter(
+      (record) =>
+        record.upstream_id === upstreamId && conversationKeyOf(record) === conversation.key,
+    );
+    const landedModels = landed.filter(inSelectedWindow).map(modelNameOf);
+    const affinityModels = (conversation.affinity ?? []).map((entry) => entry.model);
+    byKey.set(conversation.key, {
+      key: conversation.key,
+      downstream_key_id: conversation.downstream_key_id ?? null,
+      prompt_cache_key: conversation.prompt_cache_key ?? null,
+      models: [...new Set([...affinityModels, ...landedModels])].sort(),
+      landed,
     });
+  }
+  // The server unions selected-window landed conversations with the affinity
+  // snapshot: a conversation whose binding points elsewhere still has a row
+  // when it actually landed calls on this upstream.
+  for (const record of records) {
+    if (record.upstream_id !== upstreamId || !inSelectedWindow(record)) continue;
+    if (!record.prompt_cache_key) continue;
+    const key = conversationKeyOf(record);
+    if (byKey.has(key)) continue;
+    const landed = records.filter(
+      (row) => row.upstream_id === upstreamId && conversationKeyOf(row) === key,
+    );
+    byKey.set(key, {
+      key,
+      downstream_key_id: record.downstream_key_id ?? null,
+      prompt_cache_key: record.prompt_cache_key,
+      models: [...new Set(landed.filter(inSelectedWindow).map(modelNameOf))].sort(),
+      landed,
+    });
+  }
+  return [...byKey.values()];
 }
 
 function modelNameOf(record: LiveRecord): string {
@@ -103,17 +150,15 @@ export function upstreamDetailPage({
   records,
   conversations,
   capturedAt,
-  dayStart,
 }: {
   params: Record<string, unknown> | undefined;
   records: LiveRecord[];
   conversations: LiveConversation[];
   capturedAt: string;
-  /** Business-zone day start the `today` block is cut at (REQ-LIVE-028). */
-  dayStart: number;
 }): LiveUpstreamDetailPayload {
   const upstreamId = typeof params?.upstream_id === "string" ? params.upstream_id : "";
   const section: UpstreamDetailSection = params?.section === "models" ? "models" : "conversations";
+  const window = typeof params?.window === "string" ? params.window : "24h";
   const limitParam = params?.limit;
   const limit =
     typeof limitParam === "number" && LIMITS.includes(limitParam) ? limitParam : LIMITS[0];
@@ -121,31 +166,45 @@ export function upstreamDetailPage({
   const capturedAtMs = Date.parse(capturedAt);
   const inWindow = (rows: LiveRecord[]) =>
     metricBlock(
-      rows.filter((record) => capturedAtMs - Date.parse(record.occurred_at) <= FIVE_MINUTES),
+      rows.filter((record) => {
+        const at = Date.parse(record.occurred_at);
+        return !Number.isNaN(at) && at >= capturedAtMs - FIVE_MINUTES && at < capturedAtMs;
+      }),
     );
-  const today = (rows: LiveRecord[]) =>
-    metricBlock(rows.filter((record) => Date.parse(record.occurred_at) >= dayStart));
+  const span = demoWindowSpan(window);
+  const from = span === null ? Number.NEGATIVE_INFINITY : capturedAtMs - span;
+  const inSelectedWindow = (record: LiveRecord) => {
+    const at = Date.parse(record.occurred_at);
+    return !Number.isNaN(at) && at >= from && at < capturedAtMs;
+  };
+  const selectedWindow = (rows: LiveRecord[]) => metricBlock(rows.filter(inSelectedWindow));
 
-  const members = membersOf(conversations, records, upstreamId);
+  const members = membersOf(conversations, records, upstreamId, inSelectedWindow);
   const conversationRows: UpstreamDetailConversation[] = members.map((member) => {
-    // The server's totals only cover the business day that starts at dayStart;
-    // a local-day sample before that boundary must not inflate the row.
-    const landed = member.landed.filter((record) => Date.parse(record.occurred_at) >= dayStart);
+    const landed = member.landed.filter(inSelectedWindow);
     const failed = landed.filter((record) => record.outcome !== "success").length;
     return {
-      key: member.conversation.key,
-      downstream_key_id: member.conversation.downstream_key_id ?? null,
-      prompt_cache_key: member.conversation.prompt_cache_key ?? null,
+      key: member.key,
+      downstream_key_id: member.downstream_key_id,
+      prompt_cache_key: member.prompt_cache_key,
       models: member.models,
       requests: landed.length,
       success_requests: landed.length - failed,
       failure_requests: failed,
       total_tokens: sumOrNull(landed.map((record) => record.total_tokens)) ?? 0,
       cached_input_tokens: sumOrNull(landed.map((record) => record.cached_input_tokens)) ?? 0,
+      cached_input_tokens_paired: sumKnown(landed, (record) =>
+        record.input_tokens == null ? null : record.cached_input_tokens,
+      ),
+      input_tokens_paired: sumKnown(landed, (record) =>
+        record.cached_input_tokens == null ? null : record.input_tokens,
+      ),
       cost_usd: sumOrNull(landed.map((record) => record.cost_usd)),
+      cost_known_requests: landed.filter((record) => record.cost_usd != null).length,
       // A row that landed nothing here has no time of its own: the
       // conversation's overall last call may belong to another upstream, and
       // reporting it here would attribute that call to this one (REQ-LIVE-028).
+      first_at: earliestAt(landed),
       last_at: latestAt(landed),
     };
   });
@@ -158,13 +217,15 @@ export function upstreamDetailPage({
   const landedByModel = new Map<string, LiveRecord[]>();
   for (const record of records) {
     if (record.upstream_id !== upstreamId) continue;
-    if (Date.parse(record.occurred_at) < dayStart) continue;
+    if (!inSelectedWindow(record)) continue;
     const model = modelNameOf(record);
     const landed = landedByModel.get(model);
     if (landed) landed.push(record);
     else landedByModel.set(model, [record]);
   }
-  const modelRows: UpstreamDetailModel[] = [...new Set(members.flatMap((member) => member.models))]
+  const modelRows: UpstreamDetailModel[] = [
+    ...new Set([...members.flatMap((member) => member.models), ...landedByModel.keys()]),
+  ]
     .sort()
     .map((model) => {
       const landed = landedByModel.get(model) ?? [];
@@ -173,7 +234,14 @@ export function upstreamDetailPage({
         requests: landed.length,
         total_tokens: sumOrNull(landed.map((record) => record.total_tokens)) ?? 0,
         cached_input_tokens: sumOrNull(landed.map((record) => record.cached_input_tokens)) ?? 0,
+        cached_input_tokens_paired: sumKnown(landed, (record) =>
+          record.input_tokens == null ? null : record.cached_input_tokens,
+        ),
+        input_tokens_paired: sumKnown(landed, (record) =>
+          record.cached_input_tokens == null ? null : record.input_tokens,
+        ),
         cost_usd: sumOrNull(landed.map((record) => record.cost_usd)),
+        cost_known_requests: landed.filter((record) => record.cost_usd != null).length,
         last_at: latestAt(landed),
       };
     });
@@ -196,7 +264,7 @@ export function upstreamDetailPage({
             scope: "model" as const,
             key: row.model,
             m5: inWindow(landed),
-            today: today(landed),
+            window: selectedWindow(landed),
           };
         })
       : pageConversations.map((row) => {
@@ -207,7 +275,7 @@ export function upstreamDetailPage({
             scope: "conversation" as const,
             key: row.key,
             m5: inWindow(landed),
-            today: today(landed),
+            window: selectedWindow(landed),
           };
         });
 
@@ -215,10 +283,12 @@ export function upstreamDetailPage({
     captured_at: capturedAt,
     upstream_id: upstreamId,
     section,
+    window,
     limit,
     next_cursor: next,
     has_more: next !== null,
     truncated: 0,
+    window_truncated: false,
     ...(section === "models" ? { models: pageModels } : { conversations: pageConversations }),
     metrics,
   };

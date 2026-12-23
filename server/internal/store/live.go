@@ -184,6 +184,8 @@ type LiveSeriesPoint struct {
 func (s *Store) LiveTimeseries(ctx context.Context, r UsageRange, interval string) ([]LiveSeriesPoint, error) {
 	var stride string
 	switch interval {
+	case "1m":
+		stride = "1 minute"
 	case "5m":
 		stride = "5 minutes"
 	case "1h":
@@ -220,6 +222,66 @@ func (s *Store) LiveTimeseries(ctx context.Context, r UsageRange, interval strin
 	return points, nil
 }
 
+// LiveTimeseriesRollup merges raw and hourly rollup facts for the activity
+// chart's window-selected buckets. Minute and five-minute buckets have no
+// rollup representation and stay on raw rows; 1h/6h/1d read the shared facts
+// union so long windows and all reach beyond raw retention.
+func (s *Store) LiveTimeseriesRollup(ctx context.Context, r UsageRange, interval string) ([]LiveSeriesPoint, error) {
+	if interval == "1m" || interval == "5m" {
+		return s.LiveTimeseries(ctx, r, interval)
+	}
+	if interval != "1h" && interval != "6h" && interval != "1d" {
+		return nil, errors.New("unsupported interval")
+	}
+	facts, args := s.usageFactsSQL(r)
+	var query string
+	if interval == "1d" {
+		zone := r.Timezone
+		if zone == "" {
+			zone = "UTC"
+		}
+		query = `select date_trunc('day', occurred_at at time zone $5) at time zone $5 as bucket, ` + usageTotalsPaired + `,
+ coalesce(sum(request_bytes),0), coalesce(sum(response_bytes),0)
+ from ` + facts + ` group by bucket order by bucket`
+		args = append(args, zone)
+	} else {
+		stride := "1 hour"
+		if interval == "6h" {
+			stride = "6 hours"
+		}
+		query = `select date_bin($5::text::interval, occurred_at, '1970-01-01 00:00:00+00'::timestamptz) as bucket, ` + usageTotalsPaired + `,
+ coalesce(sum(request_bytes),0), coalesce(sum(response_bytes),0)
+ from ` + facts + ` group by bucket order by bucket`
+		args = append(args, stride)
+	}
+	rows, err := s.Pool.Query(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	points, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (LiveSeriesPoint, error) {
+		var p LiveSeriesPoint
+		err := row.Scan(append(append([]any{&p.Bucket}, p.fields()...), &p.UploadBytes, &p.DownloadBytes)...)
+		if err == nil {
+			p.normalize()
+		}
+		p.Bucket = p.Bucket.UTC()
+		return p, err
+	})
+	if err != nil {
+		return nil, err
+	}
+	if interval == "1d" && r.From.After(time.Unix(0, 0).UTC()) {
+		return fillLiveDayBuckets(points, r)
+	}
+	if interval == "1d" && len(points) > 0 {
+		// All has no fixed lower bound; fill idle days from the first observed
+		// local day through the window end so sparse history keeps its grid.
+		r.From = points[0].Bucket
+		return fillLiveDayBuckets(points, r)
+	}
+	return points, nil
+}
+
 func fillLiveDayBuckets(points []LiveSeriesPoint, r UsageRange) ([]LiveSeriesPoint, error) {
 	zone := r.Timezone
 	if zone == "" {
@@ -233,8 +295,24 @@ func fillLiveDayBuckets(points []LiveSeriesPoint, r UsageRange) ([]LiveSeriesPoi
 	for _, p := range points {
 		byBucket[p.Bucket.Unix()] = p
 	}
-	out := make([]LiveSeriesPoint, 0, len(points))
-	for _, day := range dayBucketStarts(r.From, r.To, loc) {
+	starts := dayBucketStarts(r.From, r.To, loc)
+	// The rollup branch reaches back to the whole hour holding From, and a bucket
+	// is attributed to the local day of its start. With a non-whole-hour business
+	// offset that day can precede From's own, so those points lead the grid
+	// instead of being dropped.
+	lead := 0
+	for lead < len(points) && (len(starts) == 0 || points[lead].Bucket.Before(starts[0])) {
+		lead++
+	}
+	if lead > 0 {
+		leadDays := make([]time.Time, 0, lead)
+		for _, p := range points[:lead] {
+			leadDays = append(leadDays, p.Bucket)
+		}
+		starts = append(leadDays, starts...)
+	}
+	out := make([]LiveSeriesPoint, 0, len(starts))
+	for _, day := range starts {
 		if p, ok := byBucket[day.Unix()]; ok {
 			out = append(out, p)
 			continue
@@ -302,54 +380,6 @@ func (s *Store) LiveUpstreamStats(ctx context.Context, now time.Time) ([]LiveUps
 	})
 }
 
-// LiveUpstreamUsage is one upstream's usage for the live upstream card: the
-// business-day totals plus the five-minute figures the card's header reads.
-// Today's totals reuse the upstream-detail aggregate columns so both surfaces
-// report the same numbers for the same upstream and day; the M5 fields are a
-// separate window on the same scan.
-type LiveUpstreamUsage struct {
-	UpstreamID string
-	LiveUpstreamUsageTotals
-	InputTokens    int64
-	OutputTokens   int64
-	FailureCostUSD *float64
-	M5Requests     int64
-	M5TotalTokens  int64
-	M5CostUSD      *float64
-}
-
-// LiveUpstreamUsage aggregates every upstream over the business day and the
-// last five minutes in one scan. $1 is always nil (all upstreams) so the shared
-// columns keep their $2/$3 placeholders typed; $2 is the business-day start
-// and $3 the request time, matching liveUpstreamUsageColumns.
-func (s *Store) LiveUpstreamUsage(ctx context.Context, now, dayStart time.Time) ([]LiveUpstreamUsage, error) {
-	rows, err := s.Pool.Query(ctx, `select upstream_id::text, `+liveUpstreamUsageColumns+`,
- coalesce(sum(input_tokens) filter (where occurred_at >= $2::timestamptz),0),
- coalesce(sum(output_tokens) filter (where occurred_at >= $2::timestamptz),0),
- (sum(cost_usd) filter (where occurred_at >= $2::timestamptz and outcome<>'success'))::float8,
- coalesce(sum(request_count) filter (where occurred_at >= $3::timestamptz - interval '5 minutes'),0),
- coalesce(sum(total_tokens) filter (where occurred_at >= $3::timestamptz - interval '5 minutes'),0),
- (sum(cost_usd) filter (where occurred_at >= $3::timestamptz - interval '5 minutes'))::float8
- from usage_events
- where ($1::uuid is null or upstream_id = $1::uuid)
-   and upstream_id is not null
-   and occurred_at >= least($2::timestamptz,$3::timestamptz - interval '5 minutes')
-   and occurred_at < $3::timestamptz
- group by upstream_id`, nil, dayStart, now)
-	if err != nil {
-		return nil, err
-	}
-	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (LiveUpstreamUsage, error) {
-		var v LiveUpstreamUsage
-		args := append([]any{&v.UpstreamID}, v.fields()...)
-		args = append(args, &v.InputTokens, &v.OutputTokens, &v.FailureCostUSD,
-			&v.M5Requests, &v.M5TotalTokens, &v.M5CostUSD)
-		err := row.Scan(args...)
-		v.normalize()
-		return v, err
-	})
-}
-
 // LiveUpstreamRecent returns the newest terminal events of every upstream in
 // [from, to), at most perUpstream per upstream. The bound is per upstream so
 // one busy upstream cannot starve the cards beside it.
@@ -359,11 +389,15 @@ func (s *Store) LiveUpstreamRecent(ctx context.Context, from, to time.Time, perU
 	}
 	rows, err := s.Pool.Query(ctx, `select `+requestColumns+`,
  u.status_rewritten_from
- from (select u.*, row_number() over (partition by u.upstream_id order by u.occurred_at desc, u.event_id desc) as rn
-  from usage_events u where u.occurred_at >= $1 and u.occurred_at < $2 and u.upstream_id is not null) u
+ from upstreams card
+ cross join lateral (
+  select u.* from usage_events u
+  where u.upstream_id = card.id and u.occurred_at >= $1 and u.occurred_at < $2
+  order by u.occurred_at desc, u.event_id desc
+  limit $3
+ ) u
  left join upstreams up on up.id=u.upstream_id
  left join downstream_api_keys k on k.id=u.downstream_key_id
- where u.rn <= $3
  order by u.occurred_at desc, u.event_id desc`, from, to, perUpstream)
 	if err != nil {
 		return nil, err

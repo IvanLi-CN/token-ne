@@ -21,6 +21,7 @@ export const liveTopicNames = [
   "live.system",
   "live.upstreams",
   "live.timeseries",
+  "live.heatmap",
   "live.upstream-detail",
 ] as const;
 
@@ -99,9 +100,10 @@ export type LiveSummaryTotals = UsageTotals & {
 };
 
 export interface LiveSummaryPayload {
-  range?: string;
+  /** Selected Live statistics window; `all` has no comparison baseline. */
+  window?: string;
   timezone?: string;
-  window?: { from: string; to: string };
+  bounds?: { from: string | null; to: string };
   totals: LiveSummaryTotals;
   rates?: { tpm?: number | null; spend_per_min?: number | null };
   active?: { inflight?: number; queued?: number; parallel_conversations?: number };
@@ -183,6 +185,8 @@ export interface LiveConversation {
   total_tokens?: number;
   input_tokens?: number;
   cached_input_tokens?: number;
+  cached_input_tokens_paired?: number;
+  input_tokens_paired?: number;
   cache_write_tokens?: number;
   output_tokens?: number;
   reasoning_tokens?: number;
@@ -227,6 +231,7 @@ export interface LiveSessionsPayload {
 export interface LiveConversationsPayload {
   conversations: LiveConversation[];
   has_more: boolean;
+  window?: string;
   /** Hub tick that produced every affinity summary in this frame. */
   captured_at?: string | null;
   /** The tick's five-minute read was cut: the list holds part of the window. */
@@ -427,8 +432,11 @@ export interface LiveUpstreamUsage {
   total_tokens: number;
   input_tokens: number;
   cached_input_tokens: number;
+  cached_input_tokens_paired?: number;
+  input_tokens_paired?: number;
   output_tokens: number;
   cost_usd?: number | null;
+  cost_known_requests?: number;
   failure_cost_usd?: number | null;
   m5_requests: number;
   m5_total_tokens: number;
@@ -473,6 +481,7 @@ export interface LiveUpstreamRecentInvocation {
 export interface LiveUpstreamsPayload {
   upstreams: LiveUpstreamCard[];
   captured_at?: string | null;
+  window?: string;
   /** The tick's five-minute read was cut, so the counters cover part of it. */
   working_set_truncated?: boolean;
   /** Recent-call rows were dropped to keep the frame inside the byte budget. */
@@ -498,7 +507,7 @@ export interface UpstreamDetailMetrics {
   /** Conversation key (`ck:<downstream_key_id>:<prompt_cache_key>`) or model name. */
   key: string;
   m5: UpstreamDetailLatency;
-  today: UpstreamDetailLatency;
+  window: UpstreamDetailLatency;
 }
 
 export interface UpstreamDetailConversation {
@@ -511,7 +520,11 @@ export interface UpstreamDetailConversation {
   failure_requests: number;
   total_tokens?: number | null;
   cached_input_tokens?: number | null;
+  cached_input_tokens_paired?: number | null;
+  input_tokens_paired?: number | null;
   cost_usd?: number | null;
+  cost_known_requests?: number | null;
+  first_at?: string | null;
   last_at?: string | null;
 }
 
@@ -520,7 +533,10 @@ export interface UpstreamDetailModel {
   requests: number;
   total_tokens?: number | null;
   cached_input_tokens?: number | null;
+  cached_input_tokens_paired?: number | null;
+  input_tokens_paired?: number | null;
   cost_usd?: number | null;
+  cost_known_requests?: number | null;
   last_at?: string | null;
 }
 
@@ -530,12 +546,13 @@ export interface LiveUpstreamDetailPayload {
   captured_at?: string | null;
   upstream_id: string;
   section: UpstreamDetailSection;
+  window?: string;
   limit: number;
   next_cursor?: string | null;
   has_more?: boolean;
   truncated?: number;
-  /** The tick's five-minute read was cut, so the membership is partial. */
-  working_set_truncated?: boolean;
+  /** The selected-window member list was cut, so counts are incomplete. */
+  window_truncated?: boolean;
   conversations?: UpstreamDetailConversation[];
   models?: UpstreamDetailModel[];
   metrics?: UpstreamDetailMetrics[];
@@ -569,6 +586,8 @@ export interface LiveTimeseriesPoint {
 
 export interface LiveTimeseriesPayload {
   metric?: string;
+  window?: string;
+  interval?: string;
   points: LiveTimeseriesPoint[];
 }
 
@@ -585,6 +604,7 @@ export type LiveTopicPayloads = {
   "live.system": LiveSystemPayload;
   "live.upstreams": LiveUpstreamsPayload;
   "live.timeseries": LiveTimeseriesPayload;
+  "live.heatmap": LiveTimeseriesPayload;
   "live.upstream-detail": LiveUpstreamDetailPayload;
 };
 

@@ -25,6 +25,7 @@ const TICK = "2026-12-07T10:00:00.000Z";
 const topics: LiveTopicSpec[] = [
   { name: "live.conversations", params: { limit: 20, sort: "last_invocation" } },
   { name: "live.upstreams" },
+  { name: "live.active" },
 ];
 
 function conversation(overrides: Partial<LiveConversation> = {}): LiveConversation {
@@ -171,8 +172,11 @@ describe("upstream card usage", () => {
     total_tokens: 180_000_000,
     input_tokens: 179_000_000,
     cached_input_tokens: 146_000_000,
+    cached_input_tokens_paired: 146_000_000,
+    input_tokens_paired: 179_000_000,
     output_tokens: 1_000_000,
     cost_usd: 75,
+    cost_known_requests: 1_620,
     failure_cost_usd: 2.4,
     m5_requests: 12,
     m5_total_tokens: 30_000,
@@ -236,11 +240,40 @@ describe("upstream card usage", () => {
 
   it("reads unknown without inventing zeros when the payload carries no usage", async () => {
     await openUpstreamGrid(mockLive(workingSet(TICK, TICK)));
-    expect(await screen.findByText("今日用量未知")).toBeTruthy();
-    expect(screen.getByText("最近调用")).toBeTruthy();
-    expect(screen.queryByText("最近条调用")).toBeNull();
-    expect(screen.getByText("最近调用不可用")).toBeTruthy();
+    expect(await screen.findByText("所选窗口用量未知")).toBeTruthy();
+    expect(screen.getByText("调用记录")).toBeTruthy();
+    expect(screen.getByText("调用记录不可用")).toBeTruthy();
     expect(screen.queryByText("最近 5 分钟没有调用")).toBeNull();
+  });
+
+  it("keeps the unavailable recent marker when an active row exists", async () => {
+    await openUpstreamGrid(
+      mockLive({
+        "live.conversations": {
+          conversations: [conversation()],
+          has_more: false,
+          captured_at: TICK,
+        },
+        "live.upstreams": {
+          upstreams: [upstream({ usage, recent: null })],
+          captured_at: TICK,
+        },
+        "live.active": {
+          records: [
+            {
+              request_id: "req-inflight-unavailable",
+              instance_id: "core-1",
+              upstream_id: "up-1",
+              phase: "responding",
+              started_at: new Date(Date.parse(TICK) - 500).toISOString(),
+            },
+          ],
+        },
+      }),
+    );
+    expect(await screen.findByText("上游一号")).toBeTruthy();
+    expect(screen.getByText("调用记录不可用")).toBeTruthy();
+    expect(document.querySelector(".live-upstream-call.is-inflight")).not.toBeNull();
   });
 
   it("keeps sub-cent costs visible instead of rounding to $0.00", async () => {
@@ -261,6 +294,46 @@ describe("upstream card usage", () => {
     expect(screen.getByText("$0.0020")).toBeTruthy();
     expect(screen.getByText("$0.0001")).toBeTruthy();
     expect(screen.queryByText("$0.00")).toBeNull();
+  });
+
+  it("dedupes an in-flight call whose terminal row is beyond the display limit", async () => {
+    const requestId = "req-beyond-limit";
+    const recent = Array.from({ length: 5 }, (_, index) => ({
+      event_id: `evt-${index}`,
+      request_id: index === 4 ? requestId : `req-${index}`,
+      occurred_at: new Date(Date.parse(TICK) - index * 1_000).toISOString(),
+      outcome: "success" as const,
+      duration_ms: 1_000,
+    }));
+    await openUpstreamGrid(
+      mockLive({
+        "live.conversations": {
+          conversations: [conversation()],
+          has_more: false,
+          captured_at: TICK,
+        },
+        "live.upstreams": {
+          upstreams: [upstream({ recent })],
+          captured_at: TICK,
+        },
+        "live.active": {
+          records: [
+            {
+              request_id: requestId,
+              instance_id: "core-1",
+              upstream_id: "up-1",
+              phase: "responding",
+              started_at: new Date(Date.parse(TICK) - 500).toISOString(),
+            },
+          ],
+        },
+      }),
+    );
+    expect(await screen.findByText("上游一号")).toBeTruthy();
+    const rows = document.querySelectorAll(".live-upstream-call");
+    expect(rows).toHaveLength(4);
+    expect(rows[0]?.classList.contains("is-inflight")).toBe(false);
+    expect(screen.queryByText(requestId)).toBeNull();
   });
 
   it("marks in-flight counts as partial when the active snapshot overflowed", async () => {
@@ -365,6 +438,51 @@ describe("conversation card structure", () => {
       expect(card?.contains(control)).toBe(true);
     }
     expect((link.parentElement as HTMLElement).tagName).toBe("ARTICLE");
+  });
+
+  it("does not count a terminal row as in-flight", async () => {
+    const completed = {
+      event_id: "demo-event-1",
+      request_id: "demo-request-1",
+      occurred_at: new Date().toISOString(),
+      outcome: "success",
+      attempt_count: 1,
+      duration_ms: 900,
+      downstream_key_id: "demo-key-1",
+      prompt_cache_key: "demo-cache-1",
+      requested_model: "atlas-1",
+      resolved_model: "atlas-1",
+    };
+    const card = conversation({ recent: [completed] });
+    const live = mockLive({
+      "live.active": {
+        captured_at: new Date().toISOString(),
+        overflow: 0,
+        records: [
+          {
+            request_id: "demo-request-1",
+            instance_id: "demo-core-1",
+            downstream_key_id: "demo-key-1",
+            prompt_cache_key: "demo-cache-1",
+            requested_model: "atlas-1",
+            resolved_model: "atlas-1",
+            phase: "responding",
+            started_at: new Date().toISOString(),
+          },
+        ],
+      },
+    });
+    setLiveTransport(live.open);
+    const { container } = render(
+      <MemoryRouter>
+        <LiveProvider topics={topics}>
+          <ConversationCard conversation={card} />
+        </LiveProvider>
+      </MemoryRouter>,
+    );
+    await screen.findByText("demo-cache-1");
+    expect(container.querySelectorAll(".live-conv-slot")).toHaveLength(1);
+    expect(screen.queryByText("在途")).toBeNull();
   });
 
   it("hands the per-chip model names to assistive tech through the row's description", () => {

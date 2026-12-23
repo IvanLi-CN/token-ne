@@ -42,12 +42,28 @@ func TestLiveQueriesIntegration(t *testing.T) {
 			_, err := repo.LiveUpstreamStats(ctx, now)
 			return err
 		}},
-		{"LiveUpstreamUsage", func() error {
-			_, err := repo.LiveUpstreamUsage(ctx, now, now.Add(-24*time.Hour))
+		{"LiveUpstreamUsageWindow", func() error {
+			_, err := repo.LiveUpstreamUsageWindow(ctx, now.Add(-24*time.Hour), now, now)
+			return err
+		}},
+		{"LiveUpstreamLatency5m", func() error {
+			_, err := repo.LiveUpstreamLatency5m(ctx, now)
 			return err
 		}},
 		{"LiveUpstreamRecent", func() error {
 			_, err := repo.LiveUpstreamRecent(ctx, now.Add(-5*time.Minute), now, 4)
+			return err
+		}},
+		{"LiveTimeseriesRollup 5m", func() error {
+			_, err := repo.LiveTimeseriesRollup(ctx, UsageRange{From: now.Add(-5 * time.Minute), To: now}, "5m")
+			return err
+		}},
+		{"LiveTimeseriesRollup 1h", func() error {
+			_, err := repo.LiveTimeseriesRollup(ctx, UsageRange{From: now.Add(-24 * time.Hour), To: now}, "1h")
+			return err
+		}},
+		{"LiveTimeseriesRollup 1d", func() error {
+			_, err := repo.LiveTimeseriesRollup(ctx, UsageRange{From: now.Add(-7 * 24 * time.Hour), To: now, Timezone: "Asia/Shanghai"}, "1d")
 			return err
 		}},
 		{"LiveRoutingCandidates", func() error {

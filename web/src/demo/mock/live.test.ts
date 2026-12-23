@@ -164,7 +164,7 @@ describe("demo live channel", () => {
     unknown.handle.close();
   });
 
-  it("floors the KPI day in the saved business zone", () => {
+  it("reports rolling 24h bounds and keeps the saved business zone", () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-12-04T10:00:00Z"));
     const runtime = createDemoRuntime("live", "active");
@@ -173,20 +173,22 @@ describe("demo live channel", () => {
       effective_source: { timezone: "database" },
     };
     const { frames, handle } = collect(runtime, [
-      { name: "live.summary", params: { range: "today" } },
+      { name: "live.summary", params: { window: "24h" } },
     ]);
     vi.advanceTimersByTime(50);
     const summary = frames.find((frame) => frame.topic === "live.summary")?.payload as {
       timezone: string;
-      window: { from: string };
+      bounds: { from: string; to: string };
     };
     handle.close();
     expect(summary.timezone).toBe("Asia/Tokyo");
-    // 10:00Z is 19:00 in Tokyo, so the day started at 00:00+09:00.
-    expect(summary.window.from).toBe("2026-12-03T15:00:00.000Z");
+    expect(summary.bounds).toEqual({
+      from: "2026-12-03T10:00:00.000Z",
+      to: "2026-12-04T10:00:00.000Z",
+    });
   });
 
-  it("floors a DST day at the local midnight", () => {
+  it("reports a rolling seven-day window", () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-03-08T12:00:00Z"));
     const runtime = createDemoRuntime("live", "active");
@@ -195,18 +197,17 @@ describe("demo live channel", () => {
       effective_source: { timezone: "database" },
     };
     const { frames, handle } = collect(runtime, [
-      { name: "live.summary", params: { range: "today" } },
+      { name: "live.summary", params: { window: "1w" } },
     ]);
     vi.advanceTimersByTime(50);
     const summary = frames.find((frame) => frame.topic === "live.summary")?.payload as {
-      window: { from: string };
+      bounds: { from: string; to: string };
     };
     handle.close();
-    // The day starts in EST; the offset at midday (EDT) would give 04:00Z.
-    expect(summary.window.from).toBe("2026-03-08T05:00:00.000Z");
+    expect(summary.bounds.from).toBe("2026-03-01T12:00:00.000Z");
   });
 
-  it("starts yesterday at the previous local midnight across a DST change", () => {
+  it("reports a rolling 48h window across a DST change", () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-03-09T12:00:00Z"));
     const runtime = createDemoRuntime("live", "active");
@@ -215,20 +216,20 @@ describe("demo live channel", () => {
       effective_source: { timezone: "database" },
     };
     const { frames, handle } = collect(runtime, [
-      { name: "live.summary", params: { range: "yesterday" } },
+      { name: "live.summary", params: { window: "48h" } },
     ]);
     vi.advanceTimersByTime(50);
     const summary = frames.find((frame) => frame.topic === "live.summary")?.payload as {
-      window: { from: string; to: string };
+      bounds: { from: string; to: string };
     };
     handle.close();
-    expect(summary.window).toEqual({
-      from: "2026-03-08T05:00:00.000Z",
-      to: "2026-03-09T04:00:00.000Z",
+    expect(summary.bounds).toEqual({
+      from: "2026-03-07T12:00:00.000Z",
+      to: "2026-03-09T12:00:00.000Z",
     });
   });
 
-  it("keeps the 25-hour day after a DST end", () => {
+  it("keeps a seven-day rolling window after a DST end", () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-11-02T12:00:00Z"));
     const runtime = createDemoRuntime("live", "active");
@@ -237,22 +238,20 @@ describe("demo live channel", () => {
       effective_source: { timezone: "database" },
     };
     const { frames, handle } = collect(runtime, [
-      { name: "live.summary", params: { range: "yesterday" } },
+      { name: "live.summary", params: { window: "1w" } },
     ]);
     vi.advanceTimersByTime(50);
     const summary = frames.find((frame) => frame.topic === "live.summary")?.payload as {
-      window: { from: string; to: string };
+      bounds: { from: string; to: string };
     };
     handle.close();
-    // Nov 1 2026 is 25 hours long; guessing the offset from the 2nd would
-    // collapse the window to a single hour.
-    expect(summary.window).toEqual({
-      from: "2026-11-01T04:00:00.000Z",
-      to: "2026-11-02T05:00:00.000Z",
+    expect(summary.bounds).toEqual({
+      from: "2026-10-26T12:00:00.000Z",
+      to: "2026-11-02T12:00:00.000Z",
     });
   });
 
-  it("resolves a repeated local midnight like the API", () => {
+  it("reports a rolling five-minute window", () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-11-01T12:00:00Z"));
     const runtime = createDemoRuntime("live", "active");
@@ -261,18 +260,17 @@ describe("demo live channel", () => {
       effective_source: { timezone: "database" },
     };
     const { frames, handle } = collect(runtime, [
-      { name: "live.summary", params: { range: "today" } },
+      { name: "live.summary", params: { window: "5m" } },
     ]);
     vi.advanceTimersByTime(50);
     const summary = frames.find((frame) => frame.topic === "live.summary")?.payload as {
-      window: { from: string };
+      bounds: { from: string; to: string };
     };
     handle.close();
-    // Havana repeats 00:00 on Nov 1; the API picks the first midnight.
-    expect(summary.window.from).toBe("2026-11-01T04:00:00.000Z");
+    expect(summary.bounds.from).toBe("2026-11-01T11:55:00.000Z");
   });
 
-  it("keeps a non-empty window when the previous midnight repeats", () => {
+  it("reports all with no lower bound", () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-11-01T12:00:00Z"));
     const runtime = createDemoRuntime("live", "active");
@@ -281,16 +279,16 @@ describe("demo live channel", () => {
       effective_source: { timezone: "database" },
     };
     const { frames, handle } = collect(runtime, [
-      { name: "live.summary", params: { range: "yesterday" } },
+      { name: "live.summary", params: { window: "all" } },
     ]);
     vi.advanceTimersByTime(50);
     const summary = frames.find((frame) => frame.topic === "live.summary")?.payload as {
-      window: { from: string; to: string };
+      bounds: { from: string | null; to: string };
     };
     handle.close();
-    expect(summary.window).toEqual({
-      from: "2026-10-31T04:00:00.000Z",
-      to: "2026-11-01T04:00:00.000Z",
+    expect(summary.bounds).toEqual({
+      from: null,
+      to: "2026-11-01T12:00:00.000Z",
     });
   });
 
@@ -329,6 +327,114 @@ describe("demo live channel", () => {
     const payload = frames[0]?.payload as { points: unknown[] };
     expect(payload.points).toEqual([]);
     handle.close();
+  });
+
+  it("applies the selected window to demo conversations, upstreams and timeseries", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-21T12:00:00Z"));
+
+    const collectOne = (topic: LiveTopicSpec) => {
+      const runtime = createDemoRuntime("live", "active");
+      const { frames, handle } = collect(runtime, [topic]);
+      vi.advanceTimersByTime(50);
+      const payload = frames[0]?.payload;
+      handle.close();
+      return payload;
+    };
+
+    const summary = collectOne({ name: "live.summary", params: { window: "all" } }) as {
+      comparisons: { requests: number | null };
+    };
+    expect(summary.comparisons.requests).toBeNull();
+
+    const conversations24 = collectOne({
+      name: "live.conversations",
+      params: { limit: 20, window: "24h" },
+    }) as {
+      conversations: Array<{ key: string; requests: number; first_at?: string; last_at?: string }>;
+    };
+    const conversations5 = collectOne({
+      name: "live.conversations",
+      params: { limit: 20, window: "5m" },
+    }) as {
+      conversations: Array<{ key: string; requests: number; first_at?: string; last_at?: string }>;
+    };
+    expect(conversations24.conversations.length).toBeGreaterThan(0);
+    expect(
+      conversations24.conversations.reduce((sum, row) => sum + row.requests, 0),
+    ).toBeGreaterThanOrEqual(
+      conversations5.conversations.reduce((sum, row) => sum + row.requests, 0),
+    );
+    expect(conversations5.conversations.map((row) => row.key).sort()).toEqual(
+      conversations24.conversations.map((row) => row.key).sort(),
+    );
+    for (const row of [...conversations24.conversations, ...conversations5.conversations]) {
+      expect(row.first_at).toEqual(expect.any(String));
+      expect(row.last_at).toEqual(expect.any(String));
+    }
+
+    const upstreams24 = collectOne({ name: "live.upstreams", params: { window: "24h" } }) as {
+      upstreams: Array<{ usage: { requests: number } | null }>;
+    };
+    const upstreams5 = collectOne({ name: "live.upstreams", params: { window: "5m" } }) as {
+      upstreams: Array<{ usage: { requests: number } | null }>;
+    };
+    expect(upstreams24.upstreams[0]?.usage?.requests ?? 0).toBeGreaterThan(
+      upstreams5.upstreams[0]?.usage?.requests ?? 0,
+    );
+
+    const series24 = collectOne({
+      name: "live.timeseries",
+      params: { metric: "requests", window: "24h" },
+    }) as { points: unknown[] };
+    const series5 = collectOne({
+      name: "live.timeseries",
+      params: { metric: "requests", window: "5m" },
+    }) as { points: unknown[] };
+    expect(series24.points).toHaveLength(25);
+    expect(series5.points).toHaveLength(6);
+  });
+
+  it("keeps window metadata on live conversation and upstream ticks", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-21T12:00:00Z"));
+    const runtime = createDemoRuntime("live", "active");
+    const { frames, handle } = collect(runtime, [
+      { name: "live.conversations", params: { limit: 20, window: "1h" } },
+      { name: "live.upstreams", params: { window: "48h" } },
+    ]);
+    vi.advanceTimersByTime(50);
+    vi.advanceTimersByTime(5_000);
+    handle.close();
+    const windowOf = (frame: LiveFrame | undefined): string | undefined => {
+      const payload = frame?.payload;
+      if (!payload || typeof payload !== "object" || !("window" in payload)) return undefined;
+      return typeof payload.window === "string" ? payload.window : undefined;
+    };
+    const conversations = frames.filter(
+      (frame) => frame.topic === "live.conversations" && frame.type === "live",
+    );
+    const upstreams = frames.filter(
+      (frame) => frame.topic === "live.upstreams" && frame.type === "live",
+    );
+    expect(windowOf(conversations.at(-1))).toBe("1h");
+    expect(windowOf(upstreams.at(-1))).toBe("48h");
+  });
+
+  it("keeps demo summary totals monotonic across windows", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-21T12:00:00Z"));
+    const totals = ["5m", "1h", "24h", "48h", "1w", "all"].map((window) => {
+      const runtime = createDemoRuntime("live", "active");
+      const { frames, handle } = collect(runtime, [{ name: "live.summary", params: { window } }]);
+      vi.advanceTimersByTime(50);
+      const payload = frames[0]?.payload as { totals: { requests: number } };
+      handle.close();
+      return payload.totals.requests;
+    });
+    for (let i = 1; i < totals.length; i += 1) {
+      expect(totals[i]).toBeGreaterThanOrEqual(totals[i - 1]);
+    }
   });
 
   it("keeps the many-conversations preset paginable", () => {

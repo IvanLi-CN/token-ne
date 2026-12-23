@@ -108,6 +108,8 @@ export interface DemoState {
   bootAt: number;
   /** Monotonic counter behind create-time ids: a delete never frees an id. */
   nextFixtureSequence: number;
+  /** Stable timestamps for generated demo live records, keyed by record id. */
+  liveRecordTimes?: Map<number, string>;
   /** Incremented whenever fixture data is rebuilt; affinity mock memory resets with it. */
   dataVersion: number;
 }

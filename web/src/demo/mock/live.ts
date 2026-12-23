@@ -26,13 +26,22 @@ import type {
 } from "../../features/live/transport";
 import { bindingTier, tierRoutable, upstreamTier } from "../../features/upstreams/tier";
 import type { DemoRuntime } from "../runtime";
-import { demoConversationAffinity, withAffinityCounts } from "./live-affinity";
+import { withAffinityCounts } from "./live-affinity";
+import { makeConversations } from "./live-conversations";
 import { createDemoInflightTracker, demoPhase } from "./live-inflight";
 import { demoLiveRecords } from "./live-records";
 import { persistentSessionsPayload } from "./live-sessions";
 import { upstreamDetailPage } from "./live-upstream-detail";
+import {
+  DEMO_DAY,
+  DEMO_HOUR,
+  DEMO_MINUTE,
+  demoWindowScale,
+  demoWindowSpan,
+  makeDemoTimeseries,
+  makeDemoTimeseriesRange,
+} from "./live-window";
 import { type DemoState, fixtureId } from "./state";
-import { rememberedAffinity } from "./transport-affinity";
 
 const MINUTE = 60_000;
 const HOUR = 3_600_000;
@@ -40,6 +49,7 @@ const DAY = 24 * HOUR;
 const DEMO_UNAVAILABLE_TOPICS = ["live.errors", "live.egress"] as const;
 
 interface LiveFixture {
+  preset: string;
   records: LiveRecord[];
   /** Business zone the day windows are floored in; follows the saved setting. */
   timezone: string;
@@ -53,14 +63,6 @@ interface LiveFixture {
   upstreams: LiveUpstreamCard[];
   /** Hub tick the affinity summaries and upstream counters were built for. */
   capturedAt: string;
-  timeseries: Array<{
-    bucket: string;
-    requests: number;
-    total_tokens: number;
-    cost_usd: number;
-    upload_bytes: number;
-    download_bytes: number;
-  }>;
 }
 
 function iso(at: number) {
@@ -94,62 +96,6 @@ function makeActive(records: LiveRecord[], now: number, empty: boolean): LiveAct
       error_class: index === 4 ? "upstream_http_error" : null,
     })),
   };
-}
-
-function makeConversations(
-  records: LiveRecord[],
-  now: number,
-  state: DemoState,
-): LiveConversation[] {
-  const groups = new Map<string, LiveRecord[]>();
-  for (const record of records) {
-    // The conversation view only presents real prompt-key conversations;
-    // single requests remain visible through active/records.
-    if (!record.prompt_cache_key) continue;
-    const key = `${record.downstream_key_id ?? "none"}|${record.prompt_cache_key}`;
-    groups.set(key, [...(groups.get(key) ?? []), record]);
-  }
-  return [...groups.entries()].map(([key, rows]) => {
-    const first = rows[0];
-    const success = rows.filter((row) => row.outcome === "success");
-    const total = rows.reduce((sum, row) => sum + (row.total_tokens ?? 0), 0);
-    const sparkline = Array.from({ length: 12 }, (_, index) => {
-      const bucket = now - (11 - index) * 30_000;
-      return {
-        bucket: iso(bucket),
-        requests: rows.filter((row) => Math.abs(Date.parse(row.occurred_at) - bucket) < 30_000)
-          .length,
-      };
-    });
-    return {
-      key,
-      downstream_key_id: first.downstream_key_id ?? null,
-      prompt_cache_key: first.prompt_cache_key ?? null,
-      models: [...new Set(rows.map((row) => row.resolved_model ?? row.requested_model ?? "—"))],
-      // A demo bind / clear / reset lives in the transport's affinity memory;
-      // the frame reads it through the same key, or the card would show the plan
-      // the just-written epoch already replaced.
-      affinity: demoConversationAffinity(
-        rows,
-        state,
-        rememberedAffinity(state, first.downstream_key_id, first.prompt_cache_key),
-      ),
-      requests: rows.length,
-      success_requests: success.length,
-      failure_requests: rows.length - success.length,
-      total_tokens: total,
-      input_tokens: Math.round(total * 0.6),
-      cached_input_tokens: Math.round(total * 0.3),
-      cache_write_tokens: Math.round(total * 0.05),
-      output_tokens: Math.round(total * 0.4),
-      reasoning_tokens: 0,
-      cost_usd: total * 0.0000021,
-      first_at: rows[rows.length - 1].occurred_at,
-      last_at: first.occurred_at,
-      recent: rows.slice(0, 4),
-      sparkline,
-    };
-  });
 }
 
 function makeModels(records: LiveRecord[], now: number): LiveModelMetric[] {
@@ -305,7 +251,13 @@ function makeLanes(decisions: RoutingDecision[]): RoutingLane[] {
   );
 }
 
-function makeUpstreams(state: DemoState, now: number, preset: string): LiveUpstreamCard[] {
+function makeUpstreams(
+  state: DemoState,
+  now: number,
+  preset: string,
+  window = "24h",
+): LiveUpstreamCard[] {
+  const scale = demoWindowScale(window);
   return state.upstreams.map((upstream, index) => {
     const members = upstream.egress_proxy_ids.flatMap((id) =>
       state.egressProxies.filter((row) => row.id === id),
@@ -313,8 +265,12 @@ function makeUpstreams(state: DemoState, now: number, preset: string): LiveUpstr
     const degraded = preset === "egress-degraded" && index === 0;
     const models = state.models.map((model) => model.model_id);
     const model = upstream.models[0]?.upstream_model_id ?? models[0] ?? "demo-scene-model-1";
-    const calls = 120 + index * 37;
-    const failures = 8 + index * 4;
+    const m5Requests = 12 + index * 3;
+    const m5Failures = 1;
+    const calls =
+      window === "5m" ? m5Requests : Math.max(1, Math.round((120 + index * 37) * scale));
+    const failures =
+      window === "5m" ? m5Failures : Math.min(calls, Math.round((8 + index * 4) * scale));
     const recent = [0, 1, 2].map((row) => {
       const failed = index % 4 === 3 && row === 2;
       return {
@@ -365,13 +321,16 @@ function makeUpstreams(state: DemoState, now: number, preset: string): LiveUpstr
         requests: calls,
         success: calls - failures,
         failure: failures,
-        total_tokens: 2_400_000 + index * 650_000,
-        input_tokens: 1_600_000 + index * 410_000,
-        cached_input_tokens: 1_100_000 + index * 300_000,
-        output_tokens: 800_000 + index * 240_000,
-        cost_usd: degraded ? null : 12.4 + index * 3.1,
-        failure_cost_usd: degraded ? null : 0.42 + index * 0.11,
-        m5_requests: 12 + index * 3,
+        total_tokens: Math.round((2_400_000 + index * 650_000) * scale),
+        input_tokens: Math.round((1_600_000 + index * 410_000) * scale),
+        cached_input_tokens: Math.round((1_100_000 + index * 300_000) * scale),
+        cached_input_tokens_paired: Math.round((1_100_000 + index * 300_000) * scale),
+        input_tokens_paired: Math.round((1_600_000 + index * 410_000) * scale),
+        output_tokens: Math.round((800_000 + index * 240_000) * scale),
+        cost_usd: degraded ? null : (12.4 + index * 3.1) * scale,
+        cost_known_requests: degraded ? 0 : calls,
+        failure_cost_usd: degraded ? null : (0.42 + index * 0.11) * scale,
+        m5_requests: m5Requests,
         m5_total_tokens: 38_000 + index * 5_400,
         m5_cost_usd: degraded ? null : 0.21 + index * 0.05,
         ttft_avg_ms: degraded ? null : 620 + index * 35,
@@ -475,88 +434,38 @@ function makeSystem(state: DemoState, now: number, preset: string): LiveSystemPa
   };
 }
 
-function makeTimeseries(now: number, empty: boolean) {
-  if (empty) return [];
-  const start = Math.floor((now - 7 * DAY) / (5 * MINUTE)) * 5 * MINUTE;
-  const end = Math.floor(now / (5 * MINUTE)) * 5 * MINUTE;
-  const points: LiveFixture["timeseries"] = [];
-  for (let at = start; at <= end; at += 5 * MINUTE) {
-    const hour = new Date(at).getHours();
-    const wave = Math.max(2, Math.round(18 + 26 * Math.sin(((hour - 4) / 24) * Math.PI * 2)));
-    const requests = wave + ((at / (5 * MINUTE)) % 7);
-    const tokens = requests * 420;
-    points.push({
-      bucket: iso(at),
-      requests,
-      total_tokens: tokens,
-      cost_usd: tokens * 0.0000021,
-      upload_bytes: requests * 2_048,
-      download_bytes: requests * 81_920,
-    });
-  }
-  return points;
-}
-
-/** Offset of `zone` at `at`, read from the engine's own tz database. */
-function zoneOffsetMs(zone: string, at: number): number {
-  const name = new Intl.DateTimeFormat("en-US", { timeZone: zone, timeZoneName: "longOffset" })
-    .formatToParts(new Date(at))
-    .find((part) => part.type === "timeZoneName")?.value;
-  const match = /^GMT([+-])(\d{2}):(\d{2})$/.exec(name ?? "");
-  if (!match) return 0;
-  const sign = match[1] === "-" ? -1 : 1;
-  return sign * (Number(match[2]) * 60 + Number(match[3])) * 60_000;
-}
-
-/** Start of the local day containing `at`, pinned to its wall-clock date. */
-function zoneDayStart(zone: string, at: number): number {
-  // Flooring the timestamp with a guessed offset can land on a neighbouring
-  // day when the offset changes near midnight, so pin the wall-clock date.
-  const parts = new Intl.DateTimeFormat("en-US", {
-    timeZone: zone,
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).formatToParts(new Date(at));
-  const wall = new Map(parts.map((item) => [item.type, item.value]));
-  const wallMidnight = Date.UTC(
-    Number(wall.get("year")),
-    Number(wall.get("month")) - 1,
-    Number(wall.get("day")),
-  );
-  // One refinement, like Go's time.Date: look the offset up at the wall
-  // midnight, then again at the instant that produces. A fixed-point loop
-  // oscillates when the midnight is skipped or repeated.
-  const guess = wallMidnight - zoneOffsetMs(zone, wallMidnight);
-  return wallMidnight - zoneOffsetMs(zone, guess);
-}
-
 function makeSummary(
-  range: string,
+  window: string,
   now: number,
   empty: boolean,
   activeCount: number,
   keyedActiveCount: number,
   timezone: string,
 ): LiveSummaryPayload {
-  const scale = range === "yesterday" ? 0.86 : range === "24h" ? 1.12 : 1;
+  const scale = demoWindowScale(window);
   const requests = empty ? 0 : Math.round(1_840 * scale);
-  // Floor the day in the operator's business zone. The offset at the boundary
-  // can differ from the one at `now` on a DST day, so settle it on the floor.
-  const day = zoneDayStart(timezone, now);
-  const window =
-    range === "yesterday"
-      ? { from: iso(zoneDayStart(timezone, day - 1)), to: iso(day) }
-      : range === "24h"
-        ? { from: iso(now - DAY), to: iso(now) }
-        : { from: iso(day), to: iso(now) };
+  const span =
+    window === "5m"
+      ? 5 * MINUTE
+      : window === "1h"
+        ? HOUR
+        : window === "24h"
+          ? DAY
+          : window === "48h"
+            ? 2 * DAY
+            : window === "1w"
+              ? 7 * DAY
+              : 0;
+  const bounds =
+    window === "all" ? { from: null, to: iso(now) } : { from: iso(now - span), to: iso(now) };
   const success = empty ? 0 : Math.round(requests * 0.956);
   const failure = requests - success;
   const tokens = empty ? 0 : Math.round(requests * 1_240);
+  const hasBaseline = !empty && window !== "all";
   return {
-    range,
-    timezone,
     window,
+    timezone,
+    bounds,
     totals: {
       requests,
       success_requests: success,
@@ -593,22 +502,22 @@ function makeSummary(
       parallel_conversations: empty ? 0 : keyedActiveCount,
     },
     comparisons: {
-      requests: empty ? null : 0.042,
-      total_tokens: empty ? null : -0.013,
-      cost_usd: empty ? null : 0.021,
-      p95_ttft_ms: empty ? null : 0.086,
-      p95_latency_ms: empty ? null : null,
-      success_rate: empty ? null : 0.004,
-      tpm: empty ? null : 0.031,
-      spend_per_min: empty ? null : -0.02,
-      success_requests: empty ? null : 0.04,
-      failure_requests: empty ? null : -0.06,
-      avg_ttft_ms: empty ? null : -0.012,
-      p50_ttft_ms: empty ? null : 0.018,
-      p50_latency_ms: empty ? null : -0.015,
-      avg_attempts: empty ? null : 0.009,
-      cached_input_tokens: empty ? null : 0.07,
-      cache_write_tokens: empty ? null : -0.03,
+      requests: hasBaseline ? 0.042 : null,
+      total_tokens: hasBaseline ? -0.013 : null,
+      cost_usd: hasBaseline ? 0.021 : null,
+      p95_ttft_ms: hasBaseline ? 0.086 : null,
+      p95_latency_ms: null,
+      success_rate: hasBaseline ? 0.004 : null,
+      tpm: hasBaseline ? 0.031 : null,
+      spend_per_min: hasBaseline ? -0.02 : null,
+      success_requests: hasBaseline ? 0.04 : null,
+      failure_requests: hasBaseline ? -0.06 : null,
+      avg_ttft_ms: hasBaseline ? -0.012 : null,
+      p50_ttft_ms: hasBaseline ? 0.018 : null,
+      p50_latency_ms: hasBaseline ? -0.015 : null,
+      avg_attempts: hasBaseline ? 0.009 : null,
+      cached_input_tokens: hasBaseline ? 0.07 : null,
+      cache_write_tokens: hasBaseline ? -0.03 : null,
       inflight: null,
       queued: null,
       parallel_conversations: null,
@@ -621,11 +530,12 @@ function buildFixture(state: DemoState, preset: string, now: number): LiveFixtur
   const many = preset === "many-conversations";
   const records = empty ? [] : demoLiveRecords(state, now, many ? 180 : 60, 0, preset);
   const active = makeActive(records, now, empty || preset === "core-unreachable");
-  const conversations = empty ? [] : makeConversations(records, now, state);
+  const conversations = empty ? [] : makeConversations(records, now, state, "24h", active.records);
   const serviceFailures = records.filter(
     (record) => record.outcome === "upstream_error" || record.outcome === "local_error",
   ).length;
   return {
+    preset,
     timezone: state.generalSettings.timezone,
     records,
     active,
@@ -637,7 +547,6 @@ function buildFixture(state: DemoState, preset: string, now: number): LiveFixtur
     egress: makeEgress(state, now, preset),
     system: makeSystem(state, now, preset),
     upstreams: withAffinityCounts(makeUpstreams(state, now, preset), conversations),
-    timeseries: makeTimeseries(now, empty),
   };
 }
 
@@ -662,12 +571,17 @@ function filterRecords(records: LiveRecord[], params: Record<string, unknown> | 
   );
 }
 
-function payloadFor(topic: LiveTopicSpec, fixture: LiveFixture, now: number): unknown {
+function payloadFor(
+  topic: LiveTopicSpec,
+  fixture: LiveFixture,
+  now: number,
+  state: DemoState,
+): unknown {
   const params = topic.params as Record<string, unknown> | undefined;
   switch (topic.name as LiveTopicName) {
     case "live.summary":
       return makeSummary(
-        typeof params?.range === "string" ? params.range : "today",
+        typeof params?.window === "string" ? params.window : "24h",
         now,
         fixture.records.length === 0,
         fixture.active.records.length,
@@ -686,9 +600,18 @@ function payloadFor(topic: LiveTopicSpec, fixture: LiveFixture, now: number): un
     }
     case "live.conversations": {
       const limit = typeof params?.limit === "number" ? params.limit : 20;
+      const window = typeof params?.window === "string" ? params.window : "24h";
+      const conversations = makeConversations(
+        fixture.records,
+        now,
+        state,
+        window,
+        fixture.active.records,
+      );
       return {
-        conversations: fixture.conversations.slice(0, limit),
-        has_more: fixture.conversations.length > limit,
+        conversations: conversations.slice(0, limit),
+        has_more: conversations.length > limit,
+        window,
         captured_at: fixture.capturedAt,
       };
     }
@@ -708,9 +631,19 @@ function payloadFor(topic: LiveTopicSpec, fixture: LiveFixture, now: number): un
       ];
     }
     case "live.routing": {
-      const window = typeof params?.window === "string" ? params.window : "1h";
+      const window = typeof params?.window === "string" ? params.window : "24h";
       const width =
-        window === "15m" ? 15 * MINUTE : window === "6h" ? 6 * HOUR : window === "24h" ? DAY : HOUR;
+        window === "5m"
+          ? 5 * MINUTE
+          : window === "1h"
+            ? HOUR
+            : window === "24h"
+              ? DAY
+              : window === "48h"
+                ? 2 * DAY
+                : window === "1w"
+                  ? 7 * DAY
+                  : 30 * DAY;
       const limit = typeof params?.limit === "number" ? Math.min(100, params.limit) : 100;
       const decisions = fixture.routing.filter(
         (decision) => now - Date.parse(decision.at) <= width,
@@ -722,21 +655,54 @@ function payloadFor(topic: LiveTopicSpec, fixture: LiveFixture, now: number): un
       return { profiles: fixture.egress } satisfies LiveEgressPayload;
     case "live.system":
       return fixture.system;
-    case "live.upstreams":
-      return { upstreams: fixture.upstreams, captured_at: fixture.capturedAt };
+    case "live.upstreams": {
+      const window = typeof params?.window === "string" ? params.window : "24h";
+      return {
+        window,
+        upstreams: withAffinityCounts(
+          makeUpstreams(state, now, fixture.preset, window),
+          fixture.conversations,
+        ),
+        captured_at: fixture.capturedAt,
+      };
+    }
     case "live.upstream-detail":
       return upstreamDetailPage({
         params,
         records: fixture.records,
         conversations: fixture.conversations,
         capturedAt: fixture.capturedAt,
-        dayStart: zoneDayStart(fixture.timezone, now),
       });
-    case "live.timeseries":
+    case "live.timeseries": {
+      const window = typeof params?.window === "string" ? params.window : "24h";
+      const interval =
+        window === "5m"
+          ? "1m"
+          : window === "1h"
+            ? "5m"
+            : window === "24h" || window === "48h"
+              ? "1h"
+              : window === "1w"
+                ? "6h"
+                : "1d";
       return {
         metric: "requests",
-        points: fixture.timeseries,
+        window,
+        interval,
+        points: makeDemoTimeseries(now, fixture.records.length === 0, window),
       } satisfies LiveTimeseriesPayload;
+    }
+    case "live.heatmap": {
+      const interval = params?.interval === "1h" ? DEMO_HOUR : 5 * DEMO_MINUTE;
+      const intervalName = params?.interval === "1h" ? "1h" : "5m";
+      const from = typeof params?.from === "string" ? Date.parse(params.from) : now - 7 * DEMO_DAY;
+      const to = typeof params?.to === "string" ? Date.parse(params.to) : now;
+      return {
+        metric: "requests",
+        interval: intervalName,
+        points: makeDemoTimeseriesRange(from, to, interval, fixture.records.length === 0),
+      } satisfies LiveTimeseriesPayload;
+    }
     default:
       return undefined;
   }
@@ -825,7 +791,7 @@ export function createDemoLiveTransport(runtime: DemoRuntime): OpenLiveStream {
           unavailable(topic.name, "演示：该 topic 单独失败，其他区域继续更新。");
           continue;
         }
-        frame(topic.name, "snapshot", payloadFor(topic, fixture, now));
+        frame(topic.name, "snapshot", payloadFor(topic, fixture, now, runtime.state));
       }
       if (preset === "offline") {
         schedule(
@@ -880,17 +846,12 @@ export function createDemoLiveTransport(runtime: DemoRuntime): OpenLiveStream {
         const count = preset === "empty" ? 0 : rates.recordsBurst;
         const records = demoLiveRecords(runtime.state, at, count, recordSequence, preset);
         recordSequence += count;
-        // A tail row is what just happened. The generator borrows the pooled
-        // request's own time, and that pool's newest sample is older than the
-        // working set's five-minute window, so every window the live views cut
-        // would stay empty. The tick names the event's own instant instead.
-        const stamped = records.map((record) => ({ ...record, occurred_at: iso(at) }));
-        if (stamped.length > 0) {
-          fixture.records = [...stamped, ...fixture.records].slice(0, 200);
+        if (records.length > 0) {
+          fixture.records = [...records, ...fixture.records].slice(0, 200);
         }
         frame("live.records", "live", {
-          records: stamped,
-          next_cursor: stamped.length > 0 ? fixtureId("live-cursor", stamped.length) : null,
+          records,
+          next_cursor: records.length > 0 ? fixtureId("live-cursor", records.length) : null,
         } satisfies LiveRecordsPayload);
         schedule(recordsTick, rates.recordsMs);
       };
@@ -898,17 +859,17 @@ export function createDemoLiveTransport(runtime: DemoRuntime): OpenLiveStream {
       const aggregateTick = () => {
         const at = Date.now();
         const empty = preset === "empty";
-        const summaryRange =
+        const summaryWindow =
           ((
             options.topics.find((topic) => topic.name === "live.summary")?.params as
               | Record<string, unknown>
               | undefined
-          )?.range as string | undefined) ?? "today";
+          )?.window as string | undefined) ?? "24h";
         frame(
           "live.summary",
           "live",
           makeSummary(
-            summaryRange,
+            summaryWindow,
             at,
             empty,
             empty ? 0 : fixture.active.records.length,
@@ -916,17 +877,26 @@ export function createDemoLiveTransport(runtime: DemoRuntime): OpenLiveStream {
             runtime.state.generalSettings.timezone,
           ),
         );
-        const conversationLimit =
-          (
-            options.topics.find((topic) => topic.name === "live.conversations")?.params as
-              | Record<string, unknown>
-              | undefined
-          )?.limit ?? 20;
+        const conversationParams = options.topics.find(
+          (topic) => topic.name === "live.conversations",
+        )?.params as Record<string, unknown> | undefined;
+        const conversationWindow =
+          typeof conversationParams?.window === "string" ? conversationParams.window : "24h";
+        const conversationLimit = conversationParams?.limit ?? 20;
         const limitedLimit = typeof conversationLimit === "number" ? conversationLimit : 20;
-        const conversations = empty ? [] : makeConversations(fixture.records, at, runtime.state);
+        const conversations = empty
+          ? []
+          : makeConversations(
+              fixture.records,
+              at,
+              runtime.state,
+              conversationWindow,
+              fixture.active.records,
+            );
         frame("live.conversations", "live", {
           conversations: conversations.slice(0, limitedLimit),
           has_more: conversations.length > limitedLimit,
+          window: conversationWindow,
           captured_at: iso(at),
         });
         const sessionsTopic = options.topics.find((topic) => topic.name === "live.sessions");
@@ -953,15 +923,30 @@ export function createDemoLiveTransport(runtime: DemoRuntime): OpenLiveStream {
           "live",
           empty ? makeErrors([], 0)[errorScope] : makeErrors(fixture.records, 12)[errorScope],
         );
+        const routingParams = options.topics.find((topic) => topic.name === "live.routing")
+          ?.params as Record<string, unknown> | undefined;
+        const routingWindow =
+          typeof routingParams?.window === "string" ? routingParams.window : "24h";
+        const routingWidth = demoWindowSpan(routingWindow) ?? 30 * DEMO_DAY;
         const routingDecisions = empty
           ? []
-          : makeRouting(fixture.records, runtime.state, preset).slice(0, 100);
+          : makeRouting(fixture.records, runtime.state, preset)
+              .filter((decision) => at - Date.parse(decision.at) <= routingWidth)
+              .slice(0, 100);
         frame("live.routing", "live", {
           decisions: routingDecisions,
           lanes: makeLanes(routingDecisions),
         });
+        const upstreamParams = options.topics.find((topic) => topic.name === "live.upstreams")
+          ?.params as Record<string, unknown> | undefined;
+        const upstreamWindow =
+          typeof upstreamParams?.window === "string" ? upstreamParams.window : "24h";
         frame("live.upstreams", "live", {
-          upstreams: withAffinityCounts(makeUpstreams(runtime.state, at, preset), conversations),
+          upstreams: withAffinityCounts(
+            makeUpstreams(runtime.state, at, preset, upstreamWindow),
+            conversations,
+          ),
+          window: upstreamWindow,
           captured_at: iso(at),
         });
         // A detail page's 5-minute window has to age with the tick: answering
@@ -977,7 +962,6 @@ export function createDemoLiveTransport(runtime: DemoRuntime): OpenLiveStream {
               records: fixture.records,
               conversations,
               capturedAt: iso(at),
-              dayStart: zoneDayStart(runtime.state.generalSettings.timezone, at),
             }),
           );
         }
@@ -986,11 +970,10 @@ export function createDemoLiveTransport(runtime: DemoRuntime): OpenLiveStream {
       schedule(aggregateTick, 5_000);
       const seriesTick = () => {
         const at = Date.now();
-        const series = makeTimeseries(at, preset === "empty");
-        frame("live.timeseries", "live", {
-          metric: "requests",
-          points: series,
-        } satisfies LiveTimeseriesPayload);
+        for (const topic of options.topics) {
+          if (topic.name !== "live.timeseries" && topic.name !== "live.heatmap") continue;
+          frame(topic.name, "live", payloadFor(topic, fixture, at, runtime.state));
+        }
         schedule(seriesTick, 15_000);
       };
       schedule(seriesTick, 15_000);

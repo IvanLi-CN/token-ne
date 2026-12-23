@@ -45,6 +45,21 @@ type Hub struct {
 	aff   *affinityTick
 }
 
+type buildTimeContextKey struct{}
+
+// withBuildTime pins the clock for one build batch so every affinity topic
+// reads the same snapshot and captured_at even when their phases differ.
+func withBuildTime(ctx context.Context, now time.Time) context.Context {
+	return context.WithValue(ctx, buildTimeContextKey{}, now)
+}
+
+func (h *Hub) buildTime(ctx context.Context) time.Time {
+	if now, ok := ctx.Value(buildTimeContextKey{}).(time.Time); ok {
+		return now
+	}
+	return h.now()
+}
+
 type conn struct {
 	ch      chan []byte
 	subs    map[string]bool
@@ -319,16 +334,25 @@ func (h *Hub) ensureTopic(ctx context.Context, s spec) (*topicState, *Unavailabl
 	}
 	h.mu.Unlock()
 
-	payload, uerr := h.build(ctx, s, h.Active())
+	now := h.now()
+	active := h.Active()
+	// Publishing a rebuilt topic must not depend on the new subscriber's
+	// request lifetime: a canceled subscribe must not poison existing
+	// subscribers with an unavailable frame. The pinned clock keeps every
+	// topic built in this batch on the same affinity snapshot/captured_at;
+	// sibling affinity topics refresh on their own next tick instead of
+	// holding the build lock through unrelated database work.
+	buildCtx := withBuildTime(context.WithoutCancel(ctx), now)
+	payload, uerr := h.build(buildCtx, s, active)
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if st.built {
 		// Preserve cursor continuity for any existing subscriber: a rebuild is
 		// just another payload, not a new stream.
-		h.publish(st, payload, uerr, h.now())
+		h.publish(st, payload, uerr, now)
 	} else {
 		st.built = true
-		st.lastBuilt = h.now()
+		st.lastBuilt = now
 		if uerr != nil {
 			st.errCode, st.errMsg = uerr.Code, uerr.Message
 		} else if len(payload) > h.opts.MaxFrameBytes {
@@ -344,24 +368,43 @@ func (h *Hub) ensureTopic(ctx context.Context, s spec) (*topicState, *Unavailabl
 }
 
 func (h *Hub) refresh(ctx context.Context) {
+	h.buildMu.Lock()
+	defer h.buildMu.Unlock()
 	now := h.now()
 	h.mu.Lock()
 	due := make([]*topicState, 0, len(h.topics))
+	includeAffinity := false
 	for _, st := range h.topics {
 		if st.subs == 0 || !st.built {
 			continue
 		}
 		if now.Sub(st.lastBuilt) >= refreshInterval(st.spec.Name) {
 			due = append(due, st)
+			includeAffinity = includeAffinity || isAffinityTopic(st.spec.Name)
+		}
+	}
+	if includeAffinity {
+		dueKeys := make(map[string]bool, len(due))
+		for _, st := range due {
+			dueKeys[st.key] = true
+		}
+		for key, st := range h.topics {
+			if st.subs > 0 && st.built && isAffinityTopic(st.spec.Name) && !dueKeys[key] {
+				due = append(due, st)
+			}
 		}
 	}
 	h.mu.Unlock()
+	if len(due) == 0 {
+		return
+	}
+	buildCtx := withBuildTime(ctx, now)
 
 	for _, st := range due {
-		payload, uerr := h.build(ctx, st.spec, h.Active())
+		payload, uerr := h.build(buildCtx, st.spec, h.Active())
 		h.mu.Lock()
 		if current := h.topics[st.key]; current == st {
-			h.publish(st, payload, uerr, h.now())
+			h.publish(st, payload, uerr, now)
 		}
 		h.mu.Unlock()
 	}

@@ -61,7 +61,7 @@ describe("demo session boundary", () => {
     });
     fireEvent.click(screen.getByRole("button", { name: "登录" }));
 
-    await screen.findByRole("heading", { name: "今日 KPI" }, { timeout: 5000 });
+    await screen.findByRole("heading", { name: "24h KPI" }, { timeout: 5000 });
     expect(demoRoutePath(router.state.location.pathname)).toBe("/");
     expect(window.location.pathname).toBe(addressBar("/"));
     expect(runtime?.state.authenticated).toBe(true);
@@ -70,7 +70,7 @@ describe("demo session boundary", () => {
 
   it("boots the admin shell directly for every non-expired scene", async () => {
     const router = bootDemo("overview");
-    await screen.findByRole("heading", { name: "今日 KPI" }, { timeout: 5000 });
+    await screen.findByRole("heading", { name: "24h KPI" }, { timeout: 5000 });
     expect(demoRoutePath(router.state.location.pathname)).toBe("/");
     expect(runtime?.state.authenticated).toBe(true);
   });

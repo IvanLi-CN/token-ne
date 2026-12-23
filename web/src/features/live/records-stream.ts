@@ -39,7 +39,7 @@ export interface MergedStream {
   terminalCount: number;
 }
 
-function activeStartedAt(record: ActiveRecord): number {
+export function activeStartedAtMs(record: ActiveRecord): number {
   if (!record.started_at) return 0;
   const at = Date.parse(record.started_at);
   return Number.isNaN(at) ? 0 : at;
@@ -50,7 +50,7 @@ function activeStartedAt(record: ActiveRecord): number {
  * assembly time (`occurred_at`); the measured request duration gives the start.
  * A missing or zero duration falls back to the assembly time.
  */
-function terminalReceivedAt(record: LiveRecord): number {
+export function recordReceivedAtMs(record: LiveRecord): number {
   const at = Date.parse(record.occurred_at);
   if (Number.isNaN(at)) return 0;
   const duration = record.duration_ms;
@@ -61,9 +61,8 @@ function terminalReceivedAt(record: LiveRecord): number {
 
 /** The receive time of a terminal record as an ISO string, for display. */
 export function recordReceivedAtIso(record: LiveRecord): string {
-  const at = Date.parse(record.occurred_at);
-  if (Number.isNaN(at)) return record.occurred_at;
-  return new Date(terminalReceivedAt(record)).toISOString();
+  const at = recordReceivedAtMs(record);
+  return at === 0 ? record.occurred_at : new Date(at).toISOString();
 }
 
 function activeMatches(record: ActiveRecord, filters: RecordFilterState): boolean {
@@ -108,7 +107,7 @@ export function terminalRow(record: LiveRecord): StreamRow {
 }
 
 function streamReceivedAt(row: StreamRow): number {
-  return row.kind === "inflight" ? activeStartedAt(row.record) : terminalReceivedAt(row.record);
+  return row.kind === "inflight" ? activeStartedAtMs(row.record) : recordReceivedAtMs(row.record);
 }
 
 /**
@@ -134,7 +133,7 @@ export function mergeStreamRows(
     : active
         .filter((record) => activeMatches(record, filters))
         .sort((left, right) => {
-          const byTime = activeStartedAt(right) - activeStartedAt(left);
+          const byTime = activeStartedAtMs(right) - activeStartedAtMs(left);
           return byTime !== 0 ? byTime : left.request_id.localeCompare(right.request_id);
         })
         .filter((record) => !terminalIdentities.has(record.request_id));
@@ -195,16 +194,33 @@ export function updateFrozenStream(
   current: readonly StreamRow[],
   options: FrozenUpdateOptions = {},
 ): PausedStream {
-  const byIdentity = new Map<string, StreamRow>();
+  const byKey = new Map<string, StreamRow>();
+  const byIdentity = new Map<string, StreamRow[]>();
   for (const row of current) {
-    if (!byIdentity.has(row.identity)) byIdentity.set(row.identity, row);
+    byKey.set(row.key, row);
+    const group = byIdentity.get(row.identity);
+    if (group) group.push(row);
+    else byIdentity.set(row.identity, [row]);
   }
   const rows: StreamRow[] = [];
+  const consumedKeys = new Set<string>();
   for (const key of frozen.order) {
     const previous = frozen.rows.get(key);
     if (!previous) continue;
-    const next = byIdentity.get(previous.identity);
+    let next = byKey.get(key);
+    if (!next) {
+      const candidates = byIdentity.get(previous.identity) ?? [];
+      next =
+        previous.kind === "inflight"
+          ? candidates.find((candidate) => !consumedKeys.has(candidate.key))
+          : candidates.find(
+              (candidate) =>
+                candidate.kind === "terminal" &&
+                candidate.record.event_id === previous.record.event_id,
+            );
+    }
     if (next) {
+      consumedKeys.add(next.key);
       const promoted = { ...next, key: previous.key };
       rows.push(promoted);
       // Persist the promoted row: a later tick may no longer carry the

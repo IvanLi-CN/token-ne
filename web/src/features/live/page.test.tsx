@@ -41,7 +41,7 @@ describe("live page", () => {
     const transport = mockTransport(basePayloads());
     const { router } = renderLivePage(transport);
     expect(await screen.findByText("1,840")).toBeTruthy();
-    for (const title of ["今日 KPI", "活动图与在途时间线", "工作集", "实时记录"])
+    for (const title of ["24h KPI", "活动图与在途时间线", "工作集", "实时记录"])
       expect(screen.getByRole("heading", { name: title })).toBeTruthy();
     expect(screen.queryByRole("heading", { name: "模型性能" })).toBeNull();
     await act(async () => {
@@ -280,6 +280,7 @@ describe("live page", () => {
     payloads["live.egress"] = { profiles: [] };
     payloads["live.active"] = { records: [] };
     payloads["live.timeseries"] = { points: [] };
+    payloads["live.heatmap"] = { points: [] };
     const transport = mockTransport(payloads);
     const { router } = renderLivePage(transport);
     expect(
@@ -315,7 +316,7 @@ describe("live page", () => {
     const transport = mockTransport(basePayloads(), ["live.errors"]);
     const { router } = renderLivePage(transport);
     expect(await screen.findByText("1,840")).toBeTruthy();
-    expect(screen.getByRole("heading", { name: "今日 KPI" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "24h KPI" })).toBeTruthy();
     await act(async () => {
       await router.navigate(`/live/analytics${router.state.location.search}`);
     });
@@ -383,8 +384,8 @@ describe("live page", () => {
       await router.navigate("/upstreams");
     });
     expect(await screen.findByText("演示上游")).toBeTruthy();
-    expect(screen.getByText("今日用量未知")).toBeTruthy();
-    expect(screen.getByText("最近调用不可用")).toBeTruthy();
+    expect(screen.getByText("所选窗口用量未知")).toBeTruthy();
+    expect(screen.getByText("调用记录不可用")).toBeTruthy();
     expect(screen.queryByText(/成功 0/)).toBeNull();
   });
 
@@ -515,7 +516,7 @@ describe("live page", () => {
     const transport = mockTransport(basePayloads());
     const { router } = renderLivePage(
       transport,
-      "/live/records?status=upstream_error&upstream=demo-upstream-1&sort=cost&kpi_range=yesterday&error_scope=client&routing_window=6h",
+      "/live/records?status=upstream_error&upstream=demo-upstream-1&sort=cost&window=48h&upstream_window=1w&error_scope=client",
       { upstreams: [demoUpstream("demo-upstream-1", "演示上游")] },
     );
     // A copied link must open the same filtered list, not just the same tab.
@@ -534,13 +535,16 @@ describe("live page", () => {
       expect.objectContaining({ sort: "cost" }),
     );
     expect(topics.find((topic) => topic.name === "live.summary")?.params).toEqual(
-      expect.objectContaining({ range: "yesterday" }),
+      expect.objectContaining({ window: "48h" }),
     );
     expect(topics.find((topic) => topic.name === "live.errors")?.params).toEqual(
       expect.objectContaining({ scope: "client" }),
     );
     expect(topics.find((topic) => topic.name === "live.routing")?.params).toEqual(
-      expect.objectContaining({ window: "6h" }),
+      expect.objectContaining({ window: "48h" }),
+    );
+    expect(topics.find((topic) => topic.name === "live.upstreams")?.params).toEqual(
+      expect.objectContaining({ window: "1w" }),
     );
     // The controls read the same state back out of the address bar.
     await waitFor(() =>
@@ -556,7 +560,7 @@ describe("live page", () => {
       expect(new URLSearchParams(router.state.location.search).get("view")).toBeNull(),
     );
     const shared = new URLSearchParams(router.state.location.search);
-    for (const key of ["upstream", "status", "sort", "kpi_range", "error_scope", "routing_window"])
+    for (const key of ["upstream", "status", "sort", "window", "upstream_window", "error_scope"])
       expect(shared.get(key), key).not.toBeNull();
     // The conversation sort is the URL's, too.
     await act(async () => {
@@ -599,6 +603,28 @@ describe("live page", () => {
       "source",
     ])
       expect(cleared.get(key), key).toBeNull();
+  });
+
+  it("resubscribes windowed topics when the workspace selector changes", async () => {
+    const transport = mockTransport(basePayloads());
+    const { router } = renderLivePage(transport);
+    await screen.findByText("1,840");
+    expect(new URLSearchParams(router.state.location.search).get("window")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "5m" }));
+    await waitFor(() =>
+      expect(new URLSearchParams(router.state.location.search).get("window")).toBe("5m"),
+    );
+    const latest = transport.calls.at(-1);
+    if (!latest) throw new Error("live transport was not opened");
+    for (const name of ["live.summary", "live.conversations", "live.routing", "live.timeseries"]) {
+      expect(latest.topics.find((topic) => topic.name === name)?.params).toEqual(
+        expect.objectContaining({ window: "5m" }),
+      );
+    }
+    expect(latest.topics.find((topic) => topic.name === "live.upstreams")?.params).toEqual(
+      expect.objectContaining({ window: "24h" }),
+    );
   });
 
   it("restores the filtered records list on Back and Forward", async () => {

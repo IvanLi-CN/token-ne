@@ -68,7 +68,7 @@ function metricsFor(
     scope,
     key,
     m5,
-    today: latency({ duration_avg_ms: 3_300, ttft_avg_ms: 700, ttfb_avg_ms: 260 }),
+    window: latency({ duration_avg_ms: 3_300, ttft_avg_ms: 700, ttfb_avg_ms: 260 }),
   };
 }
 
@@ -271,12 +271,14 @@ describe("upstream detail page", () => {
     const headers = within(table)
       .getAllByRole("columnheader")
       .map((cell) => cell.textContent?.trim() ?? "");
-    // The 5-minute window is its own column and precedes today (REQ-LIVE-028).
-    expect(headers.indexOf("今日")).toBeGreaterThan(headers.indexOf("最近 5 分钟"));
+    // The 5-minute window is its own column and precedes the selected window.
+    const windowHeader = headers.find((header) => header.startsWith("所选窗口"));
+    expect(windowHeader).toBeTruthy();
+    expect(headers.indexOf(windowHeader ?? "")).toBeGreaterThan(headers.indexOf("最近 5 分钟"));
     const row = within(table).getByRole("link", { name: "demo-scene-cache-9" }).closest("tr");
     const cells = within(row as HTMLElement).getAllByRole("cell");
     const m5 = cells[headers.indexOf("最近 5 分钟")];
-    const today = cells[headers.indexOf("今日")];
+    const today = cells[headers.indexOf(windowHeader ?? "")];
     // Each window keeps its own numbers: swapping the two columns cannot pass.
     expect(m5.textContent).toContain("1,200 ms");
     expect(m5.textContent).not.toContain("3,300 ms");
@@ -344,6 +346,35 @@ describe("upstream detail page", () => {
         ).toBe(true),
       ),
     ).toBeTruthy();
+  });
+
+  it("preserves the selected window when switching detail tabs", async () => {
+    const live = upstreamLive();
+    stubFetch();
+    const router = renderUpstream(
+      `/upstreams/demo-scene-upstream-1/conversations?upstream_detail_window=1w`,
+      live,
+    );
+    expect(await screen.findByRole("heading", { name: "演示上游" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("link", { name: "模型" }));
+    await waitFor(() =>
+      expect(router.state.location.pathname).toBe("/upstreams/demo-scene-upstream-1/models"),
+    );
+    expect(new URLSearchParams(router.state.location.search).get("upstream_detail_window")).toBe(
+      "1w",
+    );
+    await waitFor(() =>
+      expect(latestTopic(live, "live.upstream-detail")?.params).toEqual(
+        expect.objectContaining({ section: "models", window: "1w" }),
+      ),
+    );
+    fireEvent.click(screen.getByRole("link", { name: "查看该上游的记录" }));
+    await waitFor(() =>
+      expect(router.state.location.pathname).toBe("/upstreams/demo-scene-upstream-1/records"),
+    );
+    expect(new URLSearchParams(router.state.location.search).get("upstream_detail_window")).toBe(
+      "1w",
+    );
   });
 
   it("redirects a bare detail URL to the conversations tab and keeps its query", async () => {
@@ -438,7 +469,7 @@ describe("upstream detail page", () => {
     expect(cells[headers.indexOf("最近调用")].textContent).toBe("—");
     // No batched metrics row for an idle conversation: 未知, never a zero.
     expect(cells[headers.indexOf("最近 5 分钟")].textContent).toBe("—");
-    expect(cells[headers.indexOf("今日")].textContent).toBe("—");
+    expect(cells[headers.indexOf("所选窗口（24h）")].textContent).toBe("—");
   });
 
   it("appends older rows through the section cursor without duplicating one", async () => {
@@ -504,7 +535,7 @@ describe("upstream detail page", () => {
     expect(cells[headers.indexOf("请求")].textContent?.replace(/\s+/g, " ")).toBe(
       "9 / 成功 3 · 失败 1",
     );
-    expect(cells[headers.indexOf("Token")].textContent).toBe("4,200");
+    expect(cells[headers.indexOf("Token")].textContent).toContain("4,200");
   });
 
   it("counts only calls that actually landed on this upstream", async () => {

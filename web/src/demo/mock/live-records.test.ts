@@ -38,6 +38,28 @@ describe("demo live record identity", () => {
       expect(single.prompt_cache_key).toBe(stored.prompt_cache_key);
     }
   });
+
+  it("uses the pooled request occurred_at for a generated record", () => {
+    const state = createDemoState("live");
+    const request = state.requests[0];
+    expect(request).toBeDefined();
+    const [record] = demoLiveRecords(state, NOW, 1, 0);
+    expect(record.occurred_at).toBe(request?.occurred_at);
+  });
+
+  it("keeps preset fixture records strictly before the snapshot time", () => {
+    const [record] = demoLiveRecords(createDemoState("live"), NOW, 1, 0, "fast");
+    expect(Date.parse(record.occurred_at)).toBeLessThan(NOW);
+  });
+
+  it("refreshes a live-tail timestamp after history cached the same id", () => {
+    const state = createDemoState("live");
+    const [history] = demoLiveRecords(state, NOW, 1, 60);
+    const liveAt = NOW + 10 * 60_000;
+    const [live] = demoLiveRecords(state, liveAt, 1, 60, "fast");
+    expect(live.occurred_at).toBe(new Date(liveAt - 6_000).toISOString());
+    expect(live.occurred_at).not.toBe(history.occurred_at);
+  });
 });
 
 describe("demo live record egress pools", () => {

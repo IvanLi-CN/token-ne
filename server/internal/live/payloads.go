@@ -64,58 +64,54 @@ type Comparisons struct {
 }
 
 type SummaryPayload struct {
-	Range       string        `json:"range"`
+	Window      string        `json:"window"`
 	Timezone    string        `json:"timezone"`
-	Window      Window        `json:"window"`
+	Bounds      SummaryBounds `json:"bounds"`
 	Totals      SummaryTotals `json:"totals"`
 	Rates       Rates         `json:"rates"`
 	Active      ActiveCounts  `json:"active"`
 	Comparisons Comparisons   `json:"comparisons"`
 }
 
+type SummaryBounds struct {
+	From *time.Time `json:"from"`
+	To   time.Time  `json:"to"`
+}
+
 func (h *Hub) buildSummary(ctx context.Context, p SummaryParams, active ActivePayload) (any, error) {
-	now := h.now()
-	zone, loc, err := h.opts.Zone(ctx)
+	now := h.buildTime(ctx)
+	zone, _, err := h.opts.Zone(ctx)
 	if err != nil {
 		return nil, err
 	}
-	from, to := summaryWindow(p.Range, now, loc)
-	overview, err := h.q.UsageOverview(ctx, store.UsageRange{From: from, To: to})
+	r := resolveWindow(p.Window, now)
+	overview, err := h.q.UsageOverviewRollup(ctx, store.UsageRange{From: r.From, To: r.To})
 	if err != nil {
 		return nil, err
 	}
-	recent, err := h.q.UsageOverview(ctx, store.UsageRange{From: now.Add(-time.Minute), To: now})
+	recent, err := h.q.UsageOverviewRollup(ctx, store.UsageRange{From: now.Add(-time.Minute), To: now})
 	if err != nil {
 		return nil, err
 	}
-	length := to.Sub(from)
-	previous, err := h.q.UsageOverview(ctx, store.UsageRange{From: from.Add(-length), To: from})
-	if err != nil {
-		return nil, err
-	}
-	// Rate baselines compare the last minute of the previous equal window.
-	previousRecent, err := h.q.UsageOverview(ctx, store.UsageRange{From: from.Add(-time.Minute), To: from})
-	if err != nil {
-		return nil, err
+	var previous, previousRecent store.UsageOverview
+	if r.HasBaseline {
+		previous, err = h.q.UsageOverviewRollup(ctx, store.UsageRange{From: r.PrevFrom, To: r.PrevTo})
+		if err != nil {
+			return nil, err
+		}
+		// Rate baselines compare the last minute of the previous equal window.
+		previousRecent, err = h.q.UsageOverviewRollup(ctx, store.UsageRange{From: r.PrevTo.Add(-time.Minute), To: r.PrevTo})
+		if err != nil {
+			return nil, err
+		}
 	}
 	spend := recent.CostUSD
 	if recent.CostKnownRequests == 0 {
 		spend = nil
 	}
-	return SummaryPayload{
-		Range:    p.Range,
-		Timezone: zone,
-		Window:   Window{From: from, To: to},
-		Totals: SummaryTotals{
-			UsageTotals: overview.UsageTotals, SuccessRate: overview.SuccessRate,
-			P50TTFT: overview.P50TTFT, P95TTFT: overview.P95TTFT,
-			P50Latency: overview.P50Latency, P95Latency: overview.P95Latency,
-			AvgTTFT: overview.AvgTTFT, AvgAttempts: overview.AvgAttempts,
-			TTFTSamples: overview.TTFTSamples, LatencySamples: overview.LatencySamples,
-		},
-		Rates:  Rates{TPM: tokensOf(recent.TotalTokens), SpendPerMin: spend},
-		Active: activeCounts(active),
-		Comparisons: Comparisons{
+	comparisons := Comparisons{}
+	if r.HasBaseline {
+		comparisons = Comparisons{
 			Requests:          ratio(float64(overview.Requests), float64(previous.Requests), previous.Requests > 0),
 			TotalTokens:       ratio(float64(tokensOf(overview.TotalTokens)), float64(tokensOf(previous.TotalTokens)), previous.Requests > 0),
 			CostUSD:           costRatio(overview, previous),
@@ -132,25 +128,23 @@ func (h *Hub) buildSummary(ctx context.Context, p SummaryParams, active ActivePa
 			AvgAttempts:       floatRatio(overview.AvgAttempts, previous.AvgAttempts),
 			CachedInputTokens: ratio(float64(overview.CachedInputTokens), float64(previous.CachedInputTokens), previous.Requests > 0),
 			CacheWriteTokens:  ratio(float64(overview.CacheWriteTokens), float64(previous.CacheWriteTokens), previous.Requests > 0),
+		}
+	}
+	return SummaryPayload{
+		Window:   p.Window,
+		Timezone: zone,
+		Bounds:   SummaryBounds{From: windowBoundsFrom(r), To: r.To},
+		Totals: SummaryTotals{
+			UsageTotals: overview.UsageTotals, SuccessRate: overview.SuccessRate,
+			P50TTFT: overview.P50TTFT, P95TTFT: overview.P95TTFT,
+			P50Latency: overview.P50Latency, P95Latency: overview.P95Latency,
+			AvgTTFT: overview.AvgTTFT, AvgAttempts: overview.AvgAttempts,
+			TTFTSamples: overview.TTFTSamples, LatencySamples: overview.LatencySamples,
 		},
+		Rates:       Rates{TPM: tokensOf(recent.TotalTokens), SpendPerMin: spend},
+		Active:      activeCounts(active),
+		Comparisons: comparisons,
 	}, nil
-}
-
-func summaryWindow(name string, now time.Time, loc *time.Location) (time.Time, time.Time) {
-	if loc == nil {
-		loc = time.UTC
-	}
-	local := now.In(loc)
-	day := time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, loc)
-	switch name {
-	case "yesterday":
-		previous := time.Date(local.Year(), local.Month(), local.Day()-1, 0, 0, 0, 0, loc)
-		return previous, day
-	case "24h":
-		return now.Add(-24 * time.Hour), now
-	default:
-		return day, now
-	}
 }
 
 // ratio compares two periods and reports the relative change. When the
@@ -225,7 +219,7 @@ type RecordsPayload struct {
 }
 
 func (h *Hub) buildRecords(ctx context.Context, p RecordsParams) (any, error) {
-	now := h.now()
+	now := h.buildTime(ctx)
 	f := store.RequestFilter{
 		UsageRange:     store.UsageRange{From: now.Add(-5 * time.Minute), To: now, Source: p.Filters.Source},
 		Models:         []string(p.Filters.Model),
@@ -260,21 +254,24 @@ type Conversation struct {
 	Models          []string `json:"models"`
 	// Affinity is null when this tick's snapshot could not be built and [] when
 	// the conversation carries no model affinity information.
-	Affinity          []ConversationAffinity `json:"affinity"`
-	Requests          int64                  `json:"requests"`
-	SuccessRequests   int64                  `json:"success_requests"`
-	FailureRequests   int64                  `json:"failure_requests"`
-	TotalTokens       int64                  `json:"total_tokens"`
-	InputTokens       int64                  `json:"input_tokens"`
-	CachedInputTokens int64                  `json:"cached_input_tokens"`
-	CacheWriteTokens  int64                  `json:"cache_write_tokens"`
-	OutputTokens      int64                  `json:"output_tokens"`
-	ReasoningTokens   int64                  `json:"reasoning_tokens"`
-	CostUSD           *float64               `json:"cost_usd"`
-	FirstAt           time.Time              `json:"first_at"`
-	LastAt            time.Time              `json:"last_at"`
-	Recent            []store.RequestSummary `json:"recent"`
-	Sparkline         []SparklinePoint       `json:"sparkline"`
+	Affinity                []ConversationAffinity `json:"affinity"`
+	Requests                int64                  `json:"requests"`
+	SuccessRequests         int64                  `json:"success_requests"`
+	FailureRequests         int64                  `json:"failure_requests"`
+	TotalTokens             int64                  `json:"total_tokens"`
+	InputTokens             int64                  `json:"input_tokens"`
+	CachedInputTokens       int64                  `json:"cached_input_tokens"`
+	CachedInputTokensPaired int64                  `json:"cached_input_tokens_paired"`
+	InputTokensPaired       int64                  `json:"input_tokens_paired"`
+	CacheWriteTokens        int64                  `json:"cache_write_tokens"`
+	OutputTokens            int64                  `json:"output_tokens"`
+	ReasoningTokens         int64                  `json:"reasoning_tokens"`
+	CostUSD                 *float64               `json:"cost_usd"`
+	CostKnownRequests       int64                  `json:"cost_known_requests"`
+	FirstAt                 time.Time              `json:"first_at"`
+	LastAt                  time.Time              `json:"last_at"`
+	Recent                  []store.RequestSummary `json:"recent"`
+	Sparkline               []SparklinePoint       `json:"sparkline"`
 }
 
 type SparklinePoint struct {
@@ -284,6 +281,7 @@ type SparklinePoint struct {
 
 type ConversationsPayload struct {
 	CapturedAt    time.Time      `json:"captured_at"`
+	Window        string         `json:"window"`
 	Conversations []Conversation `json:"conversations"`
 	HasMore       bool           `json:"has_more"`
 	// WorkingSetTruncated reports that the 5-minute window held more terminal
@@ -293,7 +291,8 @@ type ConversationsPayload struct {
 }
 
 func (h *Hub) buildConversations(ctx context.Context, p ConversationsParams, active ActivePayload) (any, error) {
-	now := h.now()
+	now := h.buildTime(ctx)
+	r := resolveWindow(p.Window, now)
 	from := now.Add(-5 * time.Minute)
 	events, err := h.q.LiveEvents(ctx, from, now, workingSetEventLimit+1)
 	if err != nil {
@@ -304,63 +303,28 @@ func (h *Hub) buildConversations(ctx context.Context, p ConversationsParams, act
 		events = events[:workingSetEventLimit]
 	}
 	snap := h.affinitySnapshotFor(ctx, now, active)
-	buckets := 5
-	start := now.Truncate(time.Minute).Add(-time.Duration(buckets-1) * time.Minute)
-	aggs := map[string]*conversationAgg{}
-	get := func(key string, downstream, prompt *string) *conversationAgg {
-		a := aggs[key]
+	members := map[string]*conversationMember{}
+	get := func(key string, downstream, prompt *string) *conversationMember {
+		a := members[key]
 		if a == nil {
-			a = &conversationAgg{key: key, downstream: downstream, prompt: prompt, models: map[string]bool{}, spark: make([]int64, buckets)}
-			aggs[key] = a
+			a = &conversationMember{key: key, downstream: downstream, prompt: prompt}
+			members[key] = a
 		}
 		if a.downstream == nil && downstream != nil {
 			a.downstream = downstream
 		}
 		return a
 	}
-	addModel := func(a *conversationAgg, resolved, requested *string) {
-		if resolved != nil && *resolved != "" {
-			a.models[*resolved] = true
-		} else if requested != nil && *requested != "" {
-			a.models[*requested] = true
-		}
-	}
-	bucketOf := func(t time.Time) int {
-		i := int(t.Sub(start) / time.Minute)
-		if i < 0 {
-			i = 0
-		}
-		if i >= buckets {
-			i = buckets - 1
-		}
-		return i
-	}
 	for _, e := range events {
-		// A missing prompt key is a single request, not a conversation. It stays
-		// visible in active/records but must not be presented as a conversation.
 		prompt, ok := normalizedPromptKey(e.PromptCacheKey)
 		if !ok {
 			continue
 		}
 		key := conversationKey(e.DownstreamKeyID, &prompt, e.RequestID)
 		a := get(key, e.DownstreamKeyID, &prompt)
-		a.requests++
-		if e.Outcome == "success" {
-			a.success++
-		} else {
-			a.failure++
+		if !e.OccurredAt.IsZero() {
+			touch(&a.firstEvent, &a.lastEvent, e.OccurredAt)
 		}
-		addTokens(&a.total, &a.input, &a.cached, &a.write, &a.output, &a.reasoning, e)
-		if e.CostUSD != nil {
-			a.cost += *e.CostUSD
-			a.costKnown = true
-		}
-		touch(&a.first, &a.last, e.OccurredAt)
-		addModel(a, e.ResolvedModel, e.RequestedModel)
-		if len(a.recent) < 3 {
-			a.recent = append(a.recent, e.RequestSummary)
-		}
-		a.spark[bucketOf(e.OccurredAt)]++
 	}
 	for _, r := range active.Records {
 		prompt, ok := normalizedPromptKey(r.PromptCacheKey)
@@ -369,51 +333,101 @@ func (h *Hub) buildConversations(ctx context.Context, p ConversationsParams, act
 		}
 		key := conversationKey(r.DownstreamKeyID, &prompt, r.RequestID)
 		a := get(key, r.DownstreamKeyID, &prompt)
-		a.requests++
-		touch(&a.first, &a.last, r.StartedAt)
-		addModel(a, r.ResolvedModel, r.RequestedModel)
-		a.spark[bucketOf(h.now())]++
+		if !r.StartedAt.IsZero() {
+			touch(&a.firstActive, &a.lastActive, r.StartedAt)
+		}
 	}
-
-	list := make([]Conversation, 0, len(aggs))
-	for _, a := range aggs {
-		models := make([]string, 0, len(a.models))
-		for m := range a.models {
-			models = append(models, m)
+	keys := make([]store.AffinityKey, 0, len(members))
+	for _, m := range members {
+		if m.prompt == nil {
+			continue
 		}
-		sort.Strings(models)
-		spark := make([]SparklinePoint, buckets)
-		for i := range spark {
-			spark[i] = SparklinePoint{Bucket: start.Add(time.Duration(i) * time.Minute), Requests: a.spark[i]}
+		downstream := ""
+		if m.downstream != nil {
+			downstream = *m.downstream
 		}
-		var cost *float64
-		if a.costKnown {
-			c := a.cost
-			cost = &c
+		keys = append(keys, store.AffinityKey{DownstreamKeyID: downstream, PromptCacheKey: *m.prompt})
+	}
+	stats, err := h.q.LiveConversationUsage(ctx, keys, r.From, r.To, now)
+	if err != nil {
+		return nil, err
+	}
+	recentByKey, err := h.q.LiveConversationRecent(ctx, keys, r.From, r.To, now, 3)
+	if err != nil {
+		return nil, err
+	}
+	type row struct {
+		Conversation
+		sortLast  time.Time
+		sortFirst time.Time
+	}
+	rows := make([]row, 0, len(members))
+	for key, m := range members {
+		var u store.ConversationUsage
+		var recent []store.RequestSummary
+		if m.prompt != nil {
+			downstream := ""
+			if m.downstream != nil {
+				downstream = *m.downstream
+			}
+			lookup := store.AffinityKey{DownstreamKeyID: downstream, PromptCacheKey: *m.prompt}
+			u = stats[lookup]
+			recent = recentByKey[lookup]
 		}
-		recent := a.recent
+		models := u.Models
+		if models == nil {
+			models = []string{}
+		}
 		if recent == nil {
 			recent = []store.RequestSummary{}
+		}
+		var firstAt, lastAt time.Time
+		if u.FirstOccurredAt != nil {
+			firstAt = *u.FirstOccurredAt
+		} else if !m.firstActive.IsZero() {
+			firstAt = m.firstActive
+		} else {
+			firstAt = m.firstEvent
+		}
+		if u.LastOccurredAt != nil {
+			lastAt = *u.LastOccurredAt
+		} else if !m.lastActive.IsZero() {
+			lastAt = m.lastActive
+		} else {
+			lastAt = m.lastEvent
+		}
+		// first_at/last_at are the selected window's terminal bounds; active
+		// started_at is only a fallback when the window has no terminal rows.
+		// Recent-call sorting still sees in-flight activity below.
+		sortLast := lastAt
+		if m.lastActive.After(sortLast) {
+			sortLast = m.lastActive
+		}
+		sortFirst := firstAt
+		if sortFirst.IsZero() && m.lastActive.After(sortFirst) {
+			sortFirst = m.lastActive
 		}
 		affinity := []ConversationAffinity{}
 		if snap == nil {
 			affinity = nil
-		} else if entries, ok := snap.byConversation[a.key]; ok {
+		} else if entries, ok := snap.byConversation[key]; ok {
 			affinity = entries
 		}
-		list = append(list, Conversation{
-			Key: a.key, DownstreamKeyID: a.downstream, PromptCacheKey: a.prompt, Models: models,
+		rows = append(rows, row{Conversation: Conversation{
+			Key: key, DownstreamKeyID: m.downstream, PromptCacheKey: m.prompt, Models: models,
 			Affinity: affinity,
-			Requests: a.requests, SuccessRequests: a.success, FailureRequests: a.failure,
-			TotalTokens: a.total, InputTokens: a.input, CachedInputTokens: a.cached,
-			CacheWriteTokens: a.write, OutputTokens: a.output, ReasoningTokens: a.reasoning,
-			CostUSD: cost, FirstAt: a.first, LastAt: a.last, Recent: recent, Sparkline: spark,
-		})
+			Requests: u.Requests, SuccessRequests: u.SuccessRequests, FailureRequests: u.FailureRequests,
+			TotalTokens: u.TotalTokens, InputTokens: u.InputTokens, CachedInputTokens: u.CachedInputTokens,
+			CachedInputTokensPaired: u.CachedInputTokensPaired, InputTokensPaired: u.InputTokensPaired,
+			CacheWriteTokens: u.CacheWriteTokens, OutputTokens: u.OutputTokens, ReasoningTokens: u.ReasoningTokens,
+			CostUSD: u.CostUSD, CostKnownRequests: u.CostKnownRequests,
+			FirstAt: firstAt, LastAt: lastAt, Recent: recent, Sparkline: []SparklinePoint{},
+		}, sortLast: sortLast, sortFirst: sortFirst})
 	}
-	sort.Slice(list, func(i, j int) bool {
+	sort.Slice(rows, func(i, j int) bool {
 		switch p.Sort {
 		case "cost":
-			ci, cj := list[i].CostUSD, list[j].CostUSD
+			ci, cj := rows[i].CostUSD, rows[j].CostUSD
 			if ci == nil {
 				return false
 			}
@@ -422,19 +436,23 @@ func (h *Hub) buildConversations(ctx context.Context, p ConversationsParams, act
 			}
 			return *ci > *cj
 		case "tokens":
-			return list[i].TotalTokens > list[j].TotalTokens
+			return rows[i].TotalTokens > rows[j].TotalTokens
 		case "created_at":
-			return list[i].FirstAt.After(list[j].FirstAt)
+			return rows[i].sortFirst.After(rows[j].sortFirst)
 		default:
-			return list[i].LastAt.After(list[j].LastAt)
+			return rows[i].sortLast.After(rows[j].sortLast)
 		}
 	})
 	captured := h.affinityCapturedAt(now)
 	if snap != nil {
 		captured = snap.capturedAt
 	}
+	list := make([]Conversation, len(rows))
+	for i := range rows {
+		list[i] = rows[i].Conversation
+	}
 	out := ConversationsPayload{
-		CapturedAt: captured, Conversations: list, HasMore: len(list) > p.Limit,
+		CapturedAt: captured, Window: r.Name, Conversations: list, HasMore: len(list) > p.Limit,
 		WorkingSetTruncated: truncated,
 	}
 	if len(list) > p.Limit {
@@ -446,17 +464,13 @@ func (h *Hub) buildConversations(ctx context.Context, p ConversationsParams, act
 	return out, nil
 }
 
-type conversationAgg struct {
-	key                                            string
-	downstream, prompt                             *string
-	models                                         map[string]bool
-	requests, success, failure                     int64
-	total, input, cached, write, output, reasoning int64
-	cost                                           float64
-	costKnown                                      bool
-	first, last                                    time.Time
-	recent                                         []store.RequestSummary
-	spark                                          []int64
+type conversationMember struct {
+	key                string
+	downstream, prompt *string
+	firstActive        time.Time
+	lastActive         time.Time
+	firstEvent         time.Time
+	lastEvent          time.Time
 }
 
 func normalizedPromptKey(value *string) (string, bool) {

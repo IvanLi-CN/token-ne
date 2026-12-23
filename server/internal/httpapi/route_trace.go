@@ -23,6 +23,10 @@ type routeTraceAPI struct {
 	repo routeTraceRepository
 }
 
+type routeRejectionRetentionProvider interface {
+	RouteRejectionRetention() time.Duration
+}
+
 func registerRouteTrace(m *http.ServeMux, a *API) {
 	repo, ok := a.repo.(routeTraceRepository)
 	if !ok {
@@ -123,14 +127,27 @@ func (h routeTraceAPI) rejections(w http.ResponseWriter, r *http.Request) {
 	window := time.Hour
 	switch q.Get("window") {
 	case "", "1h":
+	case "5m":
+		window = 5 * time.Minute
 	case "15m":
 		window = 15 * time.Minute
-	case "6h":
-		window = 6 * time.Hour
 	case "24h":
 		window = 24 * time.Hour
+	case "6h":
+		window = 6 * time.Hour
+	case "48h":
+		window = 48 * time.Hour
+	case "1w":
+		window = 7 * 24 * time.Hour
+	case "all":
+		// Rejections have no rollup; all is bounded by their configured raw
+		// retention, matching the prune pass instead of a hard-coded week.
+		window = 7 * 24 * time.Hour
+		if provider, ok := h.repo.(routeRejectionRetentionProvider); ok {
+			window = provider.RouteRejectionRetention()
+		}
 	default:
-		usageBadQuery(w, r, "window must be 15m, 1h, 6h or 24h")
+		usageBadQuery(w, r, "window must be 5m, 15m, 1h, 6h, 24h, 48h, 1w or all")
 		return
 	}
 	reason := q.Get("reason")

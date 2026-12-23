@@ -73,7 +73,7 @@
 
 ## 拒绝事实
 
-`GET /api/route-rejections?window=15m|1h|6h|24h&reason=<reason>&limit=1..100`：
+`GET /api/route-rejections?window=5m|15m|1h|6h|24h|48h|1w|all&reason=<reason>&limit=1..100`（`15m`/`6h` 为兼容旧客户端的别名；缺省 `1h`；`all` 使用配置的拒绝记录保留期）：
 
 ```json
 {

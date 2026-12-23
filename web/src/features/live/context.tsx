@@ -14,6 +14,38 @@ import { createLiveEngine, topicStateStale } from "./engine";
 
 const LiveContext = createContext<LiveEngine | null>(null);
 
+// Isolated component tests and storybook-style previews may render a live
+// panel without a provider; they get an idle engine instead of a crash.
+const idleState: LiveStreamState = {
+  status: "connecting",
+  now: 0,
+  startedAt: null,
+  connected: false,
+  attempts: 0,
+  nextRetryAt: null,
+  disconnectedSince: null,
+  disconnectReason: null,
+  lastMessageAt: null,
+  lastFrameAt: null,
+  resume: null,
+  topics: {},
+  announcement: "",
+  announcementSeq: 0,
+  unauthorized: false,
+  stopped: false,
+};
+
+const idleEngine: LiveEngine = {
+  getState: () => idleState,
+  subscribe: () => () => {},
+  start: () => {},
+  setTopics: () => {},
+  reconnect: () => {},
+  retryTopic: () => {},
+  dispose: () => {},
+  topicSpec: () => undefined,
+};
+
 export function LiveProvider({
   topics,
   timing,
@@ -39,9 +71,7 @@ export function LiveProvider({
 }
 
 export function useLiveEngine(): LiveEngine {
-  const engine = useContext(LiveContext);
-  if (!engine) throw new Error("LiveProvider is missing above the live page");
-  return engine;
+  return useContext(LiveContext) ?? idleEngine;
 }
 
 export function useLive(): LiveStreamState {

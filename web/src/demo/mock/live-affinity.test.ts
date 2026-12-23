@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { LiveConversation, LiveUpstreamCard } from "../../features/live/contract";
 import { demoConversationAffinity, withAffinityCounts } from "./live-affinity";
+import { makeConversations } from "./live-conversations";
 import { demoLiveRecords } from "./live-records";
 import { createDemoState, type DemoState } from "./state";
 
@@ -244,5 +245,25 @@ describe("demo conversation affinity", () => {
     expect(fault.switch?.reason).toBe("fault_failover");
     expect(fault.switch?.from_upstream_id).toBe(fault.effective_upstream_id);
     expect(fault.switch?.to_upstream_id).not.toBe(fault.effective_upstream_id);
+  });
+
+  it("keeps models and affinity for an active-only conversation", () => {
+    const state = createDemoState("live");
+    const model = state.models[0]?.model_id ?? "demo-model";
+    const conversations = makeConversations([], NOW, state, "24h", [
+      {
+        request_id: "active-only-1",
+        instance_id: "demo-core",
+        downstream_key_id: state.keys[0]?.id ?? null,
+        prompt_cache_key: "demo-scene-cache-13",
+        requested_model: model,
+        resolved_model: model,
+        phase: "requesting",
+        started_at: new Date(NOW - 1_000).toISOString(),
+      },
+    ]);
+    expect(conversations).toHaveLength(1);
+    expect(conversations[0]?.models).toContain(model);
+    expect(conversations[0]?.affinity?.some((entry) => entry.model === model)).toBe(true);
   });
 });

@@ -8,6 +8,24 @@
   gap: 20px;
   min-width: 0;
 }
+.live-workspace-toolbar {
+  display: flex;
+  justify-content: flex-end;
+  margin-block-end: 8px;
+}
+.live-status-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+.live-view-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
 .live-view-tabs {
   display: inline-flex;
   align-items: center;
@@ -62,6 +80,15 @@
   flex-wrap: wrap;
   gap: 12px 20px;
   padding: 12px 18px;
+}
+.live-status-row > .live-status-strip {
+  flex: 1 1 520px;
+  min-inline-size: 0;
+}
+.live-status-row > .range-control {
+  flex: 0 0 auto;
+  align-self: center;
+  margin-inline-start: auto;
 }
 .live-status-main {
   display: flex;

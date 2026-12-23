@@ -1,5 +1,6 @@
 import type {
   ConversationAffinity,
+  LiveActivePayload,
   LiveConversation,
   LiveRecord,
   LiveUpstreamCard,
@@ -104,10 +105,13 @@ export function demoConversationAffinity(
   rows: LiveRecord[],
   state: DemoState,
   mutation?: DemoAffinityMutation | null,
+  activeRows: LiveActivePayload["records"] = [],
 ): ConversationAffinity[] {
-  const prompt = rows[0]?.prompt_cache_key ?? "";
+  const prompt = rows[0]?.prompt_cache_key ?? activeRows[0]?.prompt_cache_key ?? "";
   const models = [
-    ...new Set(rows.map((row) => row.resolved_model ?? row.requested_model ?? "—")),
+    ...new Set(
+      [...rows, ...activeRows].map((row) => row.resolved_model ?? row.requested_model ?? "—"),
+    ),
   ].sort();
   const plan = demoAffinityPlan(state, prompt);
   // A demo write repoints every binding it kept and replaces the fallback; the

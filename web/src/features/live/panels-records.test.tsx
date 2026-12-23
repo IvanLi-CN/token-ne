@@ -366,6 +366,22 @@ describe("in-flight rows", () => {
     expect(screen.getByText(/已暂停 · 新增 1/)).toBeTruthy();
   });
 
+  it("keeps the pending-terminal grace for a frozen in-flight row", async () => {
+    const transport = mockTransport([], [activeRecord("demo-active-1", { phase: "responding" })]);
+    renderRecords(transport);
+    await screen.findByLabelText("查看在途请求 demo-active-1");
+    act(() => screen.getByRole("button", { name: "暂停" }).click());
+    act(() => {
+      transport.push({
+        type: "live",
+        topic: "live.active",
+        cursor: "live.active:2",
+        payload: { captured_at: new Date().toISOString(), overflow: 0, instances: [], records: [] },
+      });
+    });
+    expect(await screen.findByText(/响应中 · 等待终态/)).toBeTruthy();
+  });
+
   it("shows hub unknown and terminal duration in the in-flight drawer", async () => {
     const transport = mockTransport([], [activeRecord("demo-active-1")]);
     renderRecords(transport);
@@ -408,6 +424,23 @@ describe("in-flight rows", () => {
     expect(
       within(drawer).getByText("已耗时").closest(".request-detail-fact")?.textContent,
     ).toContain("1,200 ms");
+  });
+
+  it("keeps the pending-terminal grace when a drawer's active record disappears", async () => {
+    const transport = mockTransport([], [activeRecord("demo-active-1", { phase: "responding" })]);
+    renderRecords(transport);
+    const trigger = await screen.findByLabelText("查看在途请求 demo-active-1");
+    act(() => trigger.click());
+    const drawer = await screen.findByRole("dialog", { name: "在途请求" });
+    act(() => {
+      transport.push({
+        type: "live",
+        topic: "live.active",
+        cursor: "live.active:2",
+        payload: { captured_at: new Date().toISOString(), overflow: 0, instances: [], records: [] },
+      });
+    });
+    expect(await within(drawer).findByText("响应中 · 等待终态")).toBeTruthy();
   });
 
   it("restores focus to the terminal row after the in-flight row is replaced", async () => {

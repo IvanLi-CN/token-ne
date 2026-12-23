@@ -407,7 +407,7 @@ export function UpstreamLiveSection() {
       id="live-upstreams"
       title="上游运行态"
       framed={false}
-      description="启用状态、代理运行态、今日用量与最近调用；点击卡片打开上游详情。"
+      description="启用状态、代理运行态、所选窗口累计统计、右上角实时读数与调用记录；点击卡片打开上游详情。"
       controls={
         <div className="flex flex-wrap items-center gap-2">
           <CachedSnapshotNote view={liveUpstreams} state={state} />

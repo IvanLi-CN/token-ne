@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/IvanLi-CN/token-ne/server/internal/features"
 	"github.com/IvanLi-CN/token-ne/server/internal/store"
@@ -71,6 +72,11 @@ type affinityBindingView struct {
 	Epoch           int64                   `json:"epoch"`
 	Fallback        *store.AffinityFallback `json:"fallback"`
 	Bindings        []store.AffinityBinding `json:"bindings"`
+	Usage           *store.AffinityUsage    `json:"usage,omitempty"`
+}
+
+type affinityUsageReader interface {
+	AffinityUsage(context.Context, string, string, string, time.Time, time.Time, time.Time) (store.AffinityUsage, error)
 }
 
 func affinityView(v store.AffinityDetail) affinityBindingView {
@@ -82,9 +88,25 @@ func affinityView(v store.AffinityDetail) affinityBindingView {
 	}
 }
 
+func affinityViewWithUsage(v store.AffinityDetail, usage *store.AffinityUsage) affinityBindingView {
+	out := affinityView(v)
+	out.Usage = usage
+	return out
+}
+
 func (a *API) affinityDetail(w http.ResponseWriter, r *http.Request) {
 	key, prompt, ok := affinityPath(w, r)
 	if !ok {
+		return
+	}
+	window := r.URL.Query().Get("window")
+	if window == "" {
+		window = "all"
+	}
+	now := time.Now().UTC()
+	from, to, _, ok := store.ResolveLiveWindow(window, now)
+	if !ok {
+		fail(w, r, 422, "validation_failed", "invalid window", detail("window", "must be 5m, 1h, 24h, 48h, 1w or all"))
 		return
 	}
 	v, e := a.affinityAdmin().AffinityDetail(r.Context(), key, prompt)
@@ -92,7 +114,16 @@ func (a *API) affinityDetail(w http.ResponseWriter, r *http.Request) {
 		storageError(w, r, e, "")
 		return
 	}
-	writeJSON(w, 200, affinityView(v))
+	var usage *store.AffinityUsage
+	if reader, ok := a.affinityAdmin().(affinityUsageReader); ok {
+		u, err := reader.AffinityUsage(r.Context(), key, prompt, window, from, to, now)
+		if err != nil {
+			storageError(w, r, err, "")
+			return
+		}
+		usage = &u
+	}
+	writeJSON(w, 200, affinityViewWithUsage(v, usage))
 }
 
 // affinityRecordsView is the recorded-request page of one conversation. The

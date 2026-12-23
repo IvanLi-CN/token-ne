@@ -93,7 +93,8 @@ insert into usage_rollup_hourly (
  requests, success_requests, failure_requests, attempts, cost_known_requests, total_tokens,
  input_tokens, text_input_tokens, cached_input_tokens, cached_input_tokens_paired, input_tokens_paired,
  cache_write_tokens, audio_input_tokens, image_input_tokens, cached_image_input_tokens,
- output_tokens, text_output_tokens, reasoning_tokens, audio_output_tokens, image_output_tokens, cost_usd
+ output_tokens, text_output_tokens, reasoning_tokens, audio_output_tokens, image_output_tokens, cost_usd,
+ request_bytes, response_bytes
 )
 select date_trunc('hour', occurred_at at time zone 'UTC') at time zone 'UTC',
  source, requested_model, resolved_model, upstream_id, downstream_key_id, reasoning_effort,
@@ -117,7 +118,9 @@ select date_trunc('hour', occurred_at at time zone 'UTC') at time zone 'UTC',
  coalesce(sum(reasoning_tokens),0),
  coalesce(sum(audio_output_tokens),0),
  coalesce(sum(image_output_tokens),0),
- sum(cost_usd)
+ sum(cost_usd),
+ coalesce(sum(coalesce(request_bytes_downstream, request_bytes)),0),
+ coalesce(sum(coalesce(response_bytes_downstream, response_bytes)),0)
 from usage_events
 where source = 'gateway' and occurred_at >= $1 and occurred_at < $2
   and not (date_trunc('hour', occurred_at at time zone 'UTC') at time zone 'UTC' = any($3::timestamptz[]))
@@ -145,6 +148,8 @@ do update set
  audio_output_tokens = excluded.audio_output_tokens,
  image_output_tokens = excluded.image_output_tokens,
  cost_usd = excluded.cost_usd,
+ request_bytes = excluded.request_bytes,
+ response_bytes = excluded.response_bytes,
  updated_at = now()`, from, to, cut)
 	if err != nil {
 		return 0, err
@@ -192,6 +197,29 @@ on conflict (bucket_start, source) do update set
 	if _, err := tx.Exec(ctx, latencySQL, from, to, cut); err != nil {
 		return 0, err
 	}
+	if err := rollupConversationUsage(ctx, tx, from, to, cut, false); err != nil {
+		return 0, err
+	}
+	if err := rollupUpstreamUsage(ctx, tx, from, to, cut, false); err != nil {
+		return 0, err
+	}
+	if err := rollupModelUsage(ctx, tx, from, to, cut, false); err != nil {
+		return 0, err
+	}
+	if len(cut) > 0 {
+		if err := rollupConversationUsage(ctx, tx, from, to, cut, true); err != nil {
+			return 0, err
+		}
+		if err := rollupUpstreamUsage(ctx, tx, from, to, cut, true); err != nil {
+			return 0, err
+		}
+		if err := rollupModelUsage(ctx, tx, from, to, cut, true); err != nil {
+			return 0, err
+		}
+		if err := backfillCutNetworkBytes(ctx, tx, from, to, cut); err != nil {
+			return 0, err
+		}
+	}
 	if err := clearRollupMarks(ctx, tx, markedHours, markedAt); err != nil {
 		return 0, err
 	}
@@ -200,6 +228,36 @@ on conflict (bucket_start, source) do update set
 		return 0, err
 	}
 	return tag.RowsAffected(), nil
+}
+
+// backfillCutNetworkBytes fills the network columns introduced by migration
+// 00061 for a cut hour whose existing bucket predates those columns. The guard
+// keeps later passes from replacing already-populated byte totals with the
+// surviving raw fragment.
+func backfillCutNetworkBytes(ctx context.Context, tx pgx.Tx, from, to time.Time, cut []time.Time) error {
+	_, err := tx.Exec(ctx, `
+with raw as (
+ select date_trunc('hour', occurred_at at time zone 'UTC') at time zone 'UTC' as bucket_start,
+  source, requested_model, resolved_model, upstream_id, downstream_key_id, reasoning_effort,
+  coalesce(sum(coalesce(request_bytes_downstream, request_bytes)),0) as request_bytes,
+  coalesce(sum(coalesce(response_bytes_downstream, response_bytes)),0) as response_bytes
+ from usage_events
+ where source = 'gateway' and occurred_at >= $1 and occurred_at < $2
+  and date_trunc('hour', occurred_at at time zone 'UTC') at time zone 'UTC' = any($3::timestamptz[])
+ group by 1,2,3,4,5,6,7
+)
+update usage_rollup_hourly r
+set request_bytes = raw.request_bytes, response_bytes = raw.response_bytes, updated_at = now()
+from raw
+where r.bucket_start = raw.bucket_start
+ and r.source = raw.source
+ and r.requested_model is not distinct from raw.requested_model
+ and r.resolved_model is not distinct from raw.resolved_model
+ and r.upstream_id is not distinct from raw.upstream_id
+ and r.downstream_key_id is not distinct from raw.downstream_key_id
+ and r.reasoning_effort is not distinct from raw.reasoning_effort
+ and r.request_bytes = 0 and r.response_bytes = 0`, from, to, cut)
+	return err
 }
 
 // clearRollupMarks drops the marks this pass consumed. Matching on both
@@ -230,6 +288,11 @@ where d.bucket_start = v.bucket_start and d.marked_at = v.marked_at`, hours, mar
 func deleteHourBuckets(ctx context.Context, tx pgx.Tx, from, to time.Time, skip []time.Time) error {
 	for _, table := range []string{"usage_rollup_hourly", "usage_rollup_latency_hourly"} {
 		if _, err := tx.Exec(ctx, `delete from `+table+` where bucket_start >= $1 and bucket_start < $2 and source = 'gateway' and not (bucket_start = any($3::timestamptz[]))`, from, to, skip); err != nil {
+			return err
+		}
+	}
+	for _, table := range []string{"usage_conversation_rollup_hourly", "usage_upstream_rollup_hourly", "usage_model_rollup_hourly"} {
+		if _, err := tx.Exec(ctx, `delete from `+table+` where bucket_start >= $1 and bucket_start < $2 and not (bucket_start = any($3::timestamptz[]))`, from, to, skip); err != nil {
 			return err
 		}
 	}

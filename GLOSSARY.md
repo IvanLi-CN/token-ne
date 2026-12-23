@@ -33,11 +33,11 @@ _Avoid_: Account mapping, user sync
 _Avoid_: Environment config, config file
 
 **Business timezone** (业务时区):
-部署级唯一、决定 **KPI day boundary** 与计划任务挂钟时间的 IANA 地区；与 `TZ` 提供的进程时区相区分。
+部署级唯一、决定 1d 分桶与计划任务挂钟时间的 IANA 地区；与 `TZ` 提供的进程时区相区分。
 _Avoid_: User timezone, server timezone, local time
 
 **KPI day boundary** (KPI 日界):
-业务时区的本地 00:00；**Live view** 的今日与昨日窗口按该边界切分，滚动 24 小时不使用该边界。
+业务时区的本地 00:00；仅用于 1d 分桶，滚动窗口与固定热图不使用该边界。
 _Avoid_: UTC day, 浏览器午夜
 
 **Feature** (功能):
@@ -532,6 +532,10 @@ _Avoid_: Target weights, planned weights
 用量时间序列中按固定时间窗口聚合的请求数、token 数与费用。
 _Avoid_: Sample, data point, rollup row
 
+**Usage rollup** (用量汇总):
+按小时聚合的用量事实；完整小时始终用于长期统计，并在原始用量超过保留期后继续回答长期统计；不是逐请求记录，也不保存瞬时在途状态。
+_Avoid_: History table, rollup bucket, hourly row
+
 **Input tokens**:
 一次请求的输入总量，**包含**缓存命中与缓存写入的部分；它不等于未被缓存处理的输入。
 _Avoid_: Prompt tokens, uncached input
@@ -697,12 +701,32 @@ _Avoid_: Active call, running request
 _Avoid_: Live table, dump
 
 **Working set** (工作集):
-会话页与总览实时范围展示的在途请求与最近 5 分钟完成事件集合；上游运行态网格不进入这两个页面的工作集展示，但上游详情页的 5 分钟对话/模型列表仍来自工作集。
+会话页与总览实时范围展示的在途请求与最近 5 分钟完成事件集合；上游运行态网格不进入这两个页面的工作集展示；上游详情页的对话/模型列表成员由所选 **Live statistics window** 内有落地调用的会话/模型并合并工作集内仍绑定该上游的会话组成，不属于工作集。
 _Avoid_: Cache, retention window
 
 **Live conversation** (实时会话):
-共享同一 `(downstream_key_id, prompt_cache_key)` 的在途与近期请求聚合；不是持久化会话实体，也不等于 **Affinity key** 或 **Sticky binding**。缺失或归一化为空 `prompt_cache_key` 的请求不进入 **Live conversation** 列表，只在在途与记录视图中出现。
+共享同一 `(downstream_key_id, prompt_cache_key)` 的请求聚合；列表成员来自 **Working set**，统计范围由 **Live statistics window** 决定；不是持久化会话实体，也不等于 **Affinity key** 或 **Sticky binding**。缺失或归一化为空 `prompt_cache_key` 的请求不进入 **Live conversation** 列表，只在在途与记录视图中出现。
 _Avoid_: Session, chat history
+
+**Live statistics window** (实时统计窗口):
+**Live window selector** 选中的时间范围，取值为 `5m`、`1h`、`24h`、`48h`、`1w` 或 `All`；只决定统计读数、终态调用记录范围以及上游详情成员中的所选窗口部分，不改变在途、5m 准实时读数或 **Working set** 成员。
+_Avoid_: KPI range, time filter, timeline window, history window
+
+**Live window selector** (实时窗口选择器):
+选择 **Live statistics window** 的控件；**Live workspace** 使用一个全局选择器，会话详情、上游 live 卡片与上游详情各有独立选择器。
+_Avoid_: Time range picker, global filter
+
+**Live call list** (调用记录):
+会话或上游卡片及详情 scoped 尾部按调用开始时间倒序合并的 **In-flight request** 与 **Terminal record** 列表；在途行不占终态条数上限，不因优先显示而被置顶。
+_Avoid_: Recent calls, call slots, activity list
+
+**Pending terminal** (等待终态):
+**In-flight request** 从 **Active snapshot** 消失、但 **Terminal record** 尚未到达时的短暂状态；保留最后已知阶段，随后才变为 **Unknown state**。
+_Avoid_: Unknown, missing, stale
+
+**Unknown state** (状态未知):
+在途记录消失且宽限内没有终态记录时的状态；不是活跃请求，不计入在途数。
+_Avoid_: Missing, lost, failed
 
 **Prompt cache key**:
 下游请求携带的缓存提示键；参与**Live conversation**聚合和**Affinity key**，不含正文。显式键缺失时，OMP 的 `X-Session-Id` 作为最后回退。两条路径都去除首尾空白、把空串归一化为缺失并截断到 256 字符，使用同一归一化值。
@@ -861,7 +885,7 @@ _Avoid_: Finished row, completed event
 _Avoid_: Filter, log mode
 
 **Paused live records** (暂停实时记录):
-**Live records** 的视图状态：行集合冻结，不出现新行；已有**In-flight request**仍更新阶段与耗时，终态后原地变成**Terminal record**；消失且无终态的行显示“状态未知”并保留到恢复；仅因视图筛选不可见的行不标记“状态未知”。恢复后回到实时流。
+**Live records** 的视图状态：行集合冻结，不出现新行；已有**In-flight request**仍更新阶段与耗时，终态后原地变成**Terminal record**；消失且无终态的行先显示**Pending terminal**，随后显示**Unknown state**并保留到恢复；仅因视图筛选不可见的行不标记“状态未知”。恢复后回到实时流。
 _Avoid_: Frozen list, stopped stream
 
 **Live render tick** (实时渲染节拍):

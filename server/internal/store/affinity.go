@@ -152,13 +152,15 @@ func AffinityFingerprint(downstreamID, prompt string) string {
 }
 
 func affinityPair(downstreamID, prompt string) (AffinityKey, error) {
-	if _, e := uuid.Parse(downstreamID); e != nil {
+	parsed, e := uuid.Parse(downstreamID)
+	if e != nil {
 		return AffinityKey{}, ErrNotFound
 	}
-	if n := len([]rune(prompt)); n < 1 || n > 256 {
-		return AffinityKey{}, &FieldError{Path: "prompt_cache_key", Reason: "must contain 1 to 256 characters", Kind: ErrReference}
+	normalized := usage.NormalizePromptCacheKey(&prompt)
+	if normalized == nil {
+		return AffinityKey{}, &FieldError{Path: "prompt_cache_key", Reason: "must contain 1 to 256 characters without NUL", Kind: ErrReference}
 	}
-	return AffinityKey{DownstreamKeyID: downstreamID, PromptCacheKey: prompt}, nil
+	return AffinityKey{DownstreamKeyID: parsed.String(), PromptCacheKey: *normalized}, nil
 }
 
 func affinityUpstreamID(id string) (string, error) {

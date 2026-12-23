@@ -9,6 +9,7 @@ import { useLive, useLiveTopic } from "./context";
 import type { ActiveRecord, LiveRecord } from "./contract";
 import { displayBytes, phaseMeta } from "./format";
 import { activeElapsedMs } from "./records-stream";
+import { inflightStatus, type UnknownTracker } from "./use-unknown-since";
 
 function Fact({ label, children }: { label: string; children: ReactNode }) {
   const empty = children == null || children === "";
@@ -30,6 +31,7 @@ export function InflightRecordDrawer({
   requestId,
   fallback,
   keyName,
+  tracker,
   onClose,
   onRestoreFocus,
   onOpenTerminal,
@@ -37,6 +39,7 @@ export function InflightRecordDrawer({
   requestId: string;
   fallback: ActiveRecord;
   keyName?: string | null;
+  tracker: UnknownTracker;
   onClose: () => void;
   onRestoreFocus: () => void;
   onOpenTerminal: (record: LiveRecord) => void;
@@ -44,9 +47,11 @@ export function InflightRecordDrawer({
   const state = useLive();
   const active = useLiveTopic("live.active");
   const records = useLiveTopic("live.records");
-  const activeRecord = active.payload?.records.find((record) => record.request_id === requestId);
+  const activeRecords = active.payload?.records ?? [];
+  const activeRecord = activeRecords.find((record) => record.request_id === requestId);
   const terminal =
     records.payload?.records.find((record) => record.request_id === requestId) ?? null;
+  const missing = !terminal && active.payload !== undefined && !activeRecord;
   const current = activeRecord ?? fallback;
   const unknown =
     !terminal && active.payload !== undefined && (!activeRecord || activeRecord.unknown === true);
@@ -62,7 +67,9 @@ export function InflightRecordDrawer({
       {outcomeLabels[terminal.outcome] ?? "未知状态"}
     </StatusBadge>
   ) : unknown ? (
-    <StatusBadge tone="warning">状态未知</StatusBadge>
+    <StatusBadge tone="warning">
+      {inflightStatus(missing ? { ...fallback, unknown: true } : current, tracker).label}
+    </StatusBadge>
   ) : (
     <StatusBadge tone="neutral">{phase}</StatusBadge>
   );

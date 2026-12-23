@@ -181,6 +181,17 @@ type RejectionFilter struct {
 	Limit  int
 }
 
+// RouteRejectionRetention is the configured raw retention window for route
+// rejections. The HTTP reader uses the same bound as the prune pass so an
+// `all` query cannot silently stop at a hard-coded seven days.
+func (s *Store) RouteRejectionRetention() time.Duration {
+	days := s.RouteRejectionRetentionDays
+	if days < 1 || days > 3650 {
+		days = 7
+	}
+	return time.Duration(days) * 24 * time.Hour
+}
+
 // RouteTraces returns recorded attempts grouped by terminal request. Only
 // requests with at least one recorded attempt appear; missing traces stay a
 // separate state instead of being invented from current configuration.

@@ -180,6 +180,26 @@ describe("paused stream", () => {
     expect(paused.newCount).toBe(0);
   });
 
+  it("keeps distinct terminal events sharing a request id while paused", () => {
+    const first = mergeStreamRows(
+      [],
+      [terminal(0, "req-0"), terminal(1, "req-0")],
+      emptyRecordFilters,
+      { terminalOnly: false },
+    );
+    const frozen = freezeStream(first.rows);
+    const next = mergeStreamRows(
+      [],
+      [terminal(0, "req-0"), terminal(1, "req-0")],
+      emptyRecordFilters,
+      { terminalOnly: false },
+    );
+    const paused = updateFrozenStream(frozen, next.rows);
+    expect(
+      paused.rows.map((row) => (row.kind === "terminal" ? row.record.event_id : null)),
+    ).toEqual(["event-0", "event-1"]);
+  });
+
   it("keeps the terminal promotion after the terminal record leaves the next snapshot", () => {
     const first = mergeStreamRows([active("req-0")], [], emptyRecordFilters, {
       terminalOnly: false,

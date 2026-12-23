@@ -78,7 +78,6 @@ function walk(
       records,
       conversations,
       capturedAt: CAPTURED_AT,
-      dayStart: CAPTURED_MS - 86_400_000,
     });
     const rows: Array<UpstreamDetailModel | UpstreamDetailConversation> =
       section === "models" ? (payload.models ?? []) : (payload.conversations ?? []);
@@ -125,8 +124,8 @@ describe("demo upstream detail aggregate", () => {
       resolved_model: "demo-model-member",
       prompt_cache_key: null,
     });
-    // A model only that unbound call ever named is not one of the upstream's
-    // models, so production renders no row for it at all.
+    // A model only that unbound call named is still a landed model of this
+    // upstream, so it gets its own row like production's model page.
     const orphanModel = liveRecord(3, {
       resolved_model: "demo-model-orphan",
       prompt_cache_key: null,
@@ -136,11 +135,11 @@ describe("demo upstream detail aggregate", () => {
       records: [member, orphanOfMember, orphanModel],
       conversations: [conversationWith(member, [{ model: "demo-model-member" }])],
       capturedAt: CAPTURED_AT,
-      dayStart: CAPTURED_MS - 86_400_000,
     });
     const byModel = new Map((payload.models ?? []).map((row) => [row.model, row.requests]));
-    expect([...byModel.keys()]).toEqual(["demo-model-member"]);
+    expect([...byModel.keys()]).toEqual(["demo-model-member", "demo-model-orphan"]);
     expect(byModel.get("demo-model-member")).toBe(2);
+    expect(byModel.get("demo-model-orphan")).toBe(1);
   });
 
   it("lists a member model that never landed on the upstream", () => {
@@ -154,7 +153,6 @@ describe("demo upstream detail aggregate", () => {
       records: [served],
       conversations: [conversation],
       capturedAt: CAPTURED_AT,
-      dayStart: CAPTURED_MS - 86_400_000,
     });
     expect((payload.models ?? []).map((row) => row.model)).toEqual([
       "demo-model-elsewhere",
@@ -190,7 +188,6 @@ describe("demo upstream detail aggregate", () => {
       records: [slow, fast],
       conversations: [conversation],
       capturedAt: CAPTURED_AT,
-      dayStart: CAPTURED_MS - 86_400_000,
     });
     const m5 = payload.metrics?.find((entry) => entry.key === conversation.key)?.m5;
     expect(m5?.ttft_p95_ms).toBe(3_837);
@@ -207,7 +204,6 @@ describe("demo upstream detail aggregate", () => {
       records: [elsewhere, onThisUpstream],
       conversations: [conversation],
       capturedAt: CAPTURED_AT,
-      dayStart: CAPTURED_MS - 86_400_000,
     });
     const row = (payload.conversations ?? []).find((entry) => entry.key === conversation.key);
     expect(row).toBeDefined();
@@ -215,5 +211,98 @@ describe("demo upstream detail aggregate", () => {
     // The conversation's own last call belongs to ELSEWHERE; reporting it here
     // would attribute another upstream's call to this one.
     expect(row?.last_at).toBeNull();
+  });
+
+  it("includes a selected-window landed conversation whose affinity targets another upstream", () => {
+    const record = liveRecord(1, { resolved_model: "demo-model-landed" });
+    const conversation = conversationWith(record, [
+      { model: "demo-model-landed", target: ELSEWHERE },
+    ]);
+    const payload = upstreamDetailPage({
+      params: { upstream_id: UPSTREAM, section: "conversations", limit: 20 },
+      records: [record],
+      conversations: [conversation],
+      capturedAt: CAPTURED_AT,
+    });
+    expect(payload.conversations?.map((row) => row.key)).toContain(conversation.key);
+    expect(payload.conversations?.find((row) => row.key === conversation.key)?.requests).toBe(1);
+    const models = upstreamDetailPage({
+      params: { upstream_id: UPSTREAM, section: "models", limit: 20 },
+      records: [record],
+      conversations: [conversation],
+      capturedAt: CAPTURED_AT,
+    });
+    expect(models.models?.map((row) => row.model)).toContain("demo-model-landed");
+  });
+
+  it("includes a landed conversation whose downstream key is null", () => {
+    const record = liveRecord(1, {
+      downstream_key_id: null,
+      prompt_cache_key: "demo-null-downstream",
+    });
+    const payload = upstreamDetailPage({
+      params: { upstream_id: UPSTREAM, section: "conversations", limit: 20 },
+      records: [record],
+      conversations: [],
+      capturedAt: CAPTURED_AT,
+    });
+    const row = payload.conversations?.find((entry) => entry.key === "none|demo-null-downstream");
+    expect(row).toBeDefined();
+    expect(row?.downstream_key_id).toBeNull();
+    expect(row?.requests).toBe(1);
+  });
+
+  it("includes the newest fixture record in the captured-at snapshot", () => {
+    const state = createDemoState("live");
+    const [record] = demoLiveRecords(state, CAPTURED_MS, 1, 0, "fast");
+    const target: LiveRecord = {
+      ...record,
+      upstream_id: UPSTREAM,
+      upstream_name: "演示上游",
+      downstream_key_id: "demo-key",
+      prompt_cache_key: "demo-newest",
+      requested_model: "demo-newest-model",
+      resolved_model: "demo-newest-model",
+      outcome: "success",
+    };
+    const payload = upstreamDetailPage({
+      params: { upstream_id: UPSTREAM, section: "models", limit: 20 },
+      records: [target],
+      conversations: [],
+      capturedAt: CAPTURED_AT,
+    });
+    expect(payload.models?.find((row) => row.model === "demo-newest-model")?.requests).toBe(1);
+  });
+
+  it("uses the selected window for row totals and window metrics", () => {
+    const recent = liveRecord(1, { ttft_ms: 100, duration_ms: 500 });
+    const older = liveRecord(2, {
+      prompt_cache_key: recent.prompt_cache_key,
+      occurred_at: new Date(CAPTURED_MS - 2 * 3_600_000).toISOString(),
+      ttft_ms: 900,
+      duration_ms: 1_500,
+    });
+    const conversation = conversationWith(recent, [{ model: "demo-model-window" }]);
+    const base = {
+      upstream_id: UPSTREAM,
+      section: "conversations" as const,
+      limit: 20,
+    };
+    const five = upstreamDetailPage({
+      params: { ...base, window: "5m" },
+      records: [recent, older],
+      conversations: [conversation],
+      capturedAt: CAPTURED_AT,
+    });
+    const day = upstreamDetailPage({
+      params: { ...base, window: "24h" },
+      records: [recent, older],
+      conversations: [conversation],
+      capturedAt: CAPTURED_AT,
+    });
+    expect(five.conversations?.[0]?.requests).toBe(1);
+    expect(day.conversations?.[0]?.requests).toBe(2);
+    expect(five.metrics?.[0]?.window.ttft_avg_ms).toBe(100);
+    expect(day.metrics?.[0]?.window.ttft_avg_ms).toBe(500);
   });
 });

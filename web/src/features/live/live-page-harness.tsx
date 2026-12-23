@@ -16,9 +16,15 @@ export function basePayloads(): Partial<Record<LiveTopicName, unknown>> {
   // One tick feeds both topics, so their `captured_at` must agree
   // (contracts/live-events.md:43).
   const capturedAt = new Date().toISOString();
+  const now = Date.now();
   return {
     "live.summary": {
-      range: "today",
+      window: "24h",
+      timezone: "Asia/Shanghai",
+      bounds: {
+        from: new Date(now - 24 * 60 * 60 * 1000).toISOString(),
+        to: new Date(now).toISOString(),
+      },
       totals: {
         requests: 1840,
         success_requests: 1760,
@@ -78,7 +84,7 @@ export function basePayloads(): Partial<Record<LiveTopicName, unknown>> {
           first_at: new Date(Date.now() - 60_000).toISOString(),
           last_at: new Date().toISOString(),
           recent: [record(0)],
-          sparkline: [{ bucket: new Date().toISOString(), requests: 2 }],
+          sparkline: [],
           affinity: [
             {
               model: "atlas-1",
@@ -283,8 +289,22 @@ export function basePayloads(): Partial<Record<LiveTopicName, unknown>> {
     },
     "live.timeseries": {
       metric: "requests",
-      points: Array.from({ length: 24 * 6 }, (_, index) => ({
-        bucket: new Date(Date.now() - (24 * 6 - index) * 10 * 60_000).toISOString(),
+      window: "24h",
+      interval: "1h",
+      points: Array.from({ length: 24 }, (_, index) => ({
+        bucket: new Date(now - (24 - index) * 60 * 60_000).toISOString(),
+        requests: 10 + (index % 7),
+        total_tokens: 4_200 + index,
+        cost_usd: 0.01,
+        upload_bytes: 20_480,
+        download_bytes: 819_200,
+      })),
+    },
+    "live.heatmap": {
+      metric: "requests",
+      interval: "5m",
+      points: Array.from({ length: 7 * 24 * 12 }, (_, index) => ({
+        bucket: new Date(now - (7 * 24 * 12 - index) * 5 * 60_000).toISOString(),
         requests: 10 + (index % 7),
         total_tokens: 4_200 + index,
         cost_usd: 0.01,

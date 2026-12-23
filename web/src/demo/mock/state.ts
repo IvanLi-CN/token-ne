@@ -23,6 +23,7 @@ export function createDemoState(
     mutations: [],
     bootAt,
     nextFixtureSequence: FIXTURE_SEQUENCE_START,
+    liveRecordTimes: new Map(),
     dataVersion: 0,
     ...buildFixtures(bootAt, scene, share, preset),
   };
@@ -32,6 +33,7 @@ export function createDemoState(
 export function rebuildDemoData(state: DemoState): void {
   const dataVersion = state.dataVersion + 1;
   Object.assign(state, buildFixtures(Date.now(), state.scene, state.share, state.preset));
+  state.liveRecordTimes = new Map();
   state.dataVersion = dataVersion;
   state.admin = adminUser(state.share.persona);
 }
