@@ -230,9 +230,6 @@ func (h *Hub) buildUpstreamDetailConversations(ctx context.Context, p UpstreamDe
 	out.WindowTruncated = out.WindowTruncated || moreWindow
 	byKey := make(map[string]store.UpstreamConversationRow, len(rows))
 	for _, row := range rows {
-		if row.DownstreamKeyID == "" {
-			continue
-		}
 		rawPrompt := row.PromptCacheKey
 		prompt, ok := normalizedPromptKey(&rawPrompt)
 		if !ok {
@@ -254,9 +251,7 @@ func (h *Hub) buildUpstreamDetailConversations(ctx context.Context, p UpstreamDe
 	for key, row := range byKey {
 		member := memberByKey[key]
 		member.key, member.downstream, member.prompt = key, row.DownstreamKeyID, row.PromptCacheKey
-		if len(member.models) == 0 {
-			member.models = row.Models
-		}
+		member.models = mergeStrings(member.models, row.Models)
 		memberByKey[key] = member
 	}
 	members := make([]upstreamDetailMember, 0, len(memberByKey))
@@ -285,14 +280,15 @@ func (h *Hub) buildUpstreamDetailConversations(ctx context.Context, p UpstreamDe
 		downstream, prompt := member.downstream, member.prompt
 		row, ok := byKey[member.key]
 		models := member.models
-		if len(models) == 0 && ok {
-			models = row.Models
-		}
 		if models == nil {
 			models = []string{}
 		}
+		var downstreamKeyID *string
+		if downstream != "" {
+			downstreamKeyID = &downstream
+		}
 		conversation := UpstreamDetailConversation{
-			Key: member.key, DownstreamKeyID: &downstream, PromptCacheKey: &prompt, Models: models,
+			Key: member.key, DownstreamKeyID: downstreamKeyID, PromptCacheKey: &prompt, Models: models,
 		}
 		if ok {
 			conversation.Requests = row.Requests

@@ -52,6 +52,7 @@ type fakeQueries struct {
 	err            error
 
 	conversationUsage      []store.LiveUpstreamConversationUsage
+	conversationPageModels map[string][]string
 	modelUsage             []store.LiveUpstreamModelUsage
 	conversations          []store.Conversation
 	conversationFilter     store.ConversationFilter
@@ -123,6 +124,12 @@ func (f *fakeQueries) LiveUpstreamLatency5m(_ context.Context, now time.Time) (m
 func (f *fakeQueries) LiveConversationUsage(_ context.Context, keys []store.AffinityKey, from, to, now time.Time) (map[store.AffinityKey]store.ConversationUsage, error) {
 	wanted := map[store.AffinityKey]bool{}
 	for _, k := range keys {
+		prompt := k.PromptCacheKey
+		normalized, ok := normalizedPromptKey(&prompt)
+		if !ok {
+			continue
+		}
+		k.PromptCacheKey = normalized
 		wanted[k] = true
 	}
 	out := map[store.AffinityKey]store.ConversationUsage{}
@@ -180,6 +187,12 @@ func (f *fakeQueries) LiveConversationUsage(_ context.Context, keys []store.Affi
 func (f *fakeQueries) LiveConversationRecent(_ context.Context, keys []store.AffinityKey, from, to, now time.Time, perKey int) (map[store.AffinityKey][]store.RequestSummary, error) {
 	wanted := map[store.AffinityKey]bool{}
 	for _, k := range keys {
+		prompt := k.PromptCacheKey
+		normalized, ok := normalizedPromptKey(&prompt)
+		if !ok {
+			continue
+		}
+		k.PromptCacheKey = normalized
 		wanted[k] = true
 	}
 	out := map[store.AffinityKey][]store.RequestSummary{}
@@ -229,6 +242,7 @@ func (f *fakeQueries) LiveUpstreamConversationPage(_ context.Context, upstreamID
 		}
 		rows = append(rows, store.UpstreamConversationRow{
 			DownstreamKeyID: u.DownstreamKeyID, PromptCacheKey: u.PromptCacheKey,
+			Models:   f.conversationPageModels[key],
 			Requests: u.Requests, SuccessRequests: u.SuccessRequests, FailureRequests: u.FailureRequests,
 			TotalTokens: u.TotalTokens, CachedInputTokens: u.CachedInputTokens,
 			CostUSD: u.CostUSD, LastOccurredAt: u.LastAt,
@@ -2838,6 +2852,62 @@ func TestUpstreamDetailNormalizesConversationPromptKeys(t *testing.T) {
 	}
 	checkUpstreamDetailWindow(t, "normalized m5", out.Metrics[0].M5, 120.5)
 	checkUpstreamDetailWindow(t, "normalized window", out.Metrics[0].Window, 130.5)
+}
+
+func TestUpstreamDetailIncludesPromptOnlyConversation(t *testing.T) {
+	now := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
+	const upA = "0193f0c2-7b1a-7c3e-9f00-0000000000a1"
+	lastAt := now.Add(-2 * time.Minute)
+	f := &fakeQueries{
+		conversationUsage:      []store.LiveUpstreamConversationUsage{upstreamDetailConversationUsage("", "p-only", 2, lastAt)},
+		conversationPageModels: map[string][]string{"ck::p-only": {"m1"}},
+	}
+	h := NewHub(Options{Queries: f, Now: func() time.Time { return now }})
+	payload, err := h.buildUpstreamDetail(context.Background(), UpstreamDetailParams{UpstreamID: upA, Section: "conversations", Limit: 50}, ActivePayload{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := payload.(UpstreamDetailPayload)
+	if len(out.Conversations) != 1 {
+		t.Fatalf("conversations = %d, want 1", len(out.Conversations))
+	}
+	row := out.Conversations[0]
+	if row.Key != "ck::p-only" || row.DownstreamKeyID != nil || row.PromptCacheKey == nil || *row.PromptCacheKey != "p-only" {
+		t.Fatalf("prompt-only conversation = %+v", row)
+	}
+	if row.Requests != 2 || strings.Join(row.Models, ",") != "m1" {
+		t.Fatalf("prompt-only counters = %+v", row)
+	}
+	if len(f.detailKeys) != 1 || f.detailKeys[0].DownstreamKeyID != "" || f.detailKeys[0].PromptCacheKey != "p-only" {
+		t.Fatalf("prompt-only latency keys = %+v", f.detailKeys)
+	}
+}
+
+func TestUpstreamDetailMergesSnapshotAndWindowModels(t *testing.T) {
+	now := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
+	const upA = "0193f0c2-7b1a-7c3e-9f00-0000000000a1"
+	lastAt := now.Add(-2 * time.Minute)
+	f := &fakeQueries{
+		events:    []store.LiveEvent{upstreamDetailEvent(now, "d1", "p1", "m1", upA, "exact", new(upA))},
+		upstreams: []store.Upstream{{ID: upA, Name: "up-a"}},
+		affinity: map[store.AffinityKey]store.AffinitySnapshotKey{
+			{DownstreamKeyID: "d1", PromptCacheKey: "p1"}: {Exacts: []store.AffinityBinding{upstreamDetailBinding("m1", upA)}},
+		},
+		conversationUsage:      []store.LiveUpstreamConversationUsage{upstreamDetailConversationUsage("d1", "p1", 2, lastAt)},
+		conversationPageModels: map[string][]string{"ck:d1:p1": {"m2"}},
+	}
+	h := NewHub(Options{Queries: f, Now: func() time.Time { return now }})
+	payload, err := h.buildUpstreamDetail(context.Background(), UpstreamDetailParams{UpstreamID: upA, Section: "conversations", Limit: 50}, ActivePayload{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := payload.(UpstreamDetailPayload)
+	if len(out.Conversations) != 1 {
+		t.Fatalf("conversations = %d, want 1", len(out.Conversations))
+	}
+	if got := strings.Join(out.Conversations[0].Models, ","); got != "m1,m2" {
+		t.Fatalf("merged models = %q, want m1,m2", got)
+	}
 }
 
 // Both sections page independently with an opaque cursor over their stable

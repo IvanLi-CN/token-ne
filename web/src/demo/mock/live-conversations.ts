@@ -62,11 +62,14 @@ export function makeConversations(
       fallbackTimes.length > 0
         ? new Date(Math.max(...fallbackTimes)).toISOString()
         : new Date(now).toISOString();
+    const modelRows = [...stats, ...active];
     conversations.push({
       key,
       downstream_key_id: first.downstream_key_id ?? null,
       prompt_cache_key: first.prompt_cache_key ?? null,
-      models: [...new Set(stats.map((row) => row.resolved_model ?? row.requested_model ?? "—"))],
+      models: [
+        ...new Set(modelRows.map((row) => row.resolved_model ?? row.requested_model ?? "—")),
+      ],
       // A demo bind / clear / reset lives in the transport's affinity memory;
       // the frame reads it through the same key, or the card would show the plan
       // the just-written epoch already replaced.
@@ -74,6 +77,7 @@ export function makeConversations(
         rows,
         state,
         rememberedAffinity(state, first.downstream_key_id, first.prompt_cache_key),
+        active,
       ),
       requests: stats.length,
       success_requests: success.length,

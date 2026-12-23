@@ -329,6 +329,7 @@
 
 - 上游详情 MUST 是可由 URL 直接打开的页面，路径 `/upstreams/:id/:tab`，并 MUST 支持“对话 / 模型 / 记录 / 路由 / 设置”五个 URL 可寻址的分区；裸 `/upstreams/:id` MUST 重定向到 `conversations`，旧 `/live/upstreams/:id?section=` MUST 重定向到对应分区，设置分区与旧 `/upstreams/:id/edit` 的重定向由 [`../navigation-ia/SPEC.md`](../navigation-ia/SPEC.md) 约束。
 - 对话与模型列表 MUST 锚定该上游，成员由所选 **Live statistics window** 内有落地调用的会话/模型并合并工作集内仍绑定该上游的会话组成（默认 `24h`），来自用量 rollup 与原始事件；对话列表 MUST 一行一个会话并在模型列展示该会话涉及模型；模型列表 MUST 一行一个模型；两者 MUST 使用虚拟列表，并各自独立游标分页（topic 参数 `section=conversations|models`，`limit` 20/50/100）。
+- 对话行的模型列 MUST 合并工作集快照与所选窗口内该会话落地到该上游的模型，不得只取其中一侧；`downstream_key_id` 可空（仅 prompt-key 的会话在原始保留期内可进入列表，因无亲和键不提供详情链接），原始事件分支不得丢弃这类会话。
 - 上游详情 MUST 提供独立 **Live window selector**，默认 `24h`；切换窗口 MUST 更新表格成员、行统计与指标矩阵的“所选窗口”列。
 - 对话/模型行的聚合与指标 MUST 只统计实际落到该上游的调用（`usage_events.upstream_id = :id`），MUST NOT 统计该会话切换到其他上游的调用；绑定到该上游但本窗口没有实际调用的会话 MAY 出现，指标 MUST 显示 0 或“—”，MUST NOT 伪造用量。`touched_requests` 是只读请求计数，可包含在本上游尝试后转出的请求；它 MUST NOT 计入 `requests`、Token、费用或延迟聚合，MUST NOT 改变落地口径。
 - 对话/模型行 MUST 展示所选窗口的请求数（对话行含成功/失败）、Token 总量与 **Cache hit rate**（paired 口径，未知 `—`）、成本与最近调用；对话行 MAY 展示所选窗口首末调用。

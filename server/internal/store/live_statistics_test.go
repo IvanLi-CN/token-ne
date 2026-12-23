@@ -27,3 +27,16 @@ func TestRawBoundaryEnd(t *testing.T) {
 		})
 	}
 }
+
+func TestAffinityKeyArraysNormalizesPromptKeys(t *testing.T) {
+	downstream, prompts, nullPrompts := affinityKeyArrays([]AffinityKey{
+		{DownstreamKeyID: "d1", PromptCacheKey: "  p1  "},
+		{DownstreamKeyID: "", PromptCacheKey: " p2 "},
+	})
+	if len(downstream) != 1 || downstream[0] != "d1" || prompts[0] != "p1" {
+		t.Fatalf("downstream = %v, prompts = %v", downstream, prompts)
+	}
+	if len(nullPrompts) != 1 || nullPrompts[0] != "p2" {
+		t.Fatalf("null prompts = %v", nullPrompts)
+	}
+}

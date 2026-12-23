@@ -165,4 +165,21 @@ values($1::uuid,$2,$3,'test','test',null,$4::uuid,'/v1/chat/completions',$5,$5,$
 	if got := len(recent[key]); got != 1 {
 		t.Fatalf("prompt-only recent rows = %d, want 1", got)
 	}
+	rows, more, err := s.LiveUpstreamConversationPage(ctx, upstream, now.Add(-5*time.Minute), now, now, "", "", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if more {
+		t.Fatal("prompt-only upstream page unexpectedly truncated")
+	}
+	found := false
+	for _, row := range rows {
+		if row.DownstreamKeyID == "" && row.PromptCacheKey == prompt && row.Requests == 1 {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("prompt-only upstream conversation rows = %+v", rows)
+	}
 }

@@ -12,3 +12,13 @@ func TestAffinityPairCanonicalizesDownstreamUUID(t *testing.T) {
 		t.Fatalf("affinityPair = %+v", key)
 	}
 }
+
+func TestAffinityPairNormalizesPromptKey(t *testing.T) {
+	key, err := affinityPair("0193f0c2-7b1a-7c3e-9f00-0000000000a1", "  prompt  ")
+	if err != nil {
+		t.Fatalf("affinityPair error = %v", err)
+	}
+	if key.PromptCacheKey != "prompt" {
+		t.Fatalf("prompt key = %q, want %q", key.PromptCacheKey, "prompt")
+	}
+}

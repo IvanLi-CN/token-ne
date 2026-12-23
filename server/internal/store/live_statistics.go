@@ -85,12 +85,18 @@ func affinityKeyArrays(keys []AffinityKey) ([]string, []string, []string) {
 	prompts := make([]string, 0, len(keys))
 	nullPrompts := make([]string, 0, len(keys))
 	for _, key := range keys {
+		prompt := key.PromptCacheKey
+		normalized := usage.NormalizePromptCacheKey(&prompt)
+		if normalized == nil {
+			continue
+		}
+		prompt = *normalized
 		if key.DownstreamKeyID == "" {
-			nullPrompts = append(nullPrompts, key.PromptCacheKey)
+			nullPrompts = append(nullPrompts, prompt)
 			continue
 		}
 		downstream = append(downstream, key.DownstreamKeyID)
-		prompts = append(prompts, key.PromptCacheKey)
+		prompts = append(prompts, prompt)
 	}
 	return downstream, prompts, nullPrompts
 }
@@ -526,11 +532,11 @@ raw as (
  where e.source = 'gateway' and e.upstream_id = $1::uuid
   and e.occurred_at >= $2 and e.occurred_at < $3
   and (e.occurred_at >= $4 or e.occurred_at < least($8, $4))
-  and e.downstream_key_id is not null and e.prompt_cache_key is not null
+  and e.prompt_cache_key is not null
  group by 1,2
 ),
 combined as (
- select coalesce(r.downstream_key_id, w.downstream_key_id)::text as downstream_key_id,
+ select coalesce(coalesce(r.downstream_key_id, w.downstream_key_id)::text, '') as downstream_key_id,
   coalesce(r.prompt_cache_key, w.prompt_cache_key) as prompt_cache_key,
   array(select distinct x from unnest(coalesce(rm.models,'{}'::text[]) || coalesce(w.models,'{}'::text[])) as x order by x) as models,
   coalesce(r.requests,0) + coalesce(w.requests,0) as requests,
@@ -545,17 +551,17 @@ combined as (
   least(r.first_occurred_at, w.first_occurred_at) as first_occurred_at,
   greatest(r.last_occurred_at, w.last_occurred_at) as last_occurred_at
  from rollup r
- full outer join raw w on r.downstream_key_id = w.downstream_key_id and r.prompt_cache_key = w.prompt_cache_key
- left join rollup_models rm on rm.downstream_key_id = coalesce(r.downstream_key_id, w.downstream_key_id)
+ full outer join raw w on r.downstream_key_id is not distinct from w.downstream_key_id and r.prompt_cache_key = w.prompt_cache_key
+ left join rollup_models rm on rm.downstream_key_id is not distinct from coalesce(r.downstream_key_id, w.downstream_key_id)
   and rm.prompt_cache_key = coalesce(r.prompt_cache_key, w.prompt_cache_key)
 )
 select downstream_key_id, prompt_cache_key, models, requests, success_requests, failure_requests,
  total_tokens, cached_input_tokens, cached_input_tokens_paired, input_tokens_paired,
  cost_usd, cost_known_requests, first_occurred_at, last_occurred_at
 from combined
-where ($5::uuid is null or (downstream_key_id::uuid, prompt_cache_key) > ($5::uuid, $6::text))
+where ($6::text = '' or (downstream_key_id, prompt_cache_key) > ($5::text, $6::text))
 order by downstream_key_id, prompt_cache_key
-limit $7`, upstreamID, from, to, cutoff, nullableUUID(afterDownstream), afterPrompt, limit+1, boundaryEnd)
+limit $7`, upstreamID, from, to, cutoff, afterDownstream, afterPrompt, limit+1, boundaryEnd)
 	if err != nil {
 		return nil, false, err
 	}
@@ -675,13 +681,6 @@ limit $6`, upstreamID, from, to, cutoff, afterModel, limit+1, boundaryEnd)
 		out = out[:limit]
 	}
 	return out, hasMore, nil
-}
-
-func nullableUUID(value string) *string {
-	if value == "" {
-		return nil
-	}
-	return &value
 }
 
 // UpstreamLatencyPair is one upstream-detail row's fixed five-minute window

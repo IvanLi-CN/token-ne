@@ -80,9 +80,12 @@ export function demoLiveRecords(
     // read may have cached pooled request times for the same id minutes or
     // hours ago, and reusing those would drop the live record out of the
     // five-minute working set.
-    const presetTime = preset && preset !== "empty" ? iso(now - index * 6_000) : null;
+    const presetTime = preset && preset !== "empty" ? iso(now - (index + 1) * 6_000) : null;
     const occurredAt =
-      presetTime ?? recordTimes.get(recordId) ?? request?.occurred_at ?? iso(now - index * 6_000);
+      presetTime ??
+      recordTimes.get(recordId) ??
+      request?.occurred_at ??
+      iso(now - (index + 1) * 6_000);
     recordTimes.set(recordId, occurredAt);
     const outcome = outcomes[index % outcomes.length];
     const model = models[index % models.length];

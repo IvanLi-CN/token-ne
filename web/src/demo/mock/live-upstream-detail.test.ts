@@ -252,6 +252,28 @@ describe("demo upstream detail aggregate", () => {
     expect(row?.requests).toBe(1);
   });
 
+  it("includes the newest fixture record in the captured-at snapshot", () => {
+    const state = createDemoState("live");
+    const [record] = demoLiveRecords(state, CAPTURED_MS, 1, 0, "fast");
+    const target: LiveRecord = {
+      ...record,
+      upstream_id: UPSTREAM,
+      upstream_name: "演示上游",
+      downstream_key_id: "demo-key",
+      prompt_cache_key: "demo-newest",
+      requested_model: "demo-newest-model",
+      resolved_model: "demo-newest-model",
+      outcome: "success",
+    };
+    const payload = upstreamDetailPage({
+      params: { upstream_id: UPSTREAM, section: "models", limit: 20 },
+      records: [target],
+      conversations: [],
+      capturedAt: CAPTURED_AT,
+    });
+    expect(payload.models?.find((row) => row.model === "demo-newest-model")?.requests).toBe(1);
+  });
+
   it("uses the selected window for row totals and window metrics", () => {
     const recent = liveRecord(1, { ttft_ms: 100, duration_ms: 500 });
     const older = liveRecord(2, {
