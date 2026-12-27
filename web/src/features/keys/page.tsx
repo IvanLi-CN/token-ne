@@ -1,6 +1,13 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
-import { Button, ErrorState, PageTitle, Spinner, StatusBadge } from "../../components/primitives";
+import {
+  Alert,
+  Button,
+  ErrorState,
+  PageTitle,
+  Spinner,
+  StatusBadge,
+} from "../../components/primitives";
 import { modelRoutesApi } from "../../lib/api";
 import { queryKeys } from "../../lib/query-client";
 import { modelsApi } from "../models/api";
@@ -109,15 +116,32 @@ function KeyEditor({
               onRetry={() => void models.refetch()}
             />
           ) : (
-            <ModelSelect
-              models={models.data}
-              routes={routes.data ?? []}
-              value={allowed}
-              onChange={(next) => {
-                setAllowed(next);
-                setDirty(true);
-              }}
-            />
+            <>
+              {routes.isPending ? (
+                <Spinner label="正在加载模型路由提示" />
+              ) : routes.isError ? (
+                <Alert
+                  tone="warning"
+                  title="模型路由加载失败"
+                  actions={
+                    <Button variant="secondary" onClick={() => void routes.refetch()}>
+                      重试
+                    </Button>
+                  }
+                >
+                  {errorMessage(routes.error) ?? "模型路由加载失败"}
+                </Alert>
+              ) : null}
+              <ModelSelect
+                models={models.data}
+                routes={routes.data ?? []}
+                value={allowed}
+                onChange={(next) => {
+                  setAllowed(next);
+                  setDirty(true);
+                }}
+              />
+            </>
           )}
         </fieldset>
         <FormError error={error} />

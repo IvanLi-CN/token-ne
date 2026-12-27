@@ -175,4 +175,50 @@ describe("downstream keys", () => {
       allowed_models: ["deepseek-v4.1-flash"],
     });
   });
+
+  it("marks a redirected model whose route target is unavailable", async () => {
+    const shadowed = { ...model, model_id: "deepseek-v4.1-flash" };
+    const target = { ...model, model_id: "deepseek-v4.1-flash-1214", enabled: false };
+    mock((url) =>
+      url === "/api/models"
+        ? response({ data: [shadowed, target] })
+        : url === "/api/model-routes"
+          ? response({
+              data: [
+                {
+                  id: "route-1",
+                  pattern: "deepseek-v4.1-flash",
+                  match_type: "exact",
+                  target_model_id: "deepseek-v4.1-flash-1214",
+                  upstream_id: null,
+                  position: 0,
+                  enabled: true,
+                  description: null,
+                  created_at: model.created_at,
+                  updated_at: model.updated_at,
+                },
+              ],
+            })
+          : undefined,
+    );
+    mount(KeysPage);
+    fireEvent.click(await screen.findByRole("button", { name: "创建 Key" }));
+    expect(
+      await screen.findByLabelText("deepseek-v4.1-flash（模型路由指向不可用的模型）"),
+    ).toBeTruthy();
+  });
+
+  it("surfaces a model route load failure without blocking key editing", async () => {
+    mock((url) =>
+      url === "/api/model-routes"
+        ? response({ error: { code: "internal_error", message: "模型路由服务不可用" } }, 500)
+        : undefined,
+    );
+    mount(KeysPage);
+    fireEvent.click(await screen.findByRole("button", { name: "创建 Key" }));
+    expect(await screen.findByText("模型路由加载失败")).toBeTruthy();
+    expect(screen.getByText("模型路由服务不可用")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "重试" })).toBeTruthy();
+    expect(screen.getByLabelText("所有模型（*，含未来新增模型）")).toBeTruthy();
+  });
 });

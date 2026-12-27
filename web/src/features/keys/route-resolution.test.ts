@@ -100,4 +100,30 @@ describe("resolveRequestedModel", () => {
       matchedRule: broken[0],
     });
   });
+
+  it("rejects blank and overlong requested names before matching rules", () => {
+    const catchAll = [route({ id: "catch-all", pattern: "*", match_type: "glob" })];
+    for (const requested of ["", "   ", "a".repeat(257)]) {
+      expect(resolveRequestedModel(requested, models, catchAll)).toEqual({
+        resolvedModel: null,
+        matchedRule: null,
+      });
+    }
+    const longGlob = [route({ id: "long", pattern: "a*", match_type: "glob" })];
+    expect(resolveRequestedModel("a".repeat(256), models, longGlob)).toMatchObject({
+      resolvedModel: "target",
+      matchedRule: { id: "long" },
+    });
+  });
+
+  it("lets an earlier glob win over a later exact match", () => {
+    const routes = [
+      route({ id: "glob", pattern: "oth*", match_type: "glob", position: 0 }),
+      route({ id: "exact", pattern: "other", target_model_id: "alias", position: 1 }),
+    ];
+    expect(resolveRequestedModel("other", models, routes)).toMatchObject({
+      resolvedModel: "target",
+      matchedRule: { id: "glob" },
+    });
+  });
 });

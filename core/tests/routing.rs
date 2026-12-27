@@ -834,3 +834,55 @@ fn visible_models_use_the_effective_binding_tier() {
     assert_eq!(visible.len(), 1);
     assert_eq!(visible[0].model_id, "gpt-5");
 }
+
+#[test]
+fn visible_models_follow_redirects_and_reject_unroutable_targets() {
+    let mut fixture = base();
+    fixture["config_schema_version"] = 4.into();
+    fixture["models"] = json!([
+        model("glob-source", true),
+        model("scoped-source", true),
+        model("disabled-source", true),
+        model("disabled-model", false),
+        model("target", true),
+        model("scoped-target", true),
+    ]);
+    fixture["upstreams"] = json!([
+        {"id": UPSTREAM, "name": "primary", "base_url": "https://a.example.com", "auth_style": "bearer", "api_key": "a", "enabled": true, "tier": "standard"},
+        {"id": SECOND, "name": "second", "base_url": "https://b.example.com", "auth_style": "bearer", "api_key": "b", "enabled": true, "tier": "standard"}
+    ]);
+    fixture["upstream_models"] = json!([
+        {"upstream_id": UPSTREAM, "model_id": "target", "upstream_model_id": "target-up", "enabled": true, "tier": null},
+        {"upstream_id": SECOND, "model_id": "scoped-target", "upstream_model_id": "scoped-target-up", "enabled": true, "tier": null}
+    ]);
+    let mut scoped = route("scoped-source", "exact", "scoped-target", 0, true);
+    scoped["upstream_id"] = UPSTREAM.into();
+    fixture["model_routes"] = json!([
+        route("glob-*", "glob", "target", 0, true),
+        scoped,
+        route("disabled-source", "exact", "disabled-model", 1, true)
+    ]);
+    fixture["upstream_policies"] = json!([]);
+
+    let mut config = parse(&fixture).expect("schema 4 config");
+    let visible = |config: &Config| {
+        routing::visible_models(config, &config.downstream_keys[0])
+            .into_iter()
+            .map(|m| m.model_id.clone())
+            .collect::<Vec<_>>()
+    };
+    // 通配符 Key 列出可解析到可用候选的模型；作用域锁定上游无候选、目标禁用
+    // 或模型自身禁用的 ID 均不列出。
+    assert_eq!(visible(&config), ["glob-source", "target", "scoped-target"]);
+    config.downstream_keys[0].allowed_models = vec![];
+    assert!(visible(&config).is_empty());
+    config.downstream_keys[0].allowed_models = vec![
+        "glob-source".into(),
+        "scoped-source".into(),
+        "disabled-source".into(),
+        "disabled-model".into(),
+    ];
+    assert_eq!(visible(&config), ["glob-source"]);
+    config.downstream_keys[0].allowed_models = vec!["target".into()];
+    assert_eq!(visible(&config), ["target"]);
+}
