@@ -85,7 +85,7 @@ Chat、Responses 和 Embeddings 只解释 `model`、`stream`、`stream_options`�
 - 上游绑定 `upstream_models` 决定候选。每条绑定是 `(upstream_id, upstream_model_id, model_id)`，`upstream_model_id` 原样发往上游；同一上游内 `model_id` 唯一，`upstream_model_id` 可被多条绑定复用。
 - 上游模型目录只保存上游最近一次成功发现结果；同步失败保留旧快照，stale 项不自动删除或停用绑定。
 - 目录项必须通过显式导入或绑定才会产生 Model 或能力关系；新建的 Model 和新建绑定默认不接流量，`bind_existing` 不改变已有绑定的上游模型 ID 与启用状态。
-- 模型名称先按 `upstream_id` 升序逐个尝试上游作用域的规则顺序，全部未命中再按全局作用域顺序尝试，最后按系统模型 ID 兜底；第一条命中即生效，仍无则返回 `404`。系统模型 ID 不短路路由。Key 权限按解析后的系统 `model_id` 检查。
+- 模型名称先按 `upstream_id` 升序逐个尝试上游作用域的规则顺序，全部未命中再按全局作用域顺序尝试，最后按系统模型 ID 兜底；第一条命中即生效，仍无则返回 `404`。系统模型 ID 不短路路由。Key 权限在请求名本身或解析后的系统 `model_id` 任一被允许时通过；`/v1/models` 只列出 Key 明确允许、自身 ID 能解析到已启用系统模型且该解析结果存在可路由候选的模型。
 - 路由规则只能指向系统模型，不能直接指向裸上游模型名。
 - 上游策略按全局 Model ID 使用完整字符串 Glob；deny 命中优先于 allow，未命中时使用 `default_action`，策略不创建绑定。
 - 有效名称：绑定的 `upstream_model_id`（必填），这是唯一的命名转换层；系统模型上不存在第二层映射。

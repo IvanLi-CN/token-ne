@@ -1,6 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
 import { Button, ErrorState, PageTitle, Spinner, StatusBadge } from "../../components/primitives";
+import { modelRoutesApi } from "../../lib/api";
 import { queryKeys } from "../../lib/query-client";
 import { modelsApi } from "../models/api";
 import {
@@ -30,6 +31,10 @@ function KeyEditor({
   const models = useQuery({
     queryKey: queryKeys.models,
     queryFn: ({ signal }) => modelsApi.list(signal),
+  });
+  const routes = useQuery({
+    queryKey: queryKeys.modelRoutes,
+    queryFn: ({ signal }) => modelRoutesApi.list(signal),
   });
   const [allowed, setAllowed] = useState<string[]>(item?.allowed_models ?? []);
   const [dirty, setDirty] = useState(false);
@@ -106,6 +111,7 @@ function KeyEditor({
           ) : (
             <ModelSelect
               models={models.data}
+              routes={routes.data ?? []}
               value={allowed}
               onChange={(next) => {
                 setAllowed(next);
