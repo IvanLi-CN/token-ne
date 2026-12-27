@@ -8,6 +8,12 @@ use crate::glob;
 pub fn allowed(key: &DownstreamKey, model_id: &str) -> bool {
     key.allowed_models == ["*"] || key.allowed_models.iter().any(|m| m == model_id)
 }
+/// 请求权限：Key 允许请求名本身，或允许它解析到的系统模型。
+/// 公开模型名（本身是系统模型）被名称路由改写到其他模型时，允许该名称的 Key
+/// 仍可调用它；只允许目标模型的 Key 也能通过别名调用。
+pub fn request_allowed(key: &DownstreamKey, requested: &str, resolved: &str) -> bool {
+    allowed(key, requested) || allowed(key, resolved)
+}
 pub fn lookup<'a>(config: &'a Config, id: &str) -> Option<&'a Model> {
     config.models.iter().find(|m| m.model_id == id && m.enabled)
 }
@@ -294,24 +300,24 @@ pub fn candidates_for<'a>(
     pool
 }
 
-/// `/v1/models` 只列出至少存在一个通过绑定、上游档位和承接策略的候选的模型。
+/// `/v1/models` 只列出 Key 明确允许、且按目录里的 ID 调用能通过权限、名称解析
+/// 和候选检查的模型：模型自己的 ID 必须解析到一个已启用的系统模型，且该解析
+/// 结果至少存在一个通过绑定、上游档位和承接策略的候选。
 pub fn visible_models<'a>(config: &'a Config, key: &DownstreamKey) -> Vec<&'a Model> {
     config
         .models
         .iter()
         .filter(|m| {
-            m.enabled
-                && (m.kind != ModelKind::Image || config.features.images)
-                && allowed(key, &m.model_id)
-                && config.upstream_models.iter().any(|r| {
-                    r.model_id == m.model_id
-                        && policy_allows(config, &r.upstream_id, &m.model_id)
-                        && config.upstreams.iter().any(|u| {
-                            u.id == r.upstream_id
-                                && r.effective_tier(u, config.config_schema_version).routable()
-                                && egress::routable(config, u)
-                        })
-                })
+            if !m.enabled
+                || (m.kind == ModelKind::Image && !config.features.images)
+                || !allowed(key, &m.model_id)
+            {
+                return false;
+            }
+            let Some(resolution) = resolve(config, &m.model_id) else {
+                return false;
+            };
+            !candidates(config, &resolution.model.model_id, resolution.upstream_id).is_empty()
         })
         .collect()
 }

@@ -1159,3 +1159,107 @@ async fn responses_image_tool_usage_is_recorded_separately_from_base_usage() {
     assert_eq!(event.image_output_tokens, Some(300));
     assert_eq!(event.outcome, "success");
 }
+
+#[tokio::test]
+async fn image_requests_accept_requested_name_or_resolved_target_permissions() {
+    let seen = Arc::new(Mutex::new(Vec::<String>::new()));
+    let target = serve(Router::new().route(
+        "/v1/images/generations",
+        post({
+            let seen = seen.clone();
+            move |request: Request<Body>| {
+                let seen = seen.clone();
+                async move {
+                    let bytes = to_bytes(request.into_body(), 8 << 20).await.unwrap();
+                    let body: Value = serde_json::from_slice(&bytes).unwrap();
+                    seen.lock()
+                        .unwrap()
+                        .push(body["model"].as_str().unwrap().to_owned());
+                    (
+                        StatusCode::OK,
+                        [(header::CONTENT_TYPE, "application/json")],
+                        r#"{"created":1,"data":[]}"#,
+                    )
+                }
+            }
+        }),
+    ))
+    .await;
+    let mut f = image_config(true);
+    f["features"]["model_name_routing"] = json!(true);
+    f["models"].as_array_mut().unwrap().push(json!({
+        "model_id": "gpt-image-1-1214",
+        "enabled": true,
+        "shutdown_date": null,
+        "created_at": 1764806400,
+        "billing": {
+            "input_usd_per_mtok": 1.0,
+            "cached_input_usd_per_mtok": null,
+            "output_usd_per_mtok": 2.0
+        }
+    }));
+    f["upstream_models"].as_array_mut().unwrap().push(json!({
+        "upstream_id": UPSTREAM,
+        "model_id": "gpt-image-1-1214",
+        "upstream_model_id": "gpt-image-1-1214-up",
+        "enabled": true
+    }));
+    f["model_routes"] = json!([{
+        "id": "0193f0c2-7b1a-7c3e-9f00-0000000000aa",
+        "pattern": "gpt-image-1",
+        "match_type": "exact",
+        "target_model_id": "gpt-image-1-1214",
+        "upstream_id": null,
+        "position": 0,
+        "enabled": true
+    }]);
+    f["upstreams"][0]["base_url"] = target.into();
+    f["downstream_keys"][0]["allowed_models"] = json!(["gpt-image-1"]);
+    let state = apply(&f);
+    let app = core_router(ServerState::new(state.clone(), "control".into()));
+    let generate = || {
+        request(
+            "/v1/images/generations",
+            "application/json",
+            json_body(&json!({"model": "gpt-image-1", "prompt": "draw"})),
+        )
+    };
+
+    // Key 只允许请求名时，重定向后的生图请求仍放行。
+    let response = app.clone().oneshot(generate()).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let _ = to_bytes(response.into_body(), 1 << 20).await.unwrap();
+
+    // 只允许解析目标模型时，别名请求也放行。
+    f["revision"] = 44.into();
+    f["downstream_keys"][0]["allowed_models"] = json!(["gpt-image-1-1214"]);
+    state
+        .apply(
+            &serde_json::to_vec(&f).unwrap(),
+            ConfigSource::ControlPlane,
+            None,
+        )
+        .unwrap();
+    let response = app.clone().oneshot(generate()).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let _ = to_bytes(response.into_body(), 1 << 20).await.unwrap();
+
+    // 请求名与解析目标都未授权时返回 403，且不访问上游。
+    f["revision"] = 45.into();
+    f["downstream_keys"][0]["allowed_models"] = json!(["gpt-5"]);
+    state
+        .apply(
+            &serde_json::to_vec(&f).unwrap(),
+            ConfigSource::ControlPlane,
+            None,
+        )
+        .unwrap();
+    let response = app.oneshot(generate()).await.unwrap();
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    let body = body_json(response).await;
+    assert_eq!(body["error"]["code"], "model_not_allowed");
+    assert_eq!(
+        seen.lock().unwrap().as_slice(),
+        ["gpt-image-1-1214-up", "gpt-image-1-1214-up"]
+    );
+}

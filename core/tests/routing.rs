@@ -449,7 +449,7 @@ async fn alias_requests_check_resolved_model_permissions_and_report_usage() {
             .unwrap()
     };
 
-    // 别名按解析后的全局 Model 检查权限：Key 不含 chat-fast 也放行。
+    // 别名按请求名或解析后的全局 Model 检查权限：Key 不含 chat-fast 但含目标 gpt-4o-mini，放行。
     let response = app.clone().oneshot(request("chat-fast")).await.unwrap();
     assert_eq!(response.status(), StatusCode::OK);
     let _ = to_bytes(response.into_body(), 10_000).await.unwrap();
@@ -576,6 +576,153 @@ async fn catalog_lists_only_models_with_policy_passing_candidates() {
     assert_eq!(body["error"]["code"], "no_upstream_available");
 }
 
+#[tokio::test]
+async fn allowed_request_name_survives_route_redirect_and_catalog_lists_callable_models() {
+    let seen = Arc::new(Mutex::new(Vec::<String>::new()));
+    let target = upstream(Router::new().route(
+        "/v1/chat/completions",
+        post({
+            let seen = seen.clone();
+            move |request: Request| {
+                let seen = seen.clone();
+                async move {
+                    let bytes = to_bytes(request.into_body(), 1024).await.unwrap();
+                    let body: Value = serde_json::from_slice(&bytes).unwrap();
+                    seen.lock()
+                        .unwrap()
+                        .push(body["model"].as_str().unwrap().to_owned());
+                    (
+                        StatusCode::OK,
+                        [(header::CONTENT_TYPE, "application/json")],
+                        r#"{"choices":[{"index":0,"message":{"role":"assistant","content":"ok"}}],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}"#,
+                    )
+                        .into_response()
+                }
+            }
+        }),
+    ))
+    .await;
+    let mut f = base();
+    f["config_schema_version"] = 4.into();
+    f["upstreams"][0]["base_url"] = target.into();
+    f["upstreams"][0]["tier"] = "last_resort".into();
+    f["models"] = json!([
+        model("deepseek-v4.1-flash", true),
+        model("deepseek-v4.1-flash-1214", true),
+        model("deepseek-v4.1-flash-slow", true),
+    ]);
+    f["upstream_models"] = json!([
+        {"upstream_id": UPSTREAM, "model_id": "deepseek-v4.1-flash", "upstream_model_id": "Deepseek-v4.1-flash", "enabled": true, "tier": "standard"},
+        {"upstream_id": UPSTREAM, "model_id": "deepseek-v4.1-flash-1214", "upstream_model_id": "Deepseek-v4.1-flash", "enabled": true, "tier": "standard"},
+        {"upstream_id": UPSTREAM, "model_id": "deepseek-v4.1-flash-slow", "upstream_model_id": "Deepseek-v4.1-flash", "enabled": true, "tier": "last_resort"},
+    ]);
+    f["model_routes"] = json!([route(
+        "deepseek-v4.1-flash",
+        "exact",
+        "deepseek-v4.1-flash-1214",
+        1,
+        true
+    )]);
+    // Key 允许公开名称 deepseek-v4.1-flash；全局路由把它解析到 -1214，但权限
+    // 同时接受请求名与解析结果，因此按该名称调用仍然可用。
+    f["downstream_keys"][0]["allowed_models"] =
+        json!(["deepseek-v4.1-flash", "deepseek-v4.1-flash-slow"]);
+    let state = state(&f);
+    let app = core_router(ServerState::new(state.clone(), "control".into()));
+    let list = |app: Router| async move {
+        let response = app
+            .oneshot(
+                Request::builder()
+                    .uri("/v1/models")
+                    .header("authorization", "Bearer test-key")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body: Value =
+            serde_json::from_slice(&to_bytes(response.into_body(), 10_000).await.unwrap()).unwrap();
+        body["data"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|model| model["id"].as_str().unwrap().to_owned())
+            .collect::<Vec<_>>()
+    };
+    let chat = |model: &str| {
+        Request::builder()
+            .method("POST")
+            .uri("/v1/chat/completions")
+            .header("authorization", "Bearer test-key")
+            .header("content-type", "application/json")
+            .body(Body::from(
+                json!({"model": model, "messages": [{"role": "user", "content": "hi"}]})
+                    .to_string(),
+            ))
+            .unwrap()
+    };
+    assert_eq!(
+        list(app.clone()).await,
+        ["deepseek-v4.1-flash", "deepseek-v4.1-flash-slow"]
+    );
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/v1/models/deepseek-v4.1-flash")
+                .header("authorization", "Bearer test-key")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let response = app
+        .clone()
+        .oneshot(chat("deepseek-v4.1-flash"))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let _ = to_bytes(response.into_body(), 10_000).await.unwrap();
+    // 实际发往上游的是解析目标 -1214 的绑定模型名。
+    assert_eq!(*seen.lock().unwrap(), ["Deepseek-v4.1-flash"]);
+    // 只允许目标模型时，别名请求仍按目标权限放行；目录不列未明确允许的公开名。
+    f["revision"] = 43.into();
+    f["downstream_keys"][0]["allowed_models"] =
+        json!(["deepseek-v4.1-flash-1214", "deepseek-v4.1-flash-slow"]);
+    state
+        .apply(
+            &serde_json::to_vec(&f).unwrap(),
+            ConfigSource::ControlPlane,
+            None,
+        )
+        .unwrap();
+    assert_eq!(
+        list(app.clone()).await,
+        ["deepseek-v4.1-flash-1214", "deepseek-v4.1-flash-slow"]
+    );
+    let response = app
+        .clone()
+        .oneshot(chat("deepseek-v4.1-flash"))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let _ = to_bytes(response.into_body(), 10_000).await.unwrap();
+    // 请求名与解析目标都不在 allowed_models 时仍返回 403。
+    f["revision"] = 44.into();
+    f["downstream_keys"][0]["allowed_models"] = json!(["deepseek-v4.1-flash-slow"]);
+    state
+        .apply(
+            &serde_json::to_vec(&f).unwrap(),
+            ConfigSource::ControlPlane,
+            None,
+        )
+        .unwrap();
+    let response = app.oneshot(chat("deepseek-v4.1-flash")).await.unwrap();
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+}
+
 #[test]
 fn telemetry_declares_phase_two_features() {
     let features = token_ne_core::telemetry::FEATURES;
@@ -686,4 +833,56 @@ fn visible_models_use_the_effective_binding_tier() {
     let visible = routing::visible_models(&config, &config.downstream_keys[0]);
     assert_eq!(visible.len(), 1);
     assert_eq!(visible[0].model_id, "gpt-5");
+}
+
+#[test]
+fn visible_models_follow_redirects_and_reject_unroutable_targets() {
+    let mut fixture = base();
+    fixture["config_schema_version"] = 4.into();
+    fixture["models"] = json!([
+        model("glob-source", true),
+        model("scoped-source", true),
+        model("disabled-source", true),
+        model("disabled-model", false),
+        model("target", true),
+        model("scoped-target", true),
+    ]);
+    fixture["upstreams"] = json!([
+        {"id": UPSTREAM, "name": "primary", "base_url": "https://a.example.com", "auth_style": "bearer", "api_key": "a", "enabled": true, "tier": "standard"},
+        {"id": SECOND, "name": "second", "base_url": "https://b.example.com", "auth_style": "bearer", "api_key": "b", "enabled": true, "tier": "standard"}
+    ]);
+    fixture["upstream_models"] = json!([
+        {"upstream_id": UPSTREAM, "model_id": "target", "upstream_model_id": "target-up", "enabled": true, "tier": null},
+        {"upstream_id": SECOND, "model_id": "scoped-target", "upstream_model_id": "scoped-target-up", "enabled": true, "tier": null}
+    ]);
+    let mut scoped = route("scoped-source", "exact", "scoped-target", 0, true);
+    scoped["upstream_id"] = UPSTREAM.into();
+    fixture["model_routes"] = json!([
+        route("glob-*", "glob", "target", 0, true),
+        scoped,
+        route("disabled-source", "exact", "disabled-model", 1, true)
+    ]);
+    fixture["upstream_policies"] = json!([]);
+
+    let mut config = parse(&fixture).expect("schema 4 config");
+    let visible = |config: &Config| {
+        routing::visible_models(config, &config.downstream_keys[0])
+            .into_iter()
+            .map(|m| m.model_id.clone())
+            .collect::<Vec<_>>()
+    };
+    // 通配符 Key 列出可解析到可用候选的模型；作用域锁定上游无候选、目标禁用
+    // 或模型自身禁用的 ID 均不列出。
+    assert_eq!(visible(&config), ["glob-source", "target", "scoped-target"]);
+    config.downstream_keys[0].allowed_models = vec![];
+    assert!(visible(&config).is_empty());
+    config.downstream_keys[0].allowed_models = vec![
+        "glob-source".into(),
+        "scoped-source".into(),
+        "disabled-source".into(),
+        "disabled-model".into(),
+    ];
+    assert_eq!(visible(&config), ["glob-source"]);
+    config.downstream_keys[0].allowed_models = vec!["target".into()];
+    assert_eq!(visible(&config), ["target"]);
 }

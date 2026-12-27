@@ -842,9 +842,10 @@ async fn inference(State(state): State<ServerState>, req: Request) -> Response {
         );
         return model_not_found(&state, config);
     };
-    // 权限检查使用解析后的全局 Model ID，别名不能绕过 Key 的模型白名单。
-    if !routing::allowed(
+    // 权限检查接受请求名本身或解析后的全局 Model ID；只允许目标模型时别名仍按目标判断。
+    if !routing::request_allowed(
         &config.downstream_keys[auth.key_index],
+        body.model(),
         &resolution.model.model_id,
     ) {
         record_rejection(
@@ -1302,8 +1303,9 @@ async fn image(State(state): State<ServerState>, req: Request) -> Response {
         reject(body.model(), "model_not_found", StatusCode::NOT_FOUND);
         return model_not_found(&state, config);
     };
-    if !routing::allowed(
+    if !routing::request_allowed(
         &config.downstream_keys[auth.key_index],
+        body.model(),
         &resolution.model.model_id,
     ) {
         reject(body.model(), "model_not_allowed", StatusCode::FORBIDDEN);

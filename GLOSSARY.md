@@ -269,7 +269,7 @@ _Avoid_: Upstream model name override, capability flag
 _Avoid_: Binding, installed flag, enabled state
 
 **Resolved model**:
-请求模型名经过启用的名称路由规则解析后的系统模型 ID：先按上游作用域顺序、再按全局作用域顺序试着匹配，都未命中才按系统模型 ID 兜底。下游 Key 权限、计费和候选选择都使用该名称。
+请求模型名经过启用的名称路由规则解析后的系统模型 ID：先按上游作用域顺序、再按全局作用域顺序试着匹配，都未命中才按系统模型 ID 兜底。计费和候选选择使用该名称；下游 Key 权限同时接受请求名本身或该名称。
 _Avoid_: Requested model, effective model name
 
 **Model route rule**:
