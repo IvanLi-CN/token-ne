@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { activityBuckets, MINUTE, seriesStride } from "./derive";
+import { activityBuckets, activitySamples, HOUR, MINUTE, seriesStride } from "./derive";
 
 function bucket(minute: number): string {
   return new Date(Date.UTC(2026, 11, 3, 0, minute)).toISOString();
@@ -34,7 +34,27 @@ describe("activityBuckets", () => {
       requests: 2,
     }));
     const result = activityBuckets(points, Date.parse(bucket(0)), Date.parse(bucket(30)));
-    expect(result.points.map((point) => point.bucket)).toEqual([bucket(5), bucket(15), bucket(25)]);
+    // The slot containing the window start is zero; delivered buckets keep
+    // their 5-minute phase instead of snapping to the window start.
+    expect(result.points.map((point) => point.bucket)).toEqual([
+      bucket(-5),
+      bucket(5),
+      bucket(15),
+      bucket(25),
+    ]);
+    expect(result.points.map((point) => point.requests)).toEqual([0, 2, 2, 2]);
+  });
+
+  it("covers the window start when the leading partial bucket is empty", () => {
+    const start = Date.UTC(2026, 11, 3, 6, 0);
+    const from = start + 43 * MINUTE;
+    const to = from + 24 * HOUR;
+    const points = [{ bucket: new Date(start + 2 * HOUR).toISOString(), requests: 5 }];
+    const result = activityBuckets(points, from, to, HOUR);
+    expect(result.points[0]?.bucket).toBe(new Date(start).toISOString());
+    expect(result.points[0]?.requests).toBe(0);
+    expect(result.points.at(-1)?.bucket).toBe(new Date(start + 24 * HOUR).toISOString());
+    expect(result.points).toHaveLength(25);
   });
 
   it("keeps the first partial bucket for a rolling window", () => {
@@ -105,5 +125,24 @@ describe("activityBuckets", () => {
       true,
     );
     expect(result.points.map((point) => point.bucket)).toEqual(points.map((point) => point.bucket));
+  });
+});
+
+describe("activitySamples", () => {
+  it("spans the rolling window from its exact start to the window end", () => {
+    const hour = Date.UTC(2026, 11, 3, 6, 0);
+    const from = hour + 43 * MINUTE;
+    const to = from + 24 * HOUR;
+    const filled = Array.from({ length: 25 }, (_, index) => ({
+      bucket: new Date(hour + index * HOUR).toISOString(),
+      requests: index,
+    }));
+    const samples = activitySamples(filled, from, to);
+    const first = samples[0];
+    const last = samples[samples.length - 1];
+    expect(first?.timestamp).toBe(from);
+    expect(last?.timestamp).toBe(to);
+    expect(last?.requests).toBe(24);
+    expect((last?.timestamp ?? 0) - (first?.timestamp ?? 0)).toBe(24 * HOUR);
   });
 });

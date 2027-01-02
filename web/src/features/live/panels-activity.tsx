@@ -11,6 +11,7 @@ import type { ActiveRecord, LiveTimeseriesPoint } from "./contract";
 import {
   type ActivityMetric,
   activityBuckets,
+  activitySamples,
   bucketSeries,
   cellOpacity,
   type HeatmapMetric,
@@ -96,10 +97,8 @@ function ActivityChart({
   if (filled.length === 0) return null;
   const cumulativeUpload = filled.reduce((sum, point) => sum + (point.upload_bytes ?? 0), 0);
   const cumulativeDownload = filled.reduce((sum, point) => sum + (point.download_bytes ?? 0), 0);
-  const samples = filled.map((point) => ({
-    ...point,
-    timestamp: Date.parse(point.bucket),
-  }));
+  // Spread into fresh rows so the shared chart accepts the index signature.
+  const samples = activitySamples(filled, from, to).map((sample) => ({ ...sample }));
   const formatValue = (value: number) =>
     metric === "cost"
       ? displayMoney(value)
@@ -192,11 +191,14 @@ function Timeline({
   overflow?: number;
 }) {
   const [laneMode, setLaneMode] = useState<"model" | "session">("model");
-  const [end, setEnd] = useState<number>(now);
+  // `null` tracks the live clock; a panned window pins an absolute end so it
+  // stays put instead of drifting with every tick.
+  const [pinnedEnd, setPinnedEnd] = useState<number | null>(null);
+  const end = pinnedEnd ?? now;
   const start = end - windowMs;
   const visible = records.filter((record) => {
     const at = record.started_at ? Date.parse(record.started_at) : Number.NaN;
-    return Number.isNaN(at) ? true : at >= start && at <= now;
+    return Number.isNaN(at) ? true : at >= start && at <= end;
   });
   const laneKey = (record: ActiveRecord) =>
     laneMode === "model"
@@ -212,7 +214,7 @@ function Timeline({
   const position = (record: ActiveRecord) => {
     const at = record.started_at ? Date.parse(record.started_at) : end;
     const left = Math.max(0, Math.min(100, ((at - start) / windowMs) * 100));
-    const width = Math.max(2, Math.min(100 - left, ((now - at) / windowMs) * 100));
+    const width = Math.max(2, Math.min(100 - left, ((end - at) / windowMs) * 100));
     return { left, width };
   };
   return (
@@ -234,14 +236,22 @@ function Timeline({
           </SegmentedSwitch>
           <Button
             variant="secondary"
-            onClick={() => setEnd((value) => Math.min(now, value + windowMs / 2))}
+            onClick={() =>
+              setPinnedEnd((value) => {
+                const next = Math.min(now, (value ?? now) + windowMs / 2);
+                return next >= now ? null : next;
+              })
+            }
           >
             后移
           </Button>
-          <Button variant="secondary" onClick={() => setEnd((value) => value - windowMs / 2)}>
+          <Button
+            variant="secondary"
+            onClick={() => setPinnedEnd((value) => (value ?? now) - windowMs / 2)}
+          >
             前移
           </Button>
-          <Button variant="secondary" onClick={() => setEnd(now)}>
+          <Button variant="secondary" onClick={() => setPinnedEnd(null)}>
             回到现在
           </Button>
         </div>

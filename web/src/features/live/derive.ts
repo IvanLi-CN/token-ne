@@ -136,7 +136,9 @@ export function activityBuckets(
       download_bytes: (current?.download_bytes ?? 0) + (point.download_bytes ?? 0),
     });
   }
-  const start = origin < from ? origin : origin - Math.floor((origin - from) / stride) * stride;
+  // Start at the grid slot containing `from` so the filled grid covers the
+  // whole requested window even when the leading partial bucket is empty.
+  const start = origin < from ? origin : origin - Math.ceil((origin - from) / stride) * stride;
   const filled: LiveTimeseriesPoint[] = [];
   for (let at = start; at < to; at += stride) {
     filled.push(
@@ -151,6 +153,28 @@ export function activityBuckets(
     );
   }
   return { points: filled, stride };
+}
+
+/**
+ * Places activity buckets on the chart axis so the plotted range is exactly
+ * the selected window. The first bucket is clamped to the window start and a
+ * terminal sample carries the last bucket's value to the window end, so the
+ * current partial bucket is drawn as a step instead of a bare endpoint.
+ */
+export function activitySamples(
+  filled: LiveTimeseriesPoint[],
+  from: number,
+  to: number,
+): Array<LiveTimeseriesPoint & { timestamp: number }> {
+  const samples = filled.map((point, index) => ({
+    ...point,
+    timestamp: index === 0 ? Math.max(Date.parse(point.bucket), from) : Date.parse(point.bucket),
+  }));
+  const last = filled[filled.length - 1];
+  if (last && to > samples[samples.length - 1].timestamp) {
+    samples.push({ ...last, timestamp: to });
+  }
+  return samples;
 }
 
 export function cellOpacity(value: number | null, max: number): number {
