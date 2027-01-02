@@ -59,7 +59,8 @@ describe("demo mock transport", () => {
     const config = await (await get("/auth/config")).json();
     const version = await (await get("/version")).json();
     const features = await (await get("/features")).json();
-    const query = `from=${state.requests.at(-1)?.occurred_at}&to=${new Date().toISOString()}`;
+    const from = state.requests.at(-1)?.occurred_at.slice(0, 13);
+    const query = `from=${from}:00:00Z&to=${new Date().toISOString()}`;
     const models = await (await get("/models")).json();
     const upstreams = await (await get("/upstreams")).json();
     const egress = await (await get("/egress-proxies")).json();
@@ -80,7 +81,6 @@ describe("demo mock transport", () => {
       ),
     );
     restore();
-
     expect(admin.username.startsWith(fixturePrefix)).toBe(true);
     expect(config).toEqual({
       local_login_enabled: true,
