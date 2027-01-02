@@ -59,7 +59,7 @@ describe("demo mock transport", () => {
     const config = await (await get("/auth/config")).json();
     const version = await (await get("/version")).json();
     const features = await (await get("/features")).json();
-    const query = "from=2026-01-01T00:00:00Z&to=2027-01-01T00:00:00Z";
+    const query = `from=${state.requests.at(-1)?.occurred_at}&to=${new Date().toISOString()}`;
     const models = await (await get("/models")).json();
     const upstreams = await (await get("/upstreams")).json();
     const egress = await (await get("/egress-proxies")).json();
