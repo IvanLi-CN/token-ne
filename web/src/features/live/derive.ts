@@ -161,11 +161,7 @@ export function activityBuckets(
  * terminal sample carries the last bucket's value to the window end, so the
  * current partial bucket is drawn as a step instead of a bare endpoint.
  */
-export function activitySamples(
-  filled: LiveTimeseriesPoint[],
-  from: number,
-  to: number,
-): Array<LiveTimeseriesPoint & { timestamp: number }> {
+export function activitySamples(filled: LiveTimeseriesPoint[], from: number, to: number) {
   const samples = filled.map((point, index) => ({
     ...point,
     timestamp: index === 0 ? Math.max(Date.parse(point.bucket), from) : Date.parse(point.bucket),

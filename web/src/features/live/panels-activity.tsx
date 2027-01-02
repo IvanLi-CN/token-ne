@@ -97,8 +97,7 @@ function ActivityChart({
   if (filled.length === 0) return null;
   const cumulativeUpload = filled.reduce((sum, point) => sum + (point.upload_bytes ?? 0), 0);
   const cumulativeDownload = filled.reduce((sum, point) => sum + (point.download_bytes ?? 0), 0);
-  // Spread into fresh rows so the shared chart accepts the index signature.
-  const samples = activitySamples(filled, from, to).map((sample) => ({ ...sample }));
+  const samples = activitySamples(filled, from, to);
   const formatValue = (value: number) =>
     metric === "cost"
       ? displayMoney(value)
