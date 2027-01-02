@@ -1,4 +1,4 @@
-import { getPluginSettings } from "@oh-my-pi/pi-coding-agent";
+import { getPluginSettings } from "@oh-my-pi/pi-coding-agent/extensibility/plugins";
 import {
   buildReport,
   type ConversationReportBody,

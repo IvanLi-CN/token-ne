@@ -5,7 +5,7 @@ const SESSION = "0193f0c2-7b1a-7c3e-9f00-000000000006";
 let settingsRecord: Record<string, unknown> = {};
 let settingsGate: Promise<void> | null = null;
 let settingsCwds: string[] = [];
-mock.module("@oh-my-pi/pi-coding-agent", () => ({
+mock.module("@oh-my-pi/pi-coding-agent/extensibility/plugins", () => ({
   getPluginSettings: async (_name: string, cwd: string) => {
     settingsCwds.push(cwd);
     if (settingsGate) await settingsGate;

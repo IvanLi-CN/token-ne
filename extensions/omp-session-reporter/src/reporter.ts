@@ -1,5 +1,5 @@
 export const PLUGIN_NAME = "token-ne-omp-session-reporter";
-export const PLUGIN_VERSION = "0.1.0";
+export const PLUGIN_VERSION = "0.1.1";
 
 export interface ReporterSettings {
   enabled: boolean;
