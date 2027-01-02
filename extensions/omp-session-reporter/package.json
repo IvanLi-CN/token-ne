@@ -1,6 +1,6 @@
 {
   "name": "token-ne-omp-session-reporter",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "type": "module",
   "description": "Optional OMP plugin that reports session metadata to a token-ne control plane",

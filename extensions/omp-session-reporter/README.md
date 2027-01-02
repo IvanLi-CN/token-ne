@@ -9,7 +9,7 @@
 - token-ne 控制面可访问，并已应用 `00059_conversations.sql` 迁移。
 - 在 token-ne 控制面创建 System API Key，只授予 `conversations:write` scope；不要使用管理员 Cookie 或上游 API Key。
 - OMP 可访问本仓库。仓库公开时可直接安装；私有仓库需要用户已配置 Git 访问权限。
-- 当前插件版本为 `0.1.0`。marketplace 安装与配置校验已在 OMP 19.8.6 隔离环境验证；真实 OMP 会话的端到端验证仍待完成。
+- 当前插件版本为 `0.1.1`。marketplace 安装与配置校验已在 OMP 19.8.6 隔离环境验证；真实 OMP 19.9.2 会话的上报、心跳与 `conversations` 合并已在本机验证，`session_shutdown` 与 `ended` 状态流转仍待验证。
 
 ## 安装
 
